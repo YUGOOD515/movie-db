@@ -26,6 +26,7 @@ output/
 .pytest_cache/
 .flask_session/
 presentation/
+marketing/
 flask_session/
 imdb/
 imdb.db
