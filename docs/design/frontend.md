@@ -13,9 +13,9 @@
 
 仅 Android 进程在 Jinja 中设置 `android_app`。普通网页和桌面窗口即使变窄也沿用原布局。手机导航与筛选面板分别在 `_android_nav.html` 和 `_android_catalog.html`，触控尺寸与横屏规则放在 `android.css`。系统栏、挖孔与软键盘由 MainActivity 预留，页面仅给底部导航和操作状态栏留位。
 
-导航悬浮在底部中央，向下浏览时收成图标，往回滑时恢复文字。页面底部始终按展开高度留白，折叠不改变内容高度。“更多”在圆钮上方展开，菜单打开时保持位置。导航只在小面积内轻度模糊，去掉内高光和投影，减少透明度时改用实色。材质与层级参考 Apple 的[材质](https://developer.apple.com/design/human-interface-guidelines/materials)、[标签栏](https://developer.apple.com/design/human-interface-guidelines/tab-bars)和[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility)指南。
+导航悬浮在底部中央，向下浏览时收成图标，往回滑时恢复文字。页面底部始终按展开高度留白，折叠不改变内容高度。“更多”在圆钮上方展开，菜单打开时保持位置。导航只在小面积内轻度模糊，去掉内高光和投影，减少透明度时改用实色。为保证真机点击即切、避免整屏快照与入场动画阻塞交互，安卓运行时关闭跨文档 View Transition、不加载桌面端 `motion.min.js` / `vanilla-tilt.min.js` / `effects.js`，并对本机静态资源开启进程内缓存。材质与层级参考 Apple 的[材质](https://developer.apple.com/design/human-interface-guidelines/materials)、[标签栏](https://developer.apple.com/design/human-interface-guidelines/tab-bars)和[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility)指南。
 
-首页首排使用最近添加的六部作品，竖图与片名标志分层，横滑切换，不自动轮播。无语言竖图按可见范围加载，先显示已有的背景图；只有带字海报时不叠加片名。详情页将播放、选季与选集放在剧情和评分之前。没有单集剧照时显示集数。
+首页首屏采用全宽无边框的沉浸式主视觉（最近添加且有配图的最多六部作品），支持横滑与圆点切换，保留环境色过渡；竖屏按需加载无语言竖图并与 Logo 分层居中排布（无图时用本地无字剧照兜底，仅带字海报时不叠加片名），横屏直接铺满横版剧照并将 Logo 与操作对齐左下角，只保留一行精简信息与“播放 / 详情”动作。详情页将播放、选季与选集放在剧情和评分之前，没有单集剧照时显示集数。
 
 分类页切换类型立即生效，其余条件在底部面板里一次提交。历史返回时以服务端渲染的筛选值为准。系统返回先询问 `android.js` 是否有弹层或引导步骤可退，再回退 WebView 历史。首轮引导不显示底部导航。
 

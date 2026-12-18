@@ -24,6 +24,7 @@
                     document.documentElement.dataset.bsTheme = localStorage.getItem("media-theme") || "dark";
                     {% endif %}
                 } catch {}
+                {% if not android_app %}
                 // 从卡片进入时开启共享元素转场（见 effects.js / style.css 的 data-vt-from）
                 try {
                     const handoff = JSON.parse(sessionStorage.getItem("media-vt") || "null");
@@ -41,6 +42,7 @@
                     document.documentElement.classList.add("motion-reveal");
                     setTimeout(() => window.MediaEffects || document.documentElement.classList.remove("motion-reveal"), 3000);
                 }
+                {% endif %}
             })();
         </script>
 
@@ -120,14 +122,18 @@
         {% if not read_only and not first_run %}{% include "_task_island.html" %}{% endif %}
         <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
         <script src="{{ url_for('static', filename='site.js') }}"></script>
+        {% if not android_app %}
         <script src="{{ url_for('static', filename='rails.js') }}" defer></script>
+        {% endif %}
         {% if not read_only %}
         <script src="{{ url_for('static', filename='status-bar.js') }}"></script>
         <script src="{{ url_for('static', filename='task-center.js') }}"></script>
         {% endif %}
+        {% if not android_app %}
         <script src="{{ url_for('static', filename='vendor/motion.min.js') }}" defer></script>
         <script src="{{ url_for('static', filename='vendor/vanilla-tilt.min.js') }}" defer></script>
         <script src="{{ url_for('static', filename='effects.js') }}" type="module"></script>
+        {% endif %}
         {% block scripts %}{% endblock %}
     </body>
 </html>

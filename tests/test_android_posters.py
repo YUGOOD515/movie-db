@@ -20,7 +20,7 @@ def test_only_unlabelled_portraits_are_layered(tmp_path):
         fetch.assert_not_called()
         images.append({"iso_639_1": None, "width": 500, "height": 750, "file_path": "/clean.jpg"})
         assert tmdb.download_textless_poster("movie", 42, path)
-        assert fetch.call_args.args[1].endswith("/w500/clean.jpg")
+        assert fetch.call_args.args[1].endswith("/w780/clean.jpg")
 
 
 @pytest.fixture
@@ -60,3 +60,6 @@ def test_misses_and_offline_requests_do_not_block_subsequent_views(portrait_clie
         for _ in range(2):
             assert portrait_client.get("/android/portrait/tt1").status_code == 204
         assert fetch.call_count == 1
+        if offline:
+            assert portrait_client.get("/android/portrait/tt2").status_code == 204
+            assert fetch.call_count == 1

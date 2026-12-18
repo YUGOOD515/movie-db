@@ -57,6 +57,8 @@ def start(bridge, files, bundle, token, smoke):
 
     from app import app, _setup_guard
     app.config["ANDROID_APP"] = True
+    # Process uses a fresh random loopback port per launch; cache static assets in WebView memory.
+    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
     from android_posters import register_posters
     register_posters(app, root.parent / "cache" / "portraits")
     # WebView localStorage is scoped to the random port of this process.

@@ -435,11 +435,14 @@ class LibraryIntegrationTest(unittest.TestCase):
         url = "/catalog?type=movie&genre=Sci-Fi&rating=8&language=en&sort=rating"
         with patch.dict(movie_app.app.config, ANDROID_APP=True):
             home = self.client.get("/").get_data(as_text=True)
-            self.assertIn("library-cover", home)
-            self.assertIn("cover-title", home)
+            self.assertIn("phone-hero-slide", home)
+            self.assertIn("phone-hero-heading", home)
             self.assertNotIn("home-hero-overview", home)
-            self.assertNotIn("home-hero-meta", home)
+            self.assertNotIn("home-hero-tagline", home)
             self.assertNotIn("embla-carousel", home)
+            self.assertNotIn("motion-reveal", home)
+            self.assertNotIn("motion.min.js", home)
+            self.assertNotIn("effects.js", home)
             self.assertNotIn("电影类别", home)
             self.assertIn('action="/play/3"', home)
             series = self.client.get("/title/tt6226232").get_data(as_text=True)

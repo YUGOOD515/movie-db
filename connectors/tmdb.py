@@ -193,15 +193,18 @@ def download_textless_poster(media_type: str, tmdb_id: int, destination: Path) -
     """只接受 TMDB 明确标为无语言的竖图，避免在带片名的海报上再叠标志。"""
     with _session() as session:
         images = _get(session, f"/{media_type}/{tmdb_id}/images", {"include_image_language": "null"})
-        for image in images.get("posters") or []:
-            if image.get("iso_639_1", "") is not None or not image.get("file_path"):
-                continue
-            if (image.get("width") or 0) >= (image.get("height") or 0):
-                continue
-            url = f"{image_origin()}/{POSTER_SIZE}/{image['file_path'].lstrip('/')}"
-            _fetch_image(session, url, destination)
-            return True
-    return False
+        candidates = [
+            image for image in (images.get("posters") or [])
+            if image.get("iso_639_1", "") is None
+            and image.get("file_path")
+            and (image.get("height") or 0) > (image.get("width") or 0)
+        ]
+        if not candidates:
+            return False
+        candidates.sort(key=lambda image: (-(image.get("vote_average") or 0), -(image.get("vote_count") or 0)))
+        url = f"{image_origin()}/w780/{candidates[0]['file_path'].lstrip('/')}"
+        _fetch_image(session, url, destination, attempts=1, timeout=(4, 8))
+        return True
 
 
 def chinese_search_poster(media_type: str, tmdb_id: int) -> str | None:
@@ -764,14 +767,21 @@ def clear_image_cache():
             _image_directory = None
 
 
-def _fetch_image(session: requests.Session, image_url: str, target_path: Path):
+def _fetch_image(
+    session: requests.Session,
+    image_url: str,
+    target_path: Path,
+    *,
+    attempts: int = DOWNLOAD_ATTEMPTS,
+    timeout: int | float | tuple[float, float] = REQUEST_TIMEOUT,
+):
     """下载单张图片到临时文件后原子替换，带重试。"""
     from uuid import uuid4
     temporary_path = target_path.with_name(f".{target_path.name}.{uuid4().hex}.part")
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     last_error = None
-    for _ in range(DOWNLOAD_ATTEMPTS):
+    for _ in range(max(1, attempts)):
         try:
             def consume(response):
                 response.raise_for_status()
@@ -783,9 +793,15 @@ def _fetch_image(session: requests.Session, image_url: str, target_path: Path):
                         if chunk:
                             image_file.write(chunk)
             # 第三方图片 CDN 不接收 TMDB 密钥；在响应体读完前一直占用下载并发槽。
-            throttle.call("tmdb-image", lambda: session.get(
-                image_url, timeout=REQUEST_TIMEOUT, stream=True,
-                headers={"Authorization": None}, params={"api_key": None}), consume=consume)
+            throttle.call(
+                "tmdb-image",
+                lambda: session.get(
+                    image_url, timeout=timeout, stream=True,
+                    headers={"Authorization": None}, params={"api_key": None},
+                ),
+                consume=consume,
+                attempts=1 if attempts <= 1 else None,
+            )
             temporary_path.replace(target_path)
             return
         except throttle.RateLimitError:

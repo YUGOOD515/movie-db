@@ -154,17 +154,20 @@ def get_top_rated_movies(
 
 
 def get_featured_titles(db: Connection, limit: int = 6, *, portrait: bool = False) -> list[dict]:
-    """桌面轮播需要横图，安卓竖版卡片也能展示只有海报的作品。"""
+    """首页主视觉：桌面需要横图，安卓优先横图也允许仅有海报的作品，但绝不放完全无图的条目。"""
     rows = query_title_cards(
         db,
         where_sql="""
             title.title_type IN ('movie', 'series')
-            AND (? OR EXISTS (
+            AND EXISTS (
                 SELECT 1
                   FROM title_artwork AS artwork
                  WHERE artwork.title_id = title.title_id
-                   AND artwork.artwork_type = 'landscape_poster'
-            ))
+                   AND (
+                       artwork.artwork_type = 'landscape_poster'
+                       OR (? AND artwork.artwork_type = 'poster')
+                   )
+            )
         """,
         parameters=(portrait,),
         order_sql=(
@@ -204,12 +207,11 @@ def get_featured_titles(db: Connection, limit: int = 6, *, portrait: bool = Fals
 
 
 def query_home(db: Connection, *, portrait: bool = False) -> dict:
-    featured = get_featured_titles(db, portrait=portrait)
     return {
-        "featured": featured,
+        "featured": get_featured_titles(db, portrait=portrait),
         "recent_watch": get_recently_watched(db),
         "collections": get_collections(db),
-        "recent_added": featured if portrait else get_recently_added(db),
+        "recent_added": get_recently_added(db),
         "movie_genres": [] if portrait else get_genre_titles(db, "movie"),
         "series_genres": [] if portrait else get_genre_titles(db, "series"),
         "unwatched": get_unwatched(db),

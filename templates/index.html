@@ -5,9 +5,9 @@
 
 {% block title %} - 主页{% endblock %}
 
-{% block html_attrs %}{% set hero_tone = page.featured[0].backdrop|image_tone if page.featured and not android_app else none %}{% if hero_tone %} data-ambient style="--ambient-tone: {{ hero_tone.color }}"{% endif %}{% endblock %}
+{% block html_attrs %}{% set hero_tone = page.featured[0].backdrop|image_tone if page.featured else none %}{% if hero_tone %} data-ambient style="--ambient-tone: {{ hero_tone.color }}"{% endif %}{% endblock %}
 
-{% block main_class %}{% if android_app %}phone-library pb-4{% elif page.featured %}home-main pb-5{% else %}pt-5 mt-3 pb-5{% endif %}{% endblock %}
+{% block main_class %}{% if android_app %}phone-library{% if page.featured %} phone-library--hero{% endif %} pb-4{% elif page.featured %}home-main pb-5{% else %}pt-5 mt-3 pb-5{% endif %}{% endblock %}
 
 {% macro section_header(title, href=none, heading_id=none, label='查看全部', rail=false) %}
     <header class="container-xl d-flex align-items-end justify-content-between gap-3 mb-3">
@@ -107,10 +107,16 @@
     </section>
     {% else %}
     {% if android_app %}
-        {% include "_android_featured.html" %}
+        {% if page.featured %}
+            {% include "_android_featured.html" %}
+        {% else %}
+            <header class="container-xl d-flex align-items-center justify-content-between mb-3">
+                <h1 class="h2 fw-bold m-0" id="library-heading">媒体库</h1>
+            </header>
+        {% endif %}
     {% elif page.featured %}{{ featured_hero(page.featured) }}{% endif %}
     {% if not android_app or page.recent_watch %}
-    <section class="library-section library-section--first{% if page.featured and not android_app %} library-section--after-hero{% endif %} mb-5" aria-labelledby="recent-watch-heading">
+    <section class="library-section library-section--first{% if page.featured %} library-section--after-hero{% endif %} mb-5" aria-labelledby="recent-watch-heading">
         {{ section_header('最近观看', heading_id='recent-watch-heading', rail=page.recent_watch) }}
         {% if page.recent_watch %}
             {{ media_rail(page.recent_watch, 6, '最近观看', 'backdrop') }}
@@ -131,7 +137,7 @@
     </section>
 
     {% endif %}
-    {% if not android_app %}
+    {% if not android_app or page.recent_added %}
     <section class="library-section mb-5" aria-labelledby="recent-added-heading">
         {{ section_header('最近添加', url_for('recent_added_library'), heading_id='recent-added-heading', rail=page.recent_added) }}
         {% if page.recent_added %}
@@ -141,6 +147,8 @@
         {% endif %}
     </section>
 
+    {% endif %}
+    {% if not android_app %}
     {% for heading, genres, media_type in [('电影类别', page.movie_genres, 'movie'), ('剧集类别', page.series_genres, 'series')] %}
         <section class="library-section mb-5" aria-label="{{ heading }}">
             {{ section_header(heading, url_for('catalog', type=media_type), rail=genres) }}

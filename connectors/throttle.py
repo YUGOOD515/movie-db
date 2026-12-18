@@ -315,7 +315,7 @@ def _backoff(attempt: int) -> float:
     return min(30.0, 2 ** attempt) * (0.5 + random.random() / 2)
 
 
-def call(service: str, send, *, throttled=None, consume=None):
+def call(service: str, send, *, throttled=None, consume=None, attempts: int | None = None):
     """在服务的速率与并发限制内执行 send()（返回 requests.Response）。
 
     throttled(response) 可识别“HTTP 200 但业务上被限流”的响应（如 AList 驱动风控），
@@ -323,8 +323,9 @@ def call(service: str, send, *, throttled=None, consume=None):
     """
     gate = limiter(service)
     policy = gate.policy
-    for attempt in range(policy.attempts):
-        last = attempt == policy.attempts - 1
+    total_attempts = policy.attempts if attempts is None else max(1, attempts)
+    for attempt in range(total_attempts):
+        last = attempt == total_attempts - 1
         with gate.slot():
             try:
                 response = send()

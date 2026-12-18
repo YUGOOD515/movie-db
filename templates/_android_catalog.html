@@ -12,6 +12,7 @@
     </label>
 {% endmacro %}
 
+{% set has_sheet_filters = filters.genre or filters.language or filters.year or filters.rating is not none or filters.sort != 'added' %}
 <form action="{{ url_for('catalog') }}" method="get" class="mb-3" id="phone-catalog" autocomplete="off">
     <div class="d-flex justify-content-between align-items-center gap-2">
         <div class="segmented-control" role="group" aria-label="媒体类型筛选">
@@ -20,16 +21,16 @@
                 <label class="btn btn-sm" for="media-type-{{ value }}">{{ label }}</label>
             {% endfor %}
         </div>
-        <button class="btn chip-btn" type="button" data-bs-toggle="offcanvas" data-bs-target="#phone-filters" aria-controls="phone-filters">
+        <button class="btn chip-btn{% if has_sheet_filters %} active{% endif %}" type="button" data-bs-toggle="offcanvas" data-bs-target="#phone-filters" aria-controls="phone-filters">
             {{ ui_icon('sliders-horizontal') }}筛选
         </button>
     </div>
-    {% if is_filtered %}
+    {% if has_sheet_filters %}
         <div class="d-flex gap-2 align-items-center small mt-2">
             <span class="text-body-secondary text-break me-auto">
-                {{ [filters.genre, filters.language, (filters.year ~ "年") if filters.year, (filters.rating|int ~ "分及以上") if filters.rating, sort_labels[filters.sort]]|select|join(" · ") }}
+                {{ [filters.genre, filters.language, (filters.year ~ "年") if filters.year, (filters.rating|int ~ "分及以上") if filters.rating is not none, sort_labels[filters.sort] if filters.sort != 'added' else none]|select|join(" · ") }}
             </span>
-            <a href="{{ url_for('catalog') }}" class="link-body-emphasis text-nowrap py-2">重置</a>
+            <a href="{{ url_for('catalog', type=filters.type if filters.type != 'all' else none) }}" class="link-body-emphasis text-nowrap phone-filter-reset">重置</a>
         </div>
     {% endif %}
     <div class="offcanvas offcanvas-bottom phone-sheet" tabindex="-1" id="phone-filters" aria-labelledby="filters-heading">

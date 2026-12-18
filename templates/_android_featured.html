@@ -1,36 +1,70 @@
-<section class="library-section mb-5" aria-labelledby="library-heading">
-    <header class="container-xl d-flex align-items-center justify-content-between mb-3">
-        <h1 class="h2 fw-bold m-0" id="library-heading">媒体库</h1>
-        <a class="link-body-emphasis text-decoration-none d-flex align-items-center gap-1" href="{{ url_for('recent_added_library') }}">最近添加{{ ui_icon('chevron-right') }}</a>
-    </header>
-    <div class="media-rail cover-rail overflow-x-auto" tabindex="0" aria-label="最近添加">
-        <div class="container-xl media-rail-track d-flex gap-3 gap-lg-4">
-            {% for item in page.featured %}
-                <article class="media-rail-item library-cover squircle-card">
-                    <a class="cover-link" href="{{ item.detail_url }}" aria-label="查看{{ item.title }}详情">
-                        {{ ui_icon('film', 'cover-placeholder') }}
-                        {% if item.backdrop %}
-                            <img class="cover-image" alt="" src="{{ url_for('static', filename=item.backdrop|card_image) }}" data-media-image{% if item.poster %} data-print-fallback="{{ url_for('static', filename=item.poster|card_image) }}"{% endif %}>
-                        {% elif item.poster %}
-                            <img class="cover-image cover-printed" alt="" src="{{ url_for('static', filename=item.poster|card_image) }}" data-media-image>
-                        {% endif %}
-                        {% if item.tmdb_id %}
-                            <img class="cover-image cover-portrait" alt="" data-portrait="/android/portrait/{{ item.title_id }}" decoding="async" hidden>
-                        {% endif %}
-                        <span class="cover-title">
-                            {% if item.logo %}
-                                <img class="cover-logo" alt="{{ item.title }}" src="{{ url_for('static', filename=item.logo|card_image) }}" data-media-logo>
-                            {% endif %}
-                            <span class="fw-bold{% if item.logo %} visually-hidden{% endif %}" data-logo-fallback>{{ item.title }}</span>
-                        </span>
-                    </a>
-                    {% if item.play_url %}
-                        <form action="{{ item.play_url }}" method="post">
-                            <button class="btn" type="submit" aria-label="{{ item.play_label }}{{ item.title }}">{{ ui_icon('play', 'icon-filled') }}{{ item.play_label }}</button>
-                        </form>
+<section class="phone-hero" aria-roledescription="carousel" aria-labelledby="library-heading" data-phone-hero>
+    <h1 class="visually-hidden" id="library-heading">媒体库</h1>
+    <div class="phone-hero-track" data-phone-hero-track tabindex="0">
+        {% for item in page.featured %}
+            {% set tone = item.backdrop|image_tone %}
+            <article class="phone-hero-slide{% if loop.first %} is-selected{% endif %}"
+                     data-phone-hero-slide="{{ loop.index0 }}"
+                     aria-roledescription="slide"
+                     aria-label="{{ loop.index }} / {{ loop.length }}：{{ item.title }}"
+                     {% if tone %} data-tone="{{ tone.color }}"{% endif %}>
+                <a class="phone-hero-media"{{ tone_attrs(item.backdrop) }} href="{{ item.detail_url }}" aria-label="查看{{ item.title }}详情">
+                    {% if item.backdrop %}
+                        <img class="phone-hero-art phone-hero-backdrop" alt=""
+                             src="{{ url_for('static', filename=item.backdrop) }}"
+                             {% if loop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}
+                             data-media-image{% if item.poster %} data-print-fallback="{{ url_for('static', filename=item.poster|card_image) }}"{% endif %}>
+                    {% elif item.poster %}
+                        <img class="phone-hero-art phone-hero-printed" alt=""
+                             src="{{ url_for('static', filename=item.poster|card_image) }}"
+                             {% if loop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}
+                             data-media-image>
                     {% endif %}
-                </article>
+                    {% if item.tmdb_id %}
+                        <img class="phone-hero-art phone-hero-portrait" alt=""
+                             data-portrait="/android/portrait/{{ item.title_id }}"
+                             decoding="async" hidden>
+                    {% endif %}
+                    <span class="phone-hero-scrim" aria-hidden="true"></span>
+                </a>
+                <div class="phone-hero-content container-xl">
+                    <div class="phone-hero-copy">
+                        <a class="phone-hero-heading text-decoration-none" href="{{ item.detail_url }}">
+                            {% if item.logo %}
+                                <img class="phone-hero-logo" src="{{ url_for('static', filename=item.logo|card_image) }}" alt="{{ item.title }}" data-media-logo>
+                                <h2 class="phone-hero-title fw-bold lh-1 visually-hidden" data-logo-fallback>{{ item.title }}</h2>
+                            {% else %}
+                                <h2 class="phone-hero-title fw-bold lh-1">{{ item.title }}</h2>
+                            {% endif %}
+                        </a>
+                        {% set meta = [item.type_label, item.year, ('IMDb ' ~ '%.1f'|format(item.rating)) if item.rating else none]|select|list %}
+                        {% if meta %}
+                            <p class="phone-hero-meta small fw-semibold mb-0">{{ meta|join(' · ') }}</p>
+                        {% endif %}
+                        <div class="phone-hero-actions d-flex align-items-center gap-2">
+                            {% if item.play_url %}
+                                <form action="{{ item.play_url }}" method="post">
+                                    <button class="btn media-primary-action phone-hero-play d-inline-flex align-items-center justify-content-center gap-2" type="submit">
+                                        {{ ui_icon('play', 'icon-filled') }}{{ item.play_label }}
+                                    </button>
+                                </form>
+                            {% endif %}
+                            <a class="btn phone-hero-detail phone-surface d-inline-flex align-items-center justify-content-center gap-2" href="{{ item.detail_url }}">
+                                {{ ui_icon('info') }}详情
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </article>
+        {% endfor %}
+    </div>
+    {% if page.featured|length > 1 %}
+        <div class="phone-hero-dots" role="tablist" aria-label="切换精选影片">
+            {% for item in page.featured %}
+                <button class="phone-hero-dot{% if loop.first %} is-selected{% endif %}" type="button" role="tab"
+                        aria-label="{{ item.title }}" aria-selected="{{ 'true' if loop.first else 'false' }}"
+                        data-phone-hero-dot="{{ loop.index0 }}"><span></span></button>
             {% endfor %}
         </div>
-    </div>
+    {% endif %}
 </section>

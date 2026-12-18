@@ -40,37 +40,100 @@
     });
 
     const nav = document.querySelector('.phone-nav');
-    const covers = document.querySelectorAll('.library-cover');
-    if (covers.length) {
-        // Local artwork is visible immediately. Only fetch portraits near the viewport.
-        const observer = new IntersectionObserver(entries => {
-            for (const entry of entries) {
-                if (!entry.isIntersecting) continue;
-                observer.unobserve(entry.target);
-                const image = entry.target.querySelector('[data-portrait]');
-                if (!image) continue;
-                image.onload = () => {
-                    image.hidden = false;
-                    entry.target.querySelector('.cover-image:not(.cover-portrait)')?.remove();
-                };
-                image.src = image.dataset.portrait;
-            }
-        }, {root: document.querySelector('.cover-rail'), rootMargin: '0px 80px'});
-        for (const cover of covers) {
-            const fallback = cover.querySelector('[data-print-fallback]');
+    const hero = document.querySelector('[data-phone-hero]');
+    if (hero) {
+        const track = hero.querySelector('[data-phone-hero-track]');
+        const slides = [...hero.querySelectorAll('[data-phone-hero-slide]')];
+        const dots = [...hero.querySelectorAll('[data-phone-hero-dot]')];
+        const portraitMedia = matchMedia('(orientation: portrait)');
+        const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+        const loadPortrait = slide => {
+            const hasBackdrop = Boolean(slide.querySelector('.phone-hero-backdrop:not(.d-none)'));
+            if (!portraitMedia.matches && hasBackdrop) return;
+            const image = slide.querySelector('[data-portrait]');
+            if (!image || image.dataset.portraitRequested) return;
+            image.dataset.portraitRequested = '1';
+            image.onload = () => {
+                image.hidden = false;
+                requestAnimationFrame(() => image.classList.add('is-ready'));
+            };
+            image.src = image.dataset.portrait;
+        };
+
+        let activeIndex = 0;
+        const setActive = index => {
+            activeIndex = index;
+            slides.forEach((slide, pos) => slide.classList.toggle('is-selected', pos === index));
+            dots.forEach((dot, pos) => {
+                const selected = pos === index;
+                dot.classList.toggle('is-selected', selected);
+                dot.setAttribute('aria-selected', String(selected));
+            });
+            const tone = slides[index]?.dataset.tone;
+            if (tone) document.documentElement.style.setProperty('--ambient-tone', tone);
+            if (slides[index]) loadPortrait(slides[index]);
+            if (slides[index + 1]) loadPortrait(slides[index + 1]);
+        };
+
+        for (const slide of slides) {
+            const fallback = slide.querySelector('[data-print-fallback]');
             if (fallback) {
                 const usePoster = () => {
                     fallback.classList.remove('d-none');
-                    fallback.classList.add('cover-printed');
+                    fallback.classList.add('phone-hero-printed');
                     fallback.src = fallback.dataset.printFallback;
                 };
                 if (fallback.complete && !fallback.naturalWidth) usePoster();
                 else fallback.addEventListener('error', usePoster, {once: true});
             }
-            observer.observe(cover);
         }
+
+        const observer = new IntersectionObserver(entries => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                const index = Number(entry.target.dataset.phoneHeroSlide);
+                if (!Number.isNaN(index)) setActive(index);
+            }
+        }, {root: track, threshold: 0.6});
+        for (const slide of slides) observer.observe(slide);
+
+        dots.forEach(dot => dot.addEventListener('click', () => {
+            const index = Number(dot.dataset.phoneHeroDot);
+            const target = slides[index];
+            if (!target) return;
+            track.scrollTo({left: target.offsetLeft, behavior: reduceMotion.matches ? 'auto' : 'smooth'});
+            setActive(index);
+        }));
+
+        portraitMedia.addEventListener('change', () => {
+            if (portraitMedia.matches && slides[activeIndex]) {
+                loadPortrait(slides[activeIndex]);
+                if (slides[activeIndex + 1]) loadPortrait(slides[activeIndex + 1]);
+            }
+        });
+        setActive(0);
     }
+    const cancelPendingPortraits = () => {
+        document.querySelectorAll('img[data-portrait][hidden]').forEach(image => {
+            if (image.getAttribute('src')) image.removeAttribute('src');
+        });
+    };
+    addEventListener('pagehide', cancelPendingPortraits);
+
     if (nav) {
+        // Instant visual feedback on tab tap; cancel in-flight optional portrait fetches before navigating.
+        nav.querySelector('.phone-tabs')?.addEventListener('click', event => {
+            const link = event.target.closest('a[href]');
+            if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey) return;
+            cancelPendingPortraits();
+            if (link.getAttribute('aria-current') === 'page') return;
+            nav.querySelectorAll('.phone-tabs a[aria-current]').forEach(item => item.removeAttribute('aria-current'));
+            link.setAttribute('aria-current', 'page');
+        });
+        nav.querySelector('.phone-menu')?.addEventListener('click', event => {
+            if (event.target.closest('a[href]')) cancelPendingPortraits();
+        });
         // Ignore small direction changes. Only switch sizes after sustained movement.
         let anchor = scrollY;
         let compact = false;
