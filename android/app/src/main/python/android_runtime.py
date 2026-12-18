@@ -48,12 +48,17 @@ def start(bridge, files, bundle, token, smoke):
     sys.path.insert(0, str(root / "backend"))
     os.environ["MOVIEDB_DATA_DIR"] = str(root / "library")
     (root / "library").mkdir(exist_ok=True)
-    os.environ["IMDB_EPISODES_UPDATE"] = "manual"
+    # The desktop boot path may start workers before the random port is known.
+    os.environ.update(IMDB_EPISODES_UPDATE="manual", MOVIEDB_AUTOSCAN_DISABLED="1",
+                      MOVIEDB_IMPORTS_DISABLED="1")
     if smoke:
         import verification
         verification.configure(root)
 
     from app import app, _setup_guard
+    if not smoke:
+        os.environ.pop("MOVIEDB_AUTOSCAN_DISABLED", None)
+    os.environ.pop("MOVIEDB_IMPORTS_DISABLED", None)
     from flask import request, abort
     from werkzeug.serving import make_server, WSGIRequestHandler
 
@@ -94,6 +99,45 @@ def start(bridge, files, bundle, token, smoke):
     os.environ["MOVIEDB_PORT"] = str(server.server_port)
     Thread(target=server.serve_forever, daemon=True).start()
     print(f"MovieDB Python {sys.version.split()[0]} / libavformat {probe_version()}", flush=True)
-    if smoke:
-        return _origin + verification.run(_origin, token)
-    return _origin + "/"
+    from services import background
+    from models import import_store
+    background.schedule = bridge.scheduleRecovery
+    landing = verification.run(_origin, token) if smoke else "/"
+    database = app.config["DATABASE"]
+    if database.is_file() and import_store.pending(database):
+        import_store.requeue_interrupted(database)
+    return _origin + landing
+
+
+_restored = False
+_foreground = False
+_deferred_scan = None
+
+
+def resume(online, foreground, smoke):
+    """Called serially, both at Activity launch and from Android's JobService."""
+    global _restored, _foreground, _deferred_scan
+    from models import import_store, recovery_store
+    from services import background, paths, media_discovery
+    database = paths.database_path()
+    if not database.is_file():
+        return False
+    if not online:
+        if background.pending(database):
+            background.schedule()
+            return True
+        return False
+    restored = {}
+    if not _restored:
+        restored = background.recover(database)
+        _restored = True
+        _deferred_scan = restored.get("scan")
+    if _deferred_scan is not None and not import_store.pending(database):
+        if "scan" in recovery_store.tasks(database) and media_discovery.scan_summary(database)["status"] not in ("running", "recognizing"):
+            media_discovery.start_scan(database, refresh=_deferred_scan.get("refresh", False))
+        _deferred_scan = None
+    if foreground and not _foreground and not smoke:
+        _foreground = True
+        if "scan" not in restored and not background.pending(database):
+            media_discovery.start_autoscan(database)
+    return background.pending(database)

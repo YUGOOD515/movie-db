@@ -265,6 +265,17 @@ def heartbeat_and_next(database, owner, active):
         return db.execute("SELECT MIN(CASE WHEN state = 'running' THEN lease_until ELSE next_at END) FROM import_job WHERE library_path = ? AND state IN ('queued', 'running')", (str(Path(database).resolve()),)).fetchone()[0]
 
 
+def requeue_interrupted(database):
+    """Android 私有库只由一个进程使用。进程重建时归还被中断的那次尝试，保留探测检查点。"""
+    with closing(_connect(database)) as db, db:
+        return db.execute("""
+            UPDATE import_job
+               SET state = 'queued', owner = '', lease_until = 0, next_at = 0,
+                   attempts = MAX(attempts - 1, 0)
+             WHERE library_path = ? AND state = 'running'
+        """, (str(Path(database).resolve()),)).rowcount
+
+
 def pending(database):
     if not store.store_path(database).is_file():
         return False

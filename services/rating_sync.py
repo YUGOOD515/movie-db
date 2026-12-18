@@ -12,7 +12,8 @@ from connectors import douban, mdblist
 from models.database import connect_database
 from models.library import update_imdb_ratings, update_title_ratings
 from queries.manager import get_all_title_ids
-from services import imdb_identity
+from services import background, imdb_identity
+from models import recovery_store
 
 
 DEFAULT_WORKERS = 3
@@ -148,6 +149,9 @@ def refresh_douban_ratings(database_path: str | Path, progress_callback=None) ->
 
     with closing(connect_database(database_path)) as db:
         rows = get_douban_refresh_targets(db)
+    if background.schedule and progress_callback:
+        done = recovery_store.completed(database_path, "douban")
+        rows = [row for row in rows if row["title_id"] not in done]
     result = {"douban_total": len(rows), "douban_completed": 0, "douban_succeeded": 0, "douban_message": None}
     if not rows:
         return result
@@ -224,6 +228,7 @@ def start_rating_refresh(
     with _job_lock:
         if _job_state["running"]:
             return {**_job_state, "started": False}
+        background.begin(database_path, "ratings", title_ids=title_ids)
         _job_state.update(
             running=True,
             total=len(title_ids),
@@ -249,6 +254,9 @@ def start_rating_refresh(
 
 def _run_rating_refresh(database_path: Path, title_ids: list[str]) -> None:
     def update_progress(progress: dict) -> None:
+        if background.schedule and progress.get("current_title_id"):
+            provider = "douban" if "douban_completed" in progress else "mdblist"
+            recovery_store.checkpoint(database_path, provider, progress["current_title_id"])
         with _job_lock:
             _job_state.update(progress)
 
@@ -258,6 +266,9 @@ def _run_rating_refresh(database_path: Path, title_ids: list[str]) -> None:
         logger.warning("IMDb 评分刷新失败：%s", error)
     if mdblist.create_config().mdblist_apikey:
         try:
+            if background.schedule:
+                done = recovery_store.completed(database_path, "mdblist")
+                title_ids = [title_id for title_id in title_ids if title_id not in done]
             result = sync_title_ratings(
                 database_path,
                 title_ids,
@@ -288,6 +299,7 @@ def _run_rating_refresh(database_path: Path, title_ids: list[str]) -> None:
             update_progress({"douban_message": "豆瓣评分刷新失败。"})
     with _job_lock:
         _job_state.update(running=False, current_title_id=None, phase=None)
+        background.finish(database_path, "ratings")
 
 
 def get_rating_refresh_status() -> dict:

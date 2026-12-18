@@ -1,7 +1,10 @@
 package io.moviedb.standalone
 
 import android.app.Activity
+import android.app.Application
 import android.content.Intent
+import android.content.Context
+import android.net.ConnectivityManager
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.os.Bundle
@@ -48,32 +51,52 @@ object Backend {
     private val worker = Executors.newSingleThreadExecutor()
     private val token = UUID.randomUUID().toString()
     private var page: String? = null
+    private lateinit var context: Application
+    private val smoke = BuildConfig.BUILD_TYPE == "smoke"
     var host = WeakReference<MainActivity>(null)
     internal var pending: Playback? = null
+
+    fun scheduleRecovery() = RecoveryJob.schedule(context)
+
+    private fun ensure(app: Context, foreground: Boolean): Boolean {
+        context = app.applicationContext as Application
+        if (!Python.isStarted()) Python.start(AndroidPlatform(app))
+        val runtime = Python.getInstance().getModule("android_runtime")
+        if (page == null) {
+            val bundle = File(app.cacheDir, "backend.zip")
+            app.assets.open("backend.zip").use { src ->
+                bundle.outputStream().use { src.copyTo(it) }
+            }
+            if (smoke) {
+                for (name in listOf("Test-1080p.mkv", "Test-2160p.mkv")) {
+                    app.assets.open(name).use { src ->
+                        File(app.filesDir, name).outputStream().use { src.copyTo(it) }
+                    }
+                }
+            }
+            page = runtime.callAttr("start", this, app.filesDir.path, bundle.path, token, smoke).toString()
+        }
+        val online = app.getSystemService(ConnectivityManager::class.java).activeNetwork != null
+        return runtime.callAttr("resume", online, foreground, smoke).toBoolean()
+    }
+
+    internal fun recover(context: Context, done: (Boolean?) -> Unit) {
+        worker.execute {
+            val pending = try { ensure(context, false) } catch (e: Exception) {
+                Log.e("MovieDB", "恢复后台任务失败", e)
+                null
+            }
+            done(pending)
+        }
+    }
 
     fun start(activity: MainActivity) {
         host = WeakReference(activity)
         worker.execute {
             try {
-                val app = activity.applicationContext
-                if (page == null) {
-                    if (!Python.isStarted()) Python.start(AndroidPlatform(app))
-                    val bundle = File(app.cacheDir, "backend.zip")
-                    app.assets.open("backend.zip").use { src ->
-                        bundle.outputStream().use { src.copyTo(it) }
-                    }
-                    val smoke = BuildConfig.BUILD_TYPE == "smoke"
-                    if (smoke) {
-                        for (name in listOf("Test-1080p.mkv", "Test-2160p.mkv")) {
-                            app.assets.open(name).use { src ->
-                                File(app.filesDir, name).outputStream().use { src.copyTo(it) }
-                            }
-                        }
-                    }
-                    page = Python.getInstance().getModule("android_runtime").callAttr(
-                        "start", this, app.filesDir.path, bundle.path, token, smoke
-                    ).toString()
-                }
+                ensure(activity.applicationContext, true)
+                if (smoke && activity.intent.getBooleanExtra("testRecovery", false))
+                    Python.getInstance().getModule("verification").callAttr("interruptible_work")
                 activity.runOnUiThread {
                     if (!activity.isDestroyed) activity.display(checkNotNull(page), token)
                 }
@@ -146,7 +169,17 @@ class MainActivity : Activity() {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    Log.i("MovieDB", "WebView " + Uri.parse(url).path)
+                    if (BuildConfig.BUILD_TYPE == "smoke") Log.i("MovieDB", "WebView " + Uri.parse(url).path)
+                }
+
+                override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
+                    val url = req.url
+                    // Cookies are scoped by host, not by port. Never forward them to a second local service.
+                    if ((req.isForMainFrame || url.host == origin.host) &&
+                        (url.scheme != origin.scheme || url.authority != origin.authority)) {
+                        return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
+                    }
+                    return null
                 }
             }
         }

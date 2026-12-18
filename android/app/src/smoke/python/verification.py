@@ -1,13 +1,15 @@
 """Offline smoke build only. Both HTTP peers run on the Android device."""
 import os
 from contextlib import closing
-from threading import Thread
+from threading import Thread, Event
 
 import requests
 from flask import Flask, Response, abort, request, send_file
 from werkzeug.serving import make_server
 
 SAMPLES = {1080: "Test-1080p.mkv", 2160: "Test-2160p.mkv"}
+_hold = Event()
+_probing = Event()
 
 
 def configure(root):
@@ -49,6 +51,30 @@ def configure(root):
             abort(404)
         return send_file(root / name, conditional=True)
 
+    @source.route("/resume/", methods=["PROPFIND"])
+    def resume_files():
+        if not request.authorization or request.authorization.password != "demo":
+            abort(401)
+        if _hold.is_set() and request.headers.get("Depth") == "1":
+            print("MovieDB HOLD scan", flush=True)
+            Event().wait(18)
+        rows = "".join(
+            f"<response><href>/resume/{letter}.mkv</href><propstat><prop><resourcetype/>"
+            f"<getcontentlength>{(root / SAMPLES[1080]).stat().st_size}</getcontentlength>"
+            "</prop></propstat></response>" for letter in "AB"
+        )
+        return Response(f'<multistatus xmlns="DAV:">{rows}</multistatus>', 207, mimetype="application/xml")
+
+    @source.get("/resume/<name>")
+    def resume_video(name):
+        if name not in ("A.mkv", "B.mkv"):
+            abort(404)
+        if _hold.is_set() and name == "B.mkv":
+            _probing.set()
+            print("MovieDB HOLD probe", flush=True)
+            Event().wait(18)
+        return send_file(root / SAMPLES[1080], conditional=True)
+
     server = make_server("127.0.0.1", 0, source, threaded=True)
     Thread(target=server.serve_forever, daemon=True).start()
     os.environ.update(TMDB_API_ORIGIN=f"http://127.0.0.1:{server.server_port}",
@@ -86,6 +112,10 @@ def run(origin, token):
     payload["config"]["password"] = "demo"
     session.post(endpoint, json=payload, headers={"Origin": origin}, timeout=15).raise_for_status()
     print("MovieDB CHECK WebDAV login OK", flush=True)
+    from models import drive_store
+    if drive_store.get_drive("恢复测试"):
+        drive_store.save_drive("恢复测试", "webdav", recovery_drive(), True)
+        media_source.forget("恢复测试")
     names = {row["name"] for row in media_source.list_directory("/" + mount)}
     check(names.issuperset(SAMPLES.values()), "WebDAV 列目录")
     for height, name in SAMPLES.items():
@@ -113,3 +143,33 @@ def run(origin, token):
         print(f"MovieDB CHECK {height}p WebDAV/probe/SQLite/Range OK, "
               f"bps={row['bit_rate']}, progress={row['position_ms']}", flush=True)
     return "/recent"
+
+
+def recovery_drive():
+    return {"url": os.environ["TMDB_API_ORIGIN"] + "/resume", "username": "demo", "password": "demo"}
+
+
+def interruptible_work():
+    """Opt-in emulator exercise. Block one of two probes while a rescan is pending."""
+    from models import drive_store, local_store, import_store
+    from services import paths, import_jobs, media_discovery, media_source
+    from time import monotonic, sleep
+    db = paths.database_path()
+    if any(row["title_id"] == "tt9001440" for row in import_store.status(db)["jobs"]):
+        print("MovieDB 恢复测试已运行，请在新的验证库中复测", flush=True)
+        return
+    drive_store.save_drive("恢复测试", "webdav", recovery_drive(), True)
+    media_source.forget("恢复测试")
+    local_store.add_root(db, "/恢复测试")
+    media_discovery.start_scan(db, refresh=True)
+    limit = monotonic() + 12
+    while media_discovery.scan_summary(db)["status"] in ("running", "recognizing") and monotonic() < limit:
+        sleep(.1)
+    items = [{"path": f"/恢复测试/{letter}.mkv"} for letter in "AB"]
+    _hold.set()
+    import_jobs.submit(db, paths.IMAGE_ROOT, [{"title_id": "tt9001440", "items": items}])
+    # Wait for the read of B before invalidating the in-memory discovery result.
+    while not _probing.wait(.1):
+        if monotonic() >= limit:
+            raise TimeoutError("验证任务未进入探测阶段，请使用新的验证库")
+    media_discovery.start_scan(db, refresh=True)

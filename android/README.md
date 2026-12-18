@@ -1,11 +1,38 @@
 # MovieDB Android 独立模式验证
 
-两个 APK 均为开发签名，支持 Android 9 及以上的 arm64-v8a 和 x86_64 设备，包名和数据目录互相独立。实际运行验证使用 Android 15 x86_64 模拟器。尚未验证 ARM64 真机硬解、HDR 显示、扬声器输出、各网盘登录和长时间后台任务。
+两个 APK 均为开发签名，面向 Android 9 及以上的 arm64-v8a 和 x86_64 设备，包名和数据目录互相独立。实际验证使用 Android 15 x86_64 模拟器。普通调试包仅适合受信任的测试设备。
 
 | 构建 | 包名 | 启动行为 |
 | --- | --- | --- |
 | smoke | `io.moviedb.standalone.smoke` | 自动校验后显示两段可播放的测试片。不需要电脑服务、网盘账号或 TMDB 密钥 |
 | debug | `io.moviedb.standalone` | 正常首次使用向导。需要自行添加网盘并配置 TMDB 凭据 |
+
+## 网盘登录
+
+在首次引导或“源数据”中添加网盘。账号密码和手动凭据沿用已有表单。Android 10 及以上可以主动将登录码保存至相册，Android 9 请截图。在网盘 App 的扫一扫中选取图片并确认，再切回 MovieDB。部分服务只接受摄像头扫码，这时可用另一台设备或选择其他登录方式。二维码会保存在相册中，请勿分享，用完及时删除。过期或应用进程被回收后须重新获取。
+
+OneDrive 和 Google Drive 会打开系统浏览器里的 OpenList 授权页，完成后将回调网址或 Refresh Token 粘贴回 MovieDB。授权结果仅在点击“完成登录”时提交。验证时已检查浏览器跳转和返回、夸克二维码生成与保存、WebDAV 登录及密码错误处理。第三方账号的最终确认和续期仍需实测。
+
+## 原生播放器
+
+轻触显示或隐藏控制栏，双击两侧后退或前进 10 秒，双击中央暂停或继续。横滑定位，左侧竖滑调窗口亮度，右侧竖滑调播放器音量。顶部提供返回、画中画和旋转，底部可拖动进度、切换倍速、音轨和字幕。画中画按钮仅在系统支持时出现。验证片含两条音轨和外挂中文字幕。
+
+## 任务恢复
+
+任务状态在应用私有的 `local.db` 中。进程重建后，关联任务沿用探测检查点，扫描会从目录重新开始并复用已有识别缓存，评分任务跳过已处理的条目。IMDb 更新重新下载和建库，发布完成前保留原索引。网络恢复后由 [JobScheduler](https://developer.android.com/reference/android/app/job/JobService) 安排执行，具体时间取决于系统调度和省电策略。手动强行停止后请重新打开应用。
+
+在新的验证库中，以下命令可以模拟进程回收。看到 `MovieDB HOLD scan` 和 `MovieDB HOLD probe` 后及时退到后台并执行 `am kill`。不要使用 `am force-stop` 来模拟正常回收。测试将写入两个测试文件的关联记录。
+
+```powershell
+adb shell am start -S -n io.moviedb.standalone.smoke/io.moviedb.standalone.MainActivity --ez testRecovery true
+adb logcat -d -s python.stdout MovieDB
+adb shell input keyevent 3
+Start-Sleep -Milliseconds 700
+adb shell am kill io.moviedb.standalone.smoke
+adb logcat -s MovieDB python.stdout python.stderr
+```
+
+确认新进程打印“后台任务开始检查”和“后台任务已完成”，且只补读 `/resume/B.mkv`。两份视频应各入库一次。冷启动的测试请求均访问本机临时服务，无需真实账号。
 
 ## 构建
 
@@ -33,4 +60,4 @@ adb logcat -s MovieDB python.stdout
 - [Chaquopy](https://chaquo.com/chaquopy/doc/current/android.html) 嵌入 Python 3.13。Gradle 只打包列出的后端和前端资源，排除桌面密钥模块与本地数据。库和配置位于应用私有的 `files/library`。IMDb 大数据集默认手动更新。Android 的 Pillow 暂用 11.0.0，桌面依赖保持原样。
 - WebView 只打开本进程的随机回环端口。页面请求需要进程内随机生成的 HttpOnly Cookie，播放器和探测器访问签名的 `/stream`。Kotlin 通过 Python 回调接收播放请求和报告进度。
 - [libmpv Android](https://github.com/jarnedemeulemeester/libmpv-android/tree/v1.1.0) 提供 libmpv 和 FFmpeg 9.0.2。探测绑定由 NDK 构建，Python 用 ctypes 调用 libavformat，沿用桌面解析和写库逻辑。升级 AAR 时应同步检查头文件版本、下载校验值与运行时版本。发布前需核对第三方许可、对应源码和依赖版本。
-- 当前只验证前台链路。Android 文件授权、后台恢复、外部授权页、完整播放器交互与发行打包仍待实现。
+- 未测试 ARM64 真机硬解、HDR 显示、扬声器输出及厂商长期省电限制。Android 本机目录授权和发行签名仍待实现。

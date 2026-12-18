@@ -19,7 +19,7 @@ from models import drive_store
 from models import local_store as store
 from models.database import connect_database
 from queries.association import get_associated_paths
-from services import media_source
+from services import background, media_source
 
 logger = logging.getLogger(__name__)
 
@@ -492,6 +492,7 @@ def cancel_scan(database) -> bool:
         current.pop("rescan", None)
         current.pop("rescan_refresh", None)
         current["status"] = "cancelled"
+        background.finish(database, "scan")
         return True
 
 
@@ -503,7 +504,10 @@ def start_scan(database, refresh=False):
         if current and current.get("status") in ("running", "recognizing"):
             current["rescan"] = True
             current["rescan_refresh"] = bool(current.get("rescan_refresh")) or refresh
+            if refresh:
+                background.begin(database, "scan", refresh=True)
             return False
+        background.begin(database, "scan", refresh=refresh)
         run_state = _empty_state("running")
         _scans[key] = run_state
     Thread(target=_scan_then_rescan, args=(key, database, refresh), daemon=True).start()
@@ -519,6 +523,8 @@ def _scan_then_rescan(key, database, refresh):
         with _lock:
             state = run_state if run_state is not None else (_scans.get(key) or {})
             again, refresh_again = state.pop("rescan", False), state.pop("rescan_refresh", False)
+            if not again and state is _scans.get(key):
+                background.finish(database, "scan")
         if again:
             start_scan(database, refresh_again)
 
