@@ -39,6 +39,40 @@
         }
     });
 
+    const nav = document.querySelector('.phone-nav');
+    if (nav) {
+        // Ignore small direction changes. Only switch sizes after sustained movement.
+        let anchor = scrollY;
+        let compact = false;
+        function resizeDock(next) {
+            anchor = scrollY;
+            if (next === compact) return;
+            compact = next;
+            nav.classList.toggle('is-compact', compact);
+        }
+        const more = nav.querySelector('.phone-more');
+        let menuOpen = false;
+        more.addEventListener('show.bs.dropdown', () => { menuOpen = true; });
+        more.addEventListener('hidden.bs.dropdown', () => {
+            menuOpen = false;
+            anchor = scrollY;
+        });
+        addEventListener('scroll', () => {
+            if (menuOpen) return;
+            const y = Math.max(0, scrollY);
+            if (compact) {
+                anchor = Math.max(anchor, y);
+                if (y < 32 || anchor - y >= 28) resizeDock(false);
+            } else {
+                anchor = Math.min(anchor, y);
+                if (y >= 96 && y - anchor >= 64) resizeDock(true);
+            }
+        }, {passive: true});
+        nav.addEventListener('focusin', event => {
+            if (event.target.matches(':focus-visible') && !menuOpen) resizeDock(false);
+        });
+    }
+
     const catalog = document.querySelector('#phone-catalog');
     if (catalog) {
         catalog.addEventListener('change', event => {
@@ -69,7 +103,7 @@
 
     // Don't restore an open menu or scroll lock from the WebView back/forward cache.
     addEventListener('pageshow', event => {
-        if (event.persisted && document.querySelector('.phone-sheet.show')) window.dismissMovieDBOverlay();
+        if (event.persisted && document.querySelector('.phone-sheet.show, .phone-more.show')) window.dismissMovieDBOverlay();
         // WebView can restore the last tapped radio after pageshow, even on
         // a history entry whose URL contains a different media type.
         if (catalog) setTimeout(() => catalog.reset(), 0);

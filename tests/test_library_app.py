@@ -437,6 +437,11 @@ class LibraryIntegrationTest(unittest.TestCase):
             catalog = self.client.get(url).get_data(as_text=True)
             self.assertIn("android.css", catalog)
             self.assertIn("android.js", catalog)
+            self.assertIn('aria-controls="phone-more-menu"', catalog)
+            self.assertIn('id="phone-more-menu"', catalog)
+            self.assertNotIn('id="site-sidebar"', catalog)
+            for path in ["/recent", "/unwatched", "/top", "/media", "/media/sources", "/settings"]:
+                self.assertIn(f'href="{path}"', catalog)
             self.assertIn('id="phone-filters"', catalog)
             self.assertIn('value="Sci-Fi" selected', catalog)
             self.assertIn('value="8" selected', catalog)
@@ -459,6 +464,7 @@ class LibraryIntegrationTest(unittest.TestCase):
         self.assertIn("site-menu-toggle", desktop)
         self.assertIn('data-filter-set="sort"', desktop)
         self.assertNotIn("phone-nav", desktop)
+        self.assertNotIn("phone-more-menu", desktop)
         self.assertNotIn("android.css", desktop)
         self.assertNotIn("android.js", desktop)
 

@@ -2,42 +2,159 @@
    for system bars, cutouts and the IME. */
 :root {
     --phone-nav-height: 4rem;
+    --phone-nav-gap: .875rem;
+    --phone-nav-space: calc(var(--phone-nav-height) + var(--phone-nav-gap));
     --phone-touch: 2.75rem;
     --phone-glass: rgba(var(--bs-body-bg-rgb), .93);
-    scroll-padding-bottom: calc(var(--phone-nav-height) + 1rem);
+    --dock-surface: rgba(37, 40, 45, .96);
+    --dock-edge: rgba(255, 255, 255, .23);
+    --dock-selection: rgba(255, 255, 255, .17);
+    --dock-shadow: rgba(0, 0, 0, .32);
+    scroll-padding-bottom: calc(var(--phone-nav-space) + 1rem);
+}
+
+[data-bs-theme="light"] {
+    --dock-surface: rgba(243, 245, 248, .96);
+    --dock-edge: rgba(255, 255, 255, .94);
+    --dock-selection: #fff;
+    --dock-shadow: rgba(16, 21, 30, .16);
 }
 
 body:has(.phone-nav) {
-    padding-bottom: calc(var(--phone-nav-height) + var(--status-dock-space, 0px) + 1rem);
+    padding-bottom: calc(var(--phone-nav-space) + var(--status-dock-space, 0px) + 1rem);
 }
 
-body:has(.phone-nav) .status-dock { bottom: calc(var(--phone-nav-height) + .5rem); }
+body:has(.phone-nav) .status-dock { bottom: calc(var(--phone-nav-space) + .75rem); }
+
+/* The dock has a fixed footprint in the page flow, even when collapsed. */
 .phone-nav {
     position: fixed;
-    inset: auto 0 0;
-    z-index: 980;
+    inset: auto 0 var(--phone-nav-gap);
+    margin-inline: auto;
+    width: min(23rem, calc(100% - 2rem));
     height: var(--phone-nav-height);
-    background: var(--phone-glass);
-    backdrop-filter: blur(18px);
-    border-top: 1px solid var(--media-card-border);
-}
-.phone-nav > * {
-    flex: 1;
     display: flex;
-    flex-direction: column;
+    gap: .625rem;
+    z-index: 980;
+    color: var(--media-accent);
+    -webkit-tap-highlight-color: transparent;
+}
+.phone-surface {
+    background: linear-gradient(165deg, rgba(255,255,255,.065), transparent 65%), var(--dock-surface);
+    border: 1px solid var(--media-card-border);
+    border-radius: var(--radius-pill);
+    corner-shape: round;
+    box-shadow: inset 0 1px 0 var(--dock-edge), 0 5px 18px var(--dock-shadow), 0 1px 3px var(--dock-shadow);
+}
+.phone-tabs {
+    display: flex;
+    flex: 1;
+    padding: .3125rem;
+}
+.phone-tabs a, .phone-more {
+    display: flex;
     align-items: center;
     justify-content: center;
-    gap: .25rem;
-    background: none;
-    border: 0;
-    padding: 0;
-    color: var(--bs-secondary-color);
+    color: inherit;
     text-decoration: none;
-    font-size: .75rem;
+    transition: transform .2s var(--ease-out), background-color .2s;
 }
-.phone-nav .app-icon, .phone-links .app-icon, .phone-back .app-icon { width: 1.3rem; height: 1.3rem; }
-.phone-nav :is([aria-current], .active, :active) { color: var(--media-accent); font-weight: 700; }
-.phone-nav [aria-current] .app-icon, .phone-nav .active .app-icon { stroke-width: 2.5; }
+.phone-tabs a {
+    flex: 1;
+    flex-direction: column;
+    gap: .2rem;
+    border-radius: inherit;
+    corner-shape: round;
+    font-size: .75rem;
+    font-weight: 500;
+    line-height: 1.25;
+}
+.phone-nav .app-icon, .phone-back .app-icon { width: 1.3rem; height: 1.3rem; }
+.phone-tabs a[aria-current] {
+    background: var(--dock-selection);
+    box-shadow: inset 0 1px 0 var(--dock-edge), 0 1px 4px rgba(0,0,0,.12);
+    font-weight: 700;
+}
+.phone-tabs a:not([aria-current]) { color: var(--bs-body-color); }
+.phone-nav:has(.phone-menu [aria-current]) .phone-more, .phone-more.show {
+    background: var(--media-accent);
+    color: var(--media-accent-contrast);
+}
+.phone-tabs a:active, .phone-more:active { transform: scale(.94); }
+.phone-tabs a:active { background-color: var(--media-selected-bg); }
+.phone-nav :focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.phone-more {
+    aspect-ratio: 1;
+    height: 100%;
+    padding: 0;
+}
+.phone-more .app-icon { width: 1.625rem; height: 1.625rem; }
+.phone-more:not(.show) [data-icon="x"], .phone-more.show [data-icon="ellipsis"] { display: none; }
+.phone-nav:has(.phone-more.show) { z-index: 1041; }
+/* An outside tap dismisses the menu without also playing the card underneath. */
+.phone-nav:has(.phone-more.show)::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: rgba(0, 0, 0, .12);
+}
+.phone-menu.dropdown-menu {
+    --bs-dropdown-spacer: .625rem;
+    --bs-dropdown-padding-y: .5rem;
+    width: min(15rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - var(--phone-nav-space) - 1.5rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background-color: var(--bs-body-bg);
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
+    padding-inline: .5rem;
+    color: var(--media-accent);
+    transform-origin: calc(100% - var(--phone-nav-height) / 2) bottom;
+}
+.phone-menu .dropdown-item {
+    display: flex;
+    gap: .875rem;
+    align-items: center;
+    padding-inline: .875rem;
+    min-height: var(--phone-touch);
+    border-radius: var(--radius-control);
+    color: inherit;
+    font-size: .9375rem;
+}
+.phone-menu .dropdown-item:is(:hover, :focus-visible, :active, [aria-current]) {
+    background: var(--media-selected-bg);
+    color: var(--media-accent);
+}
+.phone-menu .app-icon { width: 1.125rem; height: 1.125rem; }
+.phone-menu .dropdown-divider { margin: .375rem .75rem; border-color: var(--media-card-border); }
+.phone-menu #theme-toggle::after { content: attr(aria-label); }
+@media (prefers-reduced-motion: no-preference) {
+    .phone-nav { transition: width .24s var(--ease-out), height .24s var(--ease-out); }
+    .phone-menu.show { animation: phone-menu-in .22s var(--ease-out); }
+}
+@keyframes phone-menu-in {
+    from { opacity: 0; transform: translateY(.5rem) scale(.86); }
+}
+@media (min-width: 576px) {
+    :root { --phone-nav-gap: 1.25rem; }
+    .phone-nav { width: 28rem; gap: .75rem; }
+    .phone-tabs a { flex-direction: row; gap: .55rem; font-size: .9375rem; }
+    .phone-menu .dropdown-item { min-height: 3rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .phone-tabs a, .phone-more { transition: none; }
+}
+
+.phone-nav.is-compact {
+    width: min(14.5rem, calc(100% - 2rem));
+    height: 3.5rem;
+    gap: .5rem;
+}
+.phone-nav.is-compact .phone-tabs a { gap: 0; }
+.phone-nav.is-compact .phone-tabs span { display: none; }
+
 .phone-back {
     position: fixed;
     top: .5rem;
@@ -65,17 +182,6 @@ body:not(:has(.phone-back, .task-center:not([hidden]))) main.pt-5 {
 .phone-sheet .offcanvas-header { padding-block: .625rem; }
 .phone-sheet :is(.btn, .icon-btn, select, .btn-close) { min-height: var(--phone-touch); }
 .phone-sheet :is(.icon-btn, .btn-close) { min-width: var(--phone-touch); box-sizing: border-box; }
-.phone-links { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.phone-links .btn {
-    min-height: 5rem;
-    background: var(--bs-tertiary-bg);
-    color: var(--bs-body-color);
-    font-size: .875rem;
-}
-.phone-links .btn:is([aria-current], :active) {
-    background: var(--media-accent);
-    color: var(--media-accent-contrast);
-}
 #phone-catalog .chip-btn { justify-content: center; height: var(--phone-touch); }
 #phone-catalog .segmented-control .btn, .management-header .segmented-control .btn {
     display: inline-flex;
@@ -100,7 +206,10 @@ nav.genre-pills a, .settings-nav .nav-link {
 .management-header .segmented-control { overflow-x: auto; scrollbar-width: none; }
 .management-header .segmented-control .btn { flex: 1 0 auto; }
 .management-header .manager-search input, [aria-controls="association-sources"] { min-height: var(--phone-touch); }
-.settings-main { min-height: calc(100dvh - var(--phone-nav-height) - 1rem); }
+.settings-main { min-height: calc(100dvh - var(--phone-nav-space) - 1rem); }
+@media (min-width: 992px) {
+    .settings-main { height: calc(100dvh - var(--phone-nav-space) - 1rem); }
+}
 .library-section.mb-5 { margin-bottom: 2rem !important; }
 .empty-state.p-5 { padding: 1.5rem !important; }
 
@@ -169,8 +278,8 @@ nav.genre-pills a, .settings-nav .nav-link {
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
-    :root { --phone-nav-height: 3rem; }
-    .phone-nav > * { flex-direction: row; gap: .5rem; }
+    :root { --phone-nav-height: 3.5rem; --phone-nav-gap: .5rem; }
+    .phone-tabs a { flex-direction: row; gap: .375rem; font-size: .875rem; }
     .home-hero-slide { min-height: 0; }
     .home-hero-content { padding-block: 3rem; }
     .home-hero-tagline, .home-hero-overview { display: none; }

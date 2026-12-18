@@ -3,36 +3,37 @@
     <a class="phone-back icon-btn" href="{{ url_for('index') }}" aria-label="返回" data-phone-back>{{ ui_icon('arrow-left') }}</a>
 {% endif %}
 
-<nav class="phone-nav d-flex" aria-label="主导航">
-    {% for endpoint, label, icon, related in [
-        ('index', '媒体库', 'film', ['recent_added_library', 'unwatched_library', 'top_rated_library']),
-        ('catalog', '分类', 'layout-grid', []),
-        ('favorites_library', '收藏', 'bookmark', ['collection_detail'])
-    ] %}
-        <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint or request.endpoint in related %} aria-current="page"{% endif %}>
-            {{ ui_icon(icon) }}{{ label }}
-        </a>
-    {% endfor %}
-    <button type="button" data-bs-toggle="offcanvas" data-bs-target="#site-sidebar" aria-controls="site-sidebar"
-            {% if request.endpoint in ['media', 'media_sources', 'settings_page'] %}class="active"{% endif %}>
-        {{ ui_icon('ellipsis') }}更多
-    </button>
-</nav>
-
-<aside class="offcanvas offcanvas-bottom phone-sheet" tabindex="-1" id="site-sidebar" aria-labelledby="more-title">
-    <div class="offcanvas-header gap-2">
-        <h2 class="h5 fw-bold mb-0 me-auto" id="more-title">更多</h2>
-        <button type="button" class="icon-btn" id="theme-toggle" aria-label="切换明暗主题">{{ ui_icon('moon') }}</button>
-        <button type="button" class="btn-close ms-0" data-bs-dismiss="offcanvas" aria-label="关闭"></button>
-    </div>
-    <div class="offcanvas-body pt-0">
-        {% for links in [nav_groups[2][1], nav_groups[0][1][1:]] %}
-            <nav class="phone-links d-grid gap-2{% if not loop.last %} mb-3{% endif %}" aria-label="{{ '管理' if loop.first else '浏览' }}">
-                {% for endpoint, label, icon, related in links %}
-                    <a class="btn d-flex flex-column align-items-center justify-content-center gap-2" href="{{ url_for(endpoint) }}"
-                       {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ ui_icon(icon) }}{{ label }}</a>
-                {% endfor %}
-            </nav>
+<nav class="phone-nav" aria-label="主导航">
+    <div class="phone-tabs phone-surface">
+        {% for endpoint, label, icon, related in [
+            ('index', '媒体库', 'film', ['title_detail']),
+            ('catalog', '分类', 'layout-grid', []),
+            ('favorites_library', '收藏', 'bookmark', ['collection_detail'])
+        ] %}
+            <a href="{{ url_for(endpoint) }}" aria-label="{{ label }}"{% if request.endpoint == endpoint or request.endpoint in related %} aria-current="page"{% endif %}>
+                {{ ui_icon(icon) }}<span>{{ label }}</span>
+            </a>
         {% endfor %}
     </div>
-</aside>
+
+    <div class="dropup">
+        <button type="button" class="phone-more phone-surface" data-bs-toggle="dropdown" data-bs-display="static"
+                aria-controls="phone-more-menu" aria-expanded="false" aria-label="更多">
+            {{ ui_icon('ellipsis') }}{{ ui_icon('x') }}
+        </button>
+        <div class="dropdown-menu dropdown-menu-end phone-menu phone-surface" id="phone-more-menu" aria-label="更多">
+            {% for links in [nav_groups[0][1][1:], nav_groups[2][1]] %}
+                <div role="group" aria-label="{{ '浏览' if loop.first else '管理' }}">
+                    {% for endpoint, label, icon, related in links %}
+                        <a class="dropdown-item" href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>
+                            {{ ui_icon(icon) }}{{ label }}
+                            {% if request.endpoint == endpoint %}{{ ui_icon('check', 'ms-auto') }}{% endif %}
+                        </a>
+                    {% endfor %}
+                </div>
+                <hr class="dropdown-divider">
+            {% endfor %}
+            <button type="button" class="dropdown-item" id="theme-toggle" aria-label="切换明暗主题">{{ ui_icon('moon') }}</button>
+        </div>
+    </div>
+</nav>
