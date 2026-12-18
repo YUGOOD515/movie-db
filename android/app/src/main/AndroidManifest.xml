@@ -3,7 +3,8 @@
     <application android:label="@string/app_name" android:allowBackup="false"
         android:theme="@style/MovieDB"
         android:networkSecurityConfig="@xml/network">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

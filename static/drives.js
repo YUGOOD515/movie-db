@@ -2,6 +2,7 @@
     const form = document.querySelector("[data-drive-form]");
     if (!form) return;
     const setup = form.hasAttribute("data-drive-setup");
+    const android = navigator.userAgent.includes("MovieDB-Android/");
     const kindInput = form.querySelector("[data-drive-kind]");
     const mountInput = form.querySelector("[data-drive-mount-input]");
     const resultBox = form.querySelector("[data-drive-result]");
@@ -81,6 +82,8 @@
         clearTimeout(qrTimer);
         qrTimer = null;
         qrSession++;
+        form.querySelectorAll("[data-android-qr]").forEach(node => node.remove());
+        form.querySelectorAll("[data-drive-oauth-input]").forEach(input => { input.value = ""; });
         form.querySelectorAll("[data-drive-qr], [data-drive-oauth-paste]").forEach(box => { box.hidden = true; });
         form.querySelectorAll("[data-drive-qr-start] span").forEach(label => { label.textContent = "获取二维码"; });
     }
@@ -275,9 +278,27 @@
         status.textContent = setup ? "" : "请扫码并在手机上确认登录…";
         box.hidden = false;
         button.querySelector("span").textContent = "重新获取";
+        if (android) {
+            const actions = el("div", "d-grid gap-2");
+            actions.dataset.androidQr = "";
+            const save = el("button", "btn btn-sm chip-btn", "保存二维码到相册");
+            save.type = "button";
+            const note = el("p", "ui-row-hint m-0", "切到网盘 App，在扫一扫中选择相册。确认后回到这里，登录码请勿分享。");
+            save.onclick = async () => {
+                save.disabled = true;
+                const result = await post("/android/login/qr", { login_id: started.login_id });
+                if (session !== qrSession) return;
+                save.disabled = !!result.ok;
+                if (result.ok) save.textContent = "已保存到相册";
+                note.textContent = result.message;
+            };
+            actions.append(save, note);
+            status.before(actions);
+        }
         const deadline = Date.now() + (started.expires_in || 300) * 1000;
         const poll = async () => {
             if (Date.now() > deadline) {
+                fields.querySelector("[data-android-qr]")?.remove();
                 image.classList.add("is-expired");
                 status.textContent = "二维码已过期，请重新获取。";
                 return;
@@ -285,6 +306,7 @@
             const result = await post("/manager/drives/qr-login", { action: "poll", login_id: started.login_id });
             if (session !== qrSession) return;
             if (result.ok && result.pending) { qrTimer = setTimeout(poll, 2000); return; }
+            fields.querySelector("[data-android-qr]")?.remove();
             if (!result.ok) {
                 image.classList.add("is-expired");
                 status.textContent = result.message || "登录失败，请重新获取二维码。";
@@ -311,7 +333,14 @@
         const paste = fields.querySelector("[data-drive-oauth-paste]");
         const page = button.dataset.oauthPage;
         renderResult(resultBox, null);
-        if (button.dataset.oauthEmbedded === "true" && window.pywebview?.api?.authorize) {
+        if (android) {
+            const input = paste.querySelector("[data-drive-oauth-input]");
+            input.style.webkitTextSecurity = "disc";
+            input.placeholder = "授权完成后，将回调网址或 Refresh Token 粘贴到这里";
+            paste.hidden = false;
+            window.location.assign(page);
+            return;
+        } else if (button.dataset.oauthEmbedded === "true" && window.pywebview?.api?.authorize) {
             button.disabled = true;
             const result = await window.pywebview.api.authorize(button.dataset.oauthUrl);
             button.disabled = false;
@@ -330,7 +359,9 @@
         const input = button.closest("[data-drive-oauth-paste]").querySelector("[data-drive-oauth-input]");
         if (!input.value.trim()) { input.focus(); return; }
         button.disabled = true;
-        await finishOauth(input.value.trim());
+        const value = input.value.trim();
+        input.value = "";
+        await finishOauth(value);
         button.disabled = false;
     }));
 

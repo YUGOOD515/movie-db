@@ -51,7 +51,6 @@ def configure(root):
 
 
 def run(origin, token):
-    from models import drive_store
     from models.database import connect_database
     from queries.title import get_playable_file
     from services import paths, media_source, setup_wizard, media_import
@@ -73,10 +72,15 @@ def run(origin, token):
         session.get(origin + route, timeout=15).raise_for_status()
     print("MovieDB CHECK backend OK", flush=True)
     mount = "测试网盘"
-    drive_store.save_drive(mount, "webdav", {
-        "url": os.environ["TMDB_API_ORIGIN"] + "/dav", "username": "demo", "password": "demo"
-    }, True)
-    media_source.forget(mount)
+    endpoint = origin + "/manager/drives/save"
+    payload = {"mount": mount, "kind": "webdav", "config": {
+        "url": os.environ["TMDB_API_ORIGIN"] + "/dav", "username": "demo", "password": "invalid"
+    }}
+    check(session.post(endpoint, json=payload, headers={"Origin": origin}, timeout=15).status_code == 400,
+          "WebDAV 应拒绝错误密码")
+    payload["config"]["password"] = "demo"
+    session.post(endpoint, json=payload, headers={"Origin": origin}, timeout=15).raise_for_status()
+    print("MovieDB CHECK WebDAV login OK", flush=True)
     names = {row["name"] for row in media_source.list_directory("/" + mount)}
     check(names == set(SAMPLES.values()), "WebDAV 列目录")
     for height, name in SAMPLES.items():

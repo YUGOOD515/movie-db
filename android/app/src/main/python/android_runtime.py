@@ -53,7 +53,7 @@ def start(bridge, files, bundle, token, smoke):
         import verification
         verification.configure(root)
 
-    from app import app
+    from app import app, _setup_guard
     from flask import request, abort
     from werkzeug.serving import make_server, WSGIRequestHandler
 
@@ -69,6 +69,25 @@ def start(bridge, files, bundle, token, smoke):
         if request.endpoint != "stream" and not secrets.compare_digest(
                 request.cookies.get("moviedb", "").encode(), token.encode()):
             abort(403)
+
+    @app.post("/android/login/qr")
+    def save_login_image():
+        denied = _setup_guard()
+        if denied is not None:
+            return denied
+        from services.drives import active_qr
+        from connectors.login_image import encoded_image
+        body = request.get_json(silent=True)
+        try:
+            login_id = body.get("login_id") if isinstance(body, dict) else None
+            encoded = encoded_image(active_qr(login_id))
+            active_qr(login_id)
+            error = bridge.saveLoginImage(encoded)
+        except ValueError as exc:
+            return {"ok": False, "message": str(exc)}, 400
+        if error:
+            return {"ok": False, "message": error}, 400
+        return {"ok": True, "message": "请在网盘 App 中从相册扫码，确认后返回。用完请删除相册中的登录码。"}
 
     server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=QuietHandler)
     _origin = f"http://127.0.0.1:{server.server_port}"

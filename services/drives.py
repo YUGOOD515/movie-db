@@ -341,15 +341,24 @@ def qr_start(kind, mount, create=False):
         raise DriveError(describe_error(error)) from None
     if not isinstance(login.get("state"), dict):
         raise DriveError("无法获取登录二维码，请稍后重试")
+    qr = _qr_source(login["qr"])
     login_id = secrets.token_urlsafe(16)
     now = time.monotonic()
     with _qr_lock:
         for key in [key for key, item in _qr_logins.items() if now - item["at"] > QR_TTL]:
             _qr_logins.pop(key, None)
         _qr_logins[login_id] = {"kind": kind, "mount": mount, "create": create, "driver": driver,
-                                "config": config, "state": login["state"], "at": now}
-    return {"ok": True, "login_id": login_id, "qr": _qr_source(login["qr"]), "hint": login.get("hint", ""),
+                                "config": config, "state": login["state"], "at": now, "qr": qr}
+    return {"ok": True, "login_id": login_id, "qr": qr, "hint": login.get("hint", ""),
             "expires_in": QR_TTL}
+
+
+def active_qr(login_id):
+    with _qr_lock:
+        item = _qr_logins.get(str(login_id or ""))
+        if not item or time.monotonic() - item["at"] > QR_TTL:
+            raise ValueError("二维码已过期，请重新获取。")
+        return item["qr"]
 
 
 def _qr_source(value):

@@ -2,6 +2,7 @@ package io.moviedb.standalone
 
 import android.app.Activity
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
@@ -12,6 +13,7 @@ import android.view.View
 import android.webkit.*
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -40,6 +42,9 @@ internal data class Playback(
 )
 
 object Backend {
+    fun saveLoginImage(encoded: String): String =
+        host.get()?.let { saveLoginImage(it.applicationContext, encoded) } ?: "请回到 MovieDB 后再试。"
+
     private val worker = Executors.newSingleThreadExecutor()
     private val token = UUID.randomUUID().toString()
     private var page: String? = null
@@ -121,6 +126,7 @@ class MainActivity : Activity() {
         val view = WebView(this)
         browser = view
         view.apply {
+            settings.userAgentString += " MovieDB-Android/1"
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -128,6 +134,14 @@ class MainActivity : Activity() {
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                     val url = req.url
+                    if (req.isForMainFrame && url.scheme == "https" && url.authority == "api.oplist.org") {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(this@MainActivity, "没有可用的浏览器，请安装浏览器或手动填写凭据。", Toast.LENGTH_LONG).show()
+                        }
+                        return true
+                    }
                     return url.scheme != origin.scheme || url.authority != origin.authority
                 }
 
