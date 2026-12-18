@@ -107,6 +107,7 @@
     </section>
     {% else %}
     {% if page.featured %}{{ featured_hero(page.featured) }}{% endif %}
+    {% if not android_app or page.recent_watch %}
     <section class="library-section library-section--first{% if page.featured %} library-section--after-hero{% endif %} mb-5" aria-labelledby="recent-watch-heading">
         {{ section_header('最近观看', heading_id='recent-watch-heading', rail=page.recent_watch) }}
         {% if page.recent_watch %}
@@ -116,6 +117,8 @@
         {% endif %}
     </section>
 
+    {% endif %}
+    {% if not android_app or page.collections %}
     <section class="library-section mb-5" aria-labelledby="collections-heading">
         {{ section_header('收藏夹', heading_id='collections-heading', rail=page.collections) }}
         {% if page.collections %}
@@ -125,6 +128,7 @@
         {% endif %}
     </section>
 
+    {% endif %}
     <section class="library-section mb-5" aria-labelledby="recent-added-heading">
         {{ section_header('最近添加', url_for('recent_added_library'), heading_id='recent-added-heading', rail=page.recent_added) }}
         {% if page.recent_added %}
@@ -135,6 +139,7 @@
     </section>
 
     {% for heading, genres, media_type in [('电影类别', page.movie_genres, 'movie'), ('剧集类别', page.series_genres, 'series')] %}
+        {% if not android_app or genres %}
         <section class="library-section mb-5" aria-label="{{ heading }}">
             {{ section_header(heading, url_for('catalog', type=media_type), rail=genres) }}
             {% if genres %}
@@ -143,8 +148,10 @@
                 {{ empty_state('当前没有可用类别。') }}
             {% endif %}
         </section>
+        {% endif %}
     {% endfor %}
 
+    {% if not android_app or page.unwatched %}
     <section class="library-section mb-5" aria-labelledby="unwatched-heading">
         {{ section_header('未观看', url_for('unwatched_library'), heading_id='unwatched-heading', rail=page.unwatched) }}
         {% if page.unwatched %}
@@ -154,6 +161,8 @@
         {% endif %}
     </section>
 
+    {% endif %}
+    {% if not android_app or page.top_movies %}
     <section class="library-section" aria-labelledby="top-heading">
         {{ section_header('最受好评的电影', url_for('top_rated_library'), heading_id='top-heading', rail=page.top_movies) }}
         {% if page.top_movies %}
@@ -162,6 +171,7 @@
             {{ empty_state('目前没有满足条件的电影。') }}
         {% endif %}
     </section>
+    {% endif %}
     {% endif %}
 {% endblock %}
 

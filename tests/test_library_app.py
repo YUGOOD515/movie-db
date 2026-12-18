@@ -431,6 +431,37 @@ class LibraryIntegrationTest(unittest.TestCase):
             ["马修·麦康纳", "安妮·海瑟薇"],
         )
 
+    def test_android_navigation_and_filters_are_runtime_only(self):
+        url = "/catalog?type=movie&genre=Sci-Fi&rating=8&language=en&sort=rating"
+        with patch.dict(movie_app.app.jinja_env.globals, android_app=True):
+            catalog = self.client.get(url).get_data(as_text=True)
+            self.assertIn("android.css", catalog)
+            self.assertIn("android.js", catalog)
+            self.assertIn('id="phone-filters"', catalog)
+            self.assertIn('value="Sci-Fi" selected', catalog)
+            self.assertIn('value="8" selected', catalog)
+            self.assertIn('value="rating" selected', catalog)
+            self.assertIn("星际穿越", catalog)
+            self.assertNotIn("data-auto-submit", catalog)
+            self.assertNotIn("site-menu-toggle", catalog)
+            detail = self.client.get("/title/tt0816692").get_data(as_text=True)
+            self.assertIn("data-phone-back", detail)
+            with patch.object(movie_app, "_library_ready", return_value=False):
+                setup = self.client.get("/setup").get_data(as_text=True)
+            self.assertIn("data-setup-back", setup)
+            self.assertNotIn("phone-nav", setup)
+            settings = self.client.get("/settings").get_data(as_text=True)
+            self.assertNotIn("PLAYER_PATH", settings)
+            self.assertNotIn("FFPROBE_PATH", settings)
+            self.assertIn("FFPROBE_TIMEOUT", settings)
+
+        desktop = self.client.get(url, headers={"User-Agent": "MovieDB-Android/1"}).get_data(as_text=True)
+        self.assertIn("site-menu-toggle", desktop)
+        self.assertIn('data-filter-set="sort"', desktop)
+        self.assertNotIn("phone-nav", desktop)
+        self.assertNotIn("android.css", desktop)
+        self.assertNotIn("android.js", desktop)
+
     def test_home_catalog_and_title_viewmodels_render_expected_data(self):
         home = self.client.get("/").get_data(as_text=True)
         self.assertIn("data-home-hero", home)

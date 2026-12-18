@@ -29,7 +29,7 @@
                     <div class="detail-primary d-flex flex-column align-items-start">
                         {% if media.logo_path %}
                             <img class="detail-logo img-fluid object-fit-contain mb-4" src="{{ url_for('static', filename=media.logo_path) }}" alt="{{ media.name }}标志" data-media-logo>
-                            <h1 class="visually-hidden" id="detail-title">{{ media.name }}</h1>
+                            <h1 class="visually-hidden" id="detail-title"{% if android_app %} data-logo-fallback{% endif %}>{{ media.name }}</h1>
                         {% else %}
                             <h1 class="display-4 fw-semibold lh-1 mb-4" id="detail-title">{{ media.name }}</h1>
                         {% endif %}

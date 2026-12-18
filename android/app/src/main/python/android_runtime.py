@@ -56,6 +56,12 @@ def start(bridge, files, bundle, token, smoke):
         verification.configure(root)
 
     from app import app, _setup_guard
+    app.jinja_env.globals["android_app"] = True
+    # WebView localStorage is scoped to the random port of this process.
+    theme_file = root / "theme"
+    app.jinja_env.globals["android_theme"] = (
+        "light" if theme_file.is_file() and theme_file.read_bytes() == b"light" else "dark"
+    )
     if not smoke:
         os.environ.pop("MOVIEDB_AUTOSCAN_DISABLED", None)
     os.environ.pop("MOVIEDB_IMPORTS_DISABLED", None)
@@ -74,6 +80,18 @@ def start(bridge, files, bundle, token, smoke):
         if request.endpoint != "stream" and not secrets.compare_digest(
                 request.cookies.get("moviedb", "").encode(), token.encode()):
             abort(403)
+
+    @app.post("/android/theme")
+    def save_theme():
+        denied = _setup_guard()
+        if denied is not None:
+            return denied
+        theme = request.form.get("theme")
+        if theme not in ("light", "dark"):
+            abort(400)
+        theme_file.write_text(theme, encoding="utf-8")
+        app.jinja_env.globals["android_theme"] = theme
+        return "", 204
 
     @app.post("/android/login/qr")
     def save_login_image():

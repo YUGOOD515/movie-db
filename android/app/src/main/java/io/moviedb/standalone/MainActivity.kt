@@ -133,6 +133,11 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::navigateBack
+            )
+        }
         status(if (BuildConfig.BUILD_TYPE == "smoke") "正在验证网盘读取与视频入库…" else "正在打开 MovieDB…")
         Backend.start(this)
     }
@@ -193,9 +198,15 @@ class MainActivity : Activity() {
     }
 
     @Deprecated("WebView history")
-    override fun onBackPressed() {
-        val view = browser
-        if (view != null && view.canGoBack()) view.goBack() else finish()
+    override fun onBackPressed() = navigateBack()
+
+    private fun navigateBack() {
+        val view = browser ?: return finish()
+        view.evaluateJavascript("window.dismissMovieDBOverlay?.()") { handled ->
+            if (handled != "true" && !isDestroyed && !isFinishing) {
+                if (view.canGoBack()) view.goBack() else finish()
+            }
+        }
     }
 
     override fun onDestroy() {

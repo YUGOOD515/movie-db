@@ -142,7 +142,7 @@ def run(origin, token):
             check(data.status_code == 206 and data.content == file.read(4096), "Range")
         print(f"MovieDB CHECK {height}p WebDAV/probe/SQLite/Range OK, "
               f"bps={row['bit_rate']}, progress={row['position_ms']}", flush=True)
-    return "/recent"
+    return "/"
 
 
 def recovery_drive():

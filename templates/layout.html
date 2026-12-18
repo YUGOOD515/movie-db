@@ -11,10 +11,18 @@
         <!-- http://getbootstrap.com/docs/5.3/ -->
         <link href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}" rel="stylesheet">
         <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
+        {% if android_app %}
+        <link href="{{ url_for('static', filename='android.css') }}" rel="stylesheet">
+        <script src="{{ url_for('static', filename='android.js') }}" defer></script>
+        {% endif %}
         <script>
             (() => {
                 try {
+                    {% if android_app %}
+                    document.documentElement.dataset.bsTheme = {{ android_theme|default('dark')|tojson }};
+                    {% else %}
                     document.documentElement.dataset.bsTheme = localStorage.getItem("media-theme") || "dark";
+                    {% endif %}
                 } catch {}
                 // 从卡片进入时开启共享元素转场（见 effects.js / style.css 的 data-vt-from）
                 try {
@@ -59,6 +67,9 @@
             ])),
         ] %}
 
+        {% if android_app and not first_run %}
+        {% include "_android_nav.html" %}
+        {% elif not android_app %}
         <button class="site-menu-toggle" type="button" data-bs-toggle="offcanvas" data-bs-target="#site-sidebar" aria-controls="site-sidebar" aria-label="打开导航">
             {{ ui_icon('menu', '') }}
         </button>
@@ -93,6 +104,7 @@
                 </div>
             </div>
         </aside>
+        {% endif %}
 
         <main class="{% block main_class %}pt-5 mt-3 pb-5{% endblock %}">
             {% block main %}{% endblock %}

@@ -1,0 +1,196 @@
+/* Only loaded in the Android WebView. MainActivity already insets the viewport
+   for system bars, cutouts and the IME. */
+:root {
+    --phone-nav-height: 4rem;
+    --phone-touch: 2.75rem;
+    --phone-glass: rgba(var(--bs-body-bg-rgb), .93);
+    scroll-padding-bottom: calc(var(--phone-nav-height) + 1rem);
+}
+
+body:has(.phone-nav) {
+    padding-bottom: calc(var(--phone-nav-height) + var(--status-dock-space, 0px) + 1rem);
+}
+
+body:has(.phone-nav) .status-dock { bottom: calc(var(--phone-nav-height) + .5rem); }
+.phone-nav {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 980;
+    height: var(--phone-nav-height);
+    background: var(--phone-glass);
+    backdrop-filter: blur(18px);
+    border-top: 1px solid var(--media-card-border);
+}
+.phone-nav > * {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: .25rem;
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--bs-secondary-color);
+    text-decoration: none;
+    font-size: .75rem;
+}
+.phone-nav .app-icon, .phone-links .app-icon, .phone-back .app-icon { width: 1.3rem; height: 1.3rem; }
+.phone-nav :is([aria-current], .active, :active) { color: var(--media-accent); font-weight: 700; }
+.phone-nav [aria-current] .app-icon, .phone-nav .active .app-icon { stroke-width: 2.5; }
+.phone-back {
+    position: fixed;
+    top: .5rem;
+    left: .75rem;
+    z-index: 1010;
+    width: var(--phone-touch);
+    height: var(--phone-touch);
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--phone-glass);
+    color: var(--media-accent);
+}
+.task-center { --orb-left: 3.75rem; --orb-top: .625rem; }
+body:not(:has(.phone-back)) .task-center { --orb-left: .75rem; }
+body:not(:has(.phone-back, .task-center:not([hidden]))) main.pt-5 {
+    padding-top: .5rem !important;
+}
+.phone-sheet.offcanvas-bottom {
+    --bs-offcanvas-height: auto;
+    --bs-offcanvas-border-width: 0;
+    max-height: 92dvh;
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+    corner-shape: squircle;
+}
+.phone-sheet .offcanvas-header { padding-block: .625rem; }
+.phone-sheet :is(.btn, .icon-btn, select, .btn-close) { min-height: var(--phone-touch); }
+.phone-sheet :is(.icon-btn, .btn-close) { min-width: var(--phone-touch); box-sizing: border-box; }
+.phone-links { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.phone-links .btn {
+    min-height: 5rem;
+    background: var(--bs-tertiary-bg);
+    color: var(--bs-body-color);
+    font-size: .875rem;
+}
+.phone-links .btn:is([aria-current], :active) {
+    background: var(--media-accent);
+    color: var(--media-accent-contrast);
+}
+#phone-catalog .chip-btn { justify-content: center; height: var(--phone-touch); }
+#phone-catalog .segmented-control .btn, .management-header .segmented-control .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.5rem;
+    padding-inline: clamp(.5rem, 3vw, 1rem);
+}
+#phone-catalog .offcanvas-body > label { flex-shrink: 0; }
+nav.genre-pills, .settings-nav {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+nav.genre-pills a, .settings-nav .nav-link {
+    flex: none;
+    white-space: nowrap;
+    min-height: var(--phone-touch);
+    align-content: center;
+}
+.management-header :is(form, [data-discovery-controls], .manager-search, .segmented-control) { width: 100%; }
+.management-header .segmented-control { overflow-x: auto; scrollbar-width: none; }
+.management-header .segmented-control .btn { flex: 1 0 auto; }
+.management-header .manager-search input, [aria-controls="association-sources"] { min-height: var(--phone-touch); }
+.settings-main { min-height: calc(100dvh - var(--phone-nav-height) - 1rem); }
+.library-section.mb-5 { margin-bottom: 2rem !important; }
+.empty-state.p-5 { padding: 1.5rem !important; }
+
+.detail-hero { min-height: 0; }
+.detail-content { padding-top: clamp(10rem, 32dvh, 20rem); padding-bottom: 1rem; }
+.detail-hero:has(.detail-backdrop-fallback:not(.d-none)) .detail-content { padding-top: 4.5rem; }
+.detail-hero:has(.detail-backdrop-fallback:not(.d-none)) .detail-hero-media { display: none; }
+.detail-primary, .detail-feature { min-width: 0; overflow-wrap: anywhere; }
+.detail-action-row { max-width: none; --btn-unit-height: 3rem; }
+.detail-play-slot:only-child { flex: 1; }
+.detail-info-toggle {
+    top: .5rem;
+    right: .75rem;
+    width: var(--phone-touch);
+    height: var(--phone-touch);
+    background: var(--phone-glass);
+    border-radius: 50%;
+    corner-shape: round;
+    opacity: 1;
+}
+.detail-meta { row-gap: .5rem !important; }
+.detail-favorite { color: var(--media-accent); background-color: var(--media-selected-bg); }
+.season-nav { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; }
+.season-pill-btn { min-height: var(--phone-touch); }
+.poster-link .text-truncate {
+    display: -webkit-box !important;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.media-rail .poster-link .small { flex-wrap: wrap; }
+
+/* Onboarding keeps its own navigation until the library exists. */
+[data-at="welcome"] [data-setup-back], [data-at="finale"] [data-setup-back] { display: none; }
+[data-setup-back] { width: var(--phone-touch); height: var(--phone-touch); font-size: 1.25rem; }
+.onboard .onboard-top { gap: .5rem; }
+.onboard-progress { flex-wrap: wrap; }
+.onboard:not([data-posters]):not([data-at="welcome"]) .onboard-form { padding-top: 1rem; }
+.onboard:not([data-at="welcome"]) .onboard-stage { padding-top: .5rem; }
+.onboard[data-at="drive"] .onboard-eyebrow { display: none; }
+.onboard[data-at="drive"] .onboard-title { font-size: 1.65rem; margin-bottom: .5rem; }
+.onboard[data-at="drive"] :is(.onboard-lead, .drive-picker) { margin-bottom: 1rem; }
+[data-android-qr] .chip-btn { min-height: var(--phone-touch); justify-content: center; }
+.onboard[data-at="welcome"] .onboard-scene > .onboard-actions { width: 100%; }
+.onboard[data-at="welcome"] .onboard-actions .btn { width: 100%; justify-content: center; }
+.onboard:not([data-posters])[data-at="welcome"] .onboard-form { padding-top: 16dvh; }
+
+@media (max-width: 575.98px) {
+    .media-rail--span-2 { --rail-count: 2.6; }
+    .poster-link .small { flex-wrap: wrap; }
+    .poster-link .small > :last-child { white-space: nowrap; }
+}
+@media (max-width: 359.98px) {
+    .poster-link .small { font-size: .75rem; column-gap: .25rem !important; }
+}
+
+@media (max-width: 767.98px) {
+    .home-hero-slide { min-height: 62dvh; }
+    .home-hero-content { padding-block: 7rem 4rem; }
+    .home-hero-tagline { display: none; }
+    .home-hero-overview { margin-bottom: 1rem !important; }
+    .home-hero-actions > *, .home-hero-actions .btn { flex: 1; }
+    .home-hero-actions .btn { justify-content: center; min-height: 3rem; width: 100%; }
+    .detail-feature { width: 100%; }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+    :root { --phone-nav-height: 3rem; }
+    .phone-nav > * { flex-direction: row; gap: .5rem; }
+    .home-hero-slide { min-height: 0; }
+    .home-hero-content { padding-block: 3rem; }
+    .home-hero-tagline, .home-hero-overview { display: none; }
+    .home-hero-controls { bottom: 1rem; }
+    .home-hero-controls .ms-auto { display: none !important; }
+    .library-section--after-hero { margin-top: 0; }
+    .detail-content { padding-top: 4rem; }
+    .detail-primary { align-self: center; }
+    .detail-logo { max-height: 5rem; }
+    .detail-feature .detail-meta { margin-bottom: .5rem !important; }
+    .detail-ratings-row { margin-top: .5rem !important; padding-top: 0 !important; }
+    .detail-scrim { background-color: rgba(var(--bs-body-bg-rgb), .44); }
+    #phone-filters .offcanvas-body { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-block: .5rem; }
+}
+
+@media (min-width: 768px) and (max-width: 991.98px) {
+    .detail-primary {
+        flex-basis: calc(var(--grid-col) * 4 + var(--grid-gap) * 3);
+        width: calc(var(--grid-col) * 4 + var(--grid-gap) * 3);
+    }
+    .detail-play-slot { flex: 1; }
+    .detail-favorite-form { flex-basis: var(--btn-unit-height); }
+}

@@ -30,6 +30,9 @@
     {% set is_filtered = filters.type != 'all' or filters.genre or filters.language or filters.year or filters.rating or filters.sort != 'added' %}
 
     <section class="container-xl" aria-labelledby="genre-page-heading">
+        {% if android_app %}
+        {% include "_android_catalog.html" %}
+        {% else %}
         {% call page_header("类别", "筛选结果：共 " ~ page["items"]|length ~ " 部作品", "genre-page-heading") %}
             {% if is_filtered %}
                 <a class="link-secondary link-underline-opacity-0 link-underline-opacity-75-hover" href="{{ url_for('catalog') }}" title="清除所有筛选">{{ ui_icon('circle-x', 'me-1') }}重置</a>
@@ -67,6 +70,7 @@
                 {% endfor %}
             </div>
         </form>
+        {% endif %}
 
         {% if page["items"] %}
             <div class="row row-cols-2 row-cols-sm-3 row-cols-md-4 row-cols-lg-6 g-3 g-lg-4">

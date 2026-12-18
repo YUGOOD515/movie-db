@@ -1,0 +1,52 @@
+{{ page_header("分类", "共 " ~ page["items"]|length ~ " 部作品", "genre-page-heading") }}
+
+{% macro field(key, label, current, values, all_label=none, suffix="", labels={}) %}
+    <label class="d-flex align-items-center gap-3">
+        <span class="text-nowrap">{{ label }}</span>
+        <select class="form-select" name="{{ key }}">
+            {% if all_label %}<option value="">{{ all_label }}</option>{% endif %}
+            {% for value in values %}
+                <option value="{{ value }}"{% if current == value %} selected{% endif %}>{{ labels.get(value, value ~ suffix) }}</option>
+            {% endfor %}
+        </select>
+    </label>
+{% endmacro %}
+
+<form action="{{ url_for('catalog') }}" method="get" class="mb-3" id="phone-catalog" autocomplete="off">
+    <div class="d-flex justify-content-between align-items-center gap-2">
+        <div class="segmented-control" role="group" aria-label="媒体类型筛选">
+            {% for value, label in [('all', '全部'), ('movie', '电影'), ('series', '剧集')] %}
+                <input class="btn-check" type="radio" name="type" value="{{ value }}" id="media-type-{{ value }}"{% if filters.type == value %} checked{% endif %}>
+                <label class="btn btn-sm" for="media-type-{{ value }}">{{ label }}</label>
+            {% endfor %}
+        </div>
+        <button class="btn chip-btn" type="button" data-bs-toggle="offcanvas" data-bs-target="#phone-filters" aria-controls="phone-filters">
+            {{ ui_icon('sliders-horizontal') }}筛选
+        </button>
+    </div>
+    {% if is_filtered %}
+        <div class="d-flex gap-2 align-items-center small mt-2">
+            <span class="text-body-secondary text-break me-auto">
+                {{ [filters.genre, filters.language, (filters.year ~ "年") if filters.year, (filters.rating|int ~ "分及以上") if filters.rating, sort_labels[filters.sort]]|select|join(" · ") }}
+            </span>
+            <a href="{{ url_for('catalog') }}" class="link-body-emphasis text-nowrap py-2">重置</a>
+        </div>
+    {% endif %}
+    <div class="offcanvas offcanvas-bottom phone-sheet" tabindex="-1" id="phone-filters" aria-labelledby="filters-heading">
+        <div class="offcanvas-header">
+            <h2 class="h5 fw-bold mb-0" id="filters-heading">筛选与排序</h2>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="关闭"></button>
+        </div>
+        <div class="offcanvas-body d-flex flex-column gap-3">
+            {{ field("genre", "类别", filters.genre, page.options.genres, "全部类别") }}
+            {{ field("year", "年份", filters.year, page.options.years, "全部年份", "年") }}
+            {{ field("rating", "评分", filters.rating, [9, 8, 7, 6], "全部分数", "分及以上") }}
+            {{ field("language", "语言", filters.language, page.options.languages, "全部语言") }}
+            {{ field("sort", "排序", filters.sort, sort_labels, labels=sort_labels) }}
+        </div>
+        <div class="d-flex gap-3 p-3">
+            <a class="btn chip-btn px-4" href="{{ url_for('catalog') }}">重置</a>
+            <button class="btn media-primary-action flex-grow-1" type="submit">应用筛选</button>
+        </div>
+    </div>
+</form>

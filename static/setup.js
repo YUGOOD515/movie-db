@@ -522,6 +522,14 @@
         button.setAttribute("aria-label", button.getAttribute("aria-label").replace(/^(显示|隐藏)/, shown ? "显示" : "隐藏"));
         button.title = shown ? "显示" : "隐藏";
     }));
+    root.querySelector("[data-setup-back]")?.addEventListener("click", () => {
+        if (busy) return;
+        if (at === "drive" && qrKind) {
+            kindSelect.dispatchEvent(new Event("change"));
+            qrKind = "";
+        }
+        go({ drive: "welcome", tmdb: "drive", ai: "drive", mdblist: "ai" }[at]);
+    });
     root.querySelectorAll("[data-go]").forEach(button => button.addEventListener("click", () => {
         if (button.dataset.go === "tmdb") prepareTmdb();
         go(button.dataset.go);
