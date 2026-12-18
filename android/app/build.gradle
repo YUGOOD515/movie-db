@@ -1,0 +1,82 @@
+plugins {
+    id 'com.android.application' version '9.2.1'
+    id 'com.chaquo.python' version '17.2.0'
+}
+
+def python = System.getProperty("os.name").startsWith("Windows") ? 'python3.13.exe' : 'python3.13'
+android {
+    namespace 'io.moviedb.standalone'
+    compileSdk 37
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'io.moviedb.standalone'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '0.1-dev'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        smoke {
+            initWith debug
+            applicationIdSuffix '.smoke'
+        }
+    }
+    sourceSets.main.assets.srcDir 'build/generated/backend'
+    sourceSets.main.jniLibs.srcDir 'build/generated/native'
+    sourceSets.smoke.assets.srcDir 'build/generated/samples'
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.13'
+        buildPython(python)
+        pip {
+            install 'flask==3.1.3'
+            install 'guessit==4.4.0'
+            install 'pillow==11.0.0'
+            install 'python-dotenv==1.2.3'
+            install 'requests==2.34.2'
+        }
+    }
+}
+
+configurations { mpvArchive }
+def mpv = 'dev.jdtech.mpv:libmpv:1.1.0'
+dependencies {
+    implementation mpv
+    mpvArchive "${mpv}@aar"
+}
+
+def backend = tasks.register('backend', Zip) {
+    from(rootProject.file('..')) {
+        include 'app.py', 'models/**/*.py', 'connectors/**/*.py', 'services/**/*.py',
+                'queries/**/*.py', 'viewmodels/**/*.py', 'templates/**/*.html',
+                'static/*.js', 'static/*.css', 'static/*.png', 'static/vendor/**',
+                'static/icons/drives/**', 'static/icons/ratings/**', 'static/templates/**',
+                'migrations/library_schema.sql', '.env.example'
+        exclude 'connectors/tmdb_builtin.py'
+    }
+    archiveFileName = 'backend.zip'
+    destinationDirectory = layout.buildDirectory.dir('generated/backend')
+}
+def nativeProbe = tasks.register('nativeProbe', Exec) {
+    inputs.files '../build_probe.py', '../probe.c', configurations.mpvArchive
+    outputs.dir layout.buildDirectory.dir('generated/native')
+    doFirst {
+        commandLine python, '../build_probe.py', layout.buildDirectory.dir('probe').get().asFile,
+                androidComponents.sdkComponents.ndkDirectory.get().asFile, configurations.mpvArchive.singleFile
+    }
+}
+tasks.named('preBuild') { dependsOn backend, nativeProbe }
+def samples = tasks.register('samples', Exec) {
+    inputs.file '../samples.py'
+    outputs.dir layout.buildDirectory.dir('generated/samples')
+    commandLine python, '../samples.py', layout.buildDirectory.dir('generated/samples').get().asFile
+}
+tasks.matching { it.name == 'preSmokeBuild' }.configureEach { dependsOn samples }

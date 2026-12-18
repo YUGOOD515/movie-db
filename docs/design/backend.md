@@ -64,6 +64,8 @@
 
 ## 媒体来源与播放
 
+Android 独立模式的验证工程位于 [android/](../../android/README.md)。它在应用进程里运行 Python，沿用本机签名流、数据库和进度回调。下文关于外部播放器进程与 ffprobe 可执行文件的约定适用于桌面端。Android 通过原生 Surface 播放 libmpv 画面，媒体探测与播放器共用同一份 FFmpeg 动态库。
+
 - 播放器和 ffprobe 只访问 MovieDB 自己的 `/stream` 地址，由 `services/media_stream.py` 转发；不把网盘直链交给外部程序，因为直链会过期且可能带令牌。同目录及 `Subs`/`字幕` 等子目录下的外挂字幕在启动播放器前由 MovieDB 缓存到本机临时目录（本机挂载直接用原路径），再以本地文件路径传给播放器（避免 MPC-HC、IINA、VLC 对远程 HTTP 字幕地址的兼容问题），查找或下载失败不阻塞视频播放。
 - 播放器默认用安装包自带的官方 mpv（`paths.BUNDLED_MPV`），作为独立进程启动，通过 JSON IPC 读取进度：macOS / Linux 用 Unix 套接字，Windows 用命名管道。不嵌入 libmpv，因为界面是系统 WebView，嵌入画面要另做原生窗口，浏览器模式也用不了。只有内置 mpv 加 `--config-dir` 使用 `packaging/mpv/mpv.conf`，用户自己的播放器不改动配置。官方 macOS 包要求 macOS 15，更低版本不使用内置 mpv（`player.BUNDLED_MPV_MIN_MACOS`）。
 - `/stream` 的 502 与上游 5XX 记录失败阶段、异常类型及已知上游 HTTP 状态（不可得时为 unknown）。驱动可随 `DriveError` 保留状态码；不记录异常原文、堆栈、Cookie、直链或本机播放签名。

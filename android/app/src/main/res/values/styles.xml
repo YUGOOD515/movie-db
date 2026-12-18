@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">MovieDB</string>
+    <style name="MovieDB" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#ffffff</item>
+        <item name="android:windowBackground">#151719</item>
+    </style>
+</resources>

@@ -287,6 +287,8 @@ def resolve_player(overrides: dict | None = None) -> tuple[str, str | None]:
 
     ``overrides`` 用于设置页检测尚未保存的值。
     """
+    if hasattr(sys, "getandroidapilevel"):
+        return "mpv", "libmpv"
     env = {**os.environ, **(overrides or {})}
     choice = (env.get("PLAYER") or "").strip().casefold()
     custom = (env.get("PLAYER_PATH") or "").strip()
@@ -343,6 +345,9 @@ def play_video(
     progress_callback=None,
     subtitles: list[str] | tuple[str, ...] = (),
 ):
+    if hasattr(sys, "getandroidapilevel"):
+        from android_runtime import play
+        return play(video_url, start_position_ms, progress_callback, subtitles)
     generation = _next_playback_generation()
     kind, path = resolve_player()
     start_seconds = max(int(start_position_ms), 0) / 1000

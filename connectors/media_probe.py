@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from fractions import Fraction
 from pathlib import Path
 from urllib.parse import urlparse
@@ -95,6 +96,10 @@ def explain_failure(stderr: str, video_url: str = "") -> tuple[str, str]:
 
 
 def probe_video(video_url: str) -> dict:
+    if hasattr(sys, "getandroidapilevel"):
+        from android_runtime import probe
+        return _parse_probe(probe(video_url))
+
     command = [
         executable(),
         "-v",
@@ -132,6 +137,10 @@ def probe_video(video_url: str) -> dict:
     except (TypeError, json.JSONDecodeError) as error:
         raise ValueError("ffprobe 返回了无效的 JSON 数据。") from error
 
+    return _parse_probe(payload)
+
+
+def _parse_probe(payload: dict) -> dict:
     streams = payload.get("streams") or []
     media_format = payload.get("format") or {}
     video_stream = next(
