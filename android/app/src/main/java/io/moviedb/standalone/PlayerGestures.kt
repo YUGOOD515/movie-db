@@ -22,11 +22,12 @@ internal class PlayerGestures(
         var brightness = 0.5f
         var level = 100
         var initialLevel = level
+        surface.contentDescription = "显示或隐藏播放控制"
+        surface.setOnClickListener { controls() }
         val taps = GestureDetector(activity, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                controls()
-                return true
+                return surface.performClick()
             }
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 when {

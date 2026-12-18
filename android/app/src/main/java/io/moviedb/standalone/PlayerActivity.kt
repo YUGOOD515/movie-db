@@ -103,7 +103,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
                     timer.removeCallbacks(hide)
                 }
                 override fun onProgressChanged(view: SeekBar, value: Int, user: Boolean) {
-                    if (user) clock.text = time(duration * value / max) + " / " + time(duration)
+                    if (user) clock.text = getString(R.string.playback_time, time(duration * value / max), time(duration))
                 }
                 override fun onStopTrackingTouch(view: SeekBar) {
                     seekTo(duration * view.progress / max)
@@ -315,7 +315,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
                 duration = (length * 1000).toLong()
                 if (!dragging) {
                     seek.progress = (10000 * pos / length).toInt()
-                    clock.text = time(position) + " / " + time(duration)
+                    clock.text = getString(R.string.playback_time, time(position), time(duration))
                 }
                 if (mpv.getPropertyBoolean("eof-reached") == true && !paused) {
                     setPaused(true)
