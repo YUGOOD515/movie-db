@@ -1,69 +1,262 @@
 package io.moviedb.standalone
 
 import android.app.Activity
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.app.AlertDialog
+import android.app.PictureInPictureParams
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.*
 import android.util.Log
+import android.util.Rational
 import android.view.*
 import android.widget.*
 import dev.jdtech.mpv.MPVLib
 import org.json.JSONArray
+import kotlin.math.abs
 
 class PlayerActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var media: Playback
     private var player: MPVLib? = null
     private val timer = Handler(Looper.getMainLooper())
-    private var lastPosition = 0L
+    private var position = 0L
+    private var duration = 0L
     private var lastSave = 0L
     private var dragging = false
+    private var speed = 1.0
+    private var volume = 100.0
+    private var paused = false
+    private var loaded = false
+    private val tracks = mutableMapOf<String, String>()
     private lateinit var seek: SeekBar
     private lateinit var pause: Button
     private lateinit var clock: TextView
+    private lateinit var hint: TextView
+    private lateinit var panel: LinearLayout
+    private lateinit var header: LinearLayout
+    private lateinit var speedButton: Button
+    private val hide = Runnable { controls(false) }
+    private val clearHint = Runnable { hint.visibility = View.GONE }
+    private val canPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    private fun dp(size: Int) = (size * resources.displayMetrics.density).toInt()
+
+    private fun button(label: String, click: () -> Unit) = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        minWidth = 0
+        minimumWidth = 0
+        setPadding(dp(9), 0, dp(9), 0)
+        setOnClickListener { controls(true); click() }
+    }
+
+    private fun row() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(6), 0, dp(6), 0)
+    }
+
+    private fun shade(top: Boolean) = GradientDrawable(
+        if (top) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
+        intArrayOf(0xe6000000.toInt(), 0x66000000)
+    )
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val selection = Backend.pending
-        if (selection == null) {
-            finish()
-            return
-        }
+        val selection = Backend.pending ?: run { finish(); return }
         media = selection
         Backend.pending = null
-        lastPosition = selection.startMs
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        position = media.startMs
         val surface = SurfaceView(this)
         surface.holder.addCallback(this)
-        pause = Button(this).apply {
-            text = "暂停"
-            setOnClickListener { player?.command(arrayOf("cycle", "pause")) }
+        hint = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xBB111111.toInt())
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            text = "正在加载…"
         }
-        clock = TextView(this)
+        header = row().apply {
+            background = shade(true)
+            addView(button("返回") { finish() })
+            addView(TextView(context).apply {
+                text = Uri.parse(media.url).lastPathSegment
+                setSingleLine()
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                setTextColor(Color.WHITE)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (canPip) addView(button("小窗") { smallWindow() })
+            addView(button("旋转") {
+                requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            })
+        }
+        pause = button("暂停") { togglePause() }
+        clock = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12f }
         seek = SeekBar(this).apply {
-            max = 1000
+            max = 10000
+            contentDescription = "播放进度"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onStartTrackingTouch(view: SeekBar) { dragging = true }
-                override fun onProgressChanged(view: SeekBar, value: Int, user: Boolean) {}
+                override fun onStartTrackingTouch(view: SeekBar) {
+                    dragging = true
+                    timer.removeCallbacks(hide)
+                }
+                override fun onProgressChanged(view: SeekBar, value: Int, user: Boolean) {
+                    if (user) clock.text = time(duration * value / max) + " / " + time(duration)
+                }
                 override fun onStopTrackingTouch(view: SeekBar) {
-                    player?.command(arrayOf("seek", (view.progress / 10.0).toString(), "absolute-percent+exact"))
+                    seekTo(duration * view.progress / max)
                     dragging = false
+                    controls(true)
                 }
             })
         }
-        val controls = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(Button(context).apply {
-                text = "返回"
-                setOnClickListener { finish() }
+        speedButton = button("1×") { speeds() }
+        panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = shade(false)
+            addView(row().apply {
+                addView(seek, LinearLayout.LayoutParams(0, dp(40), 1f))
+                addView(clock)
+                setPadding(0, 0, dp(16), 0)
             })
-            addView(clock)
-            addView(seek, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(pause)
+            addView(row().apply {
+                for (item in listOf(pause, speedButton, button("音轨") { selectTrack("audio") },
+                        button("字幕") { selectTrack("sub") })) {
+                    addView(item, LinearLayout.LayoutParams(0, dp(48), 1f))
+                }
+            })
         }
         showContent(FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
             addView(surface, FrameLayout.LayoutParams(-1, -1))
-            addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+            addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         })
+        PlayerGestures(this, surface, { position }, ::seekTo, ::message,
+            { controls(panel.visibility != View.VISIBLE) }, ::togglePause) {
+            volume = it.toDouble()
+            player?.setPropertyDouble("volume", volume)
+        }
+        controls(true)
+    }
+
+    private fun controls(visible: Boolean) {
+        timer.removeCallbacks(hide)
+        val show = visible && !isInPictureInPictureMode
+        header.visibility = if (show) View.VISIBLE else View.GONE
+        panel.visibility = header.visibility
+        placeSubtitles()
+        if (show && !paused && !dragging) timer.postDelayed(hide, 3600)
+        if (Build.VERSION.SDK_INT >= 30 && !isInPictureInPictureMode) {
+            window.insetsController?.apply {
+                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (show) show(WindowInsets.Type.systemBars()) else hide(WindowInsets.Type.systemBars())
+            }
+        }
+    }
+
+    private fun placeSubtitles() {
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val offset = if (panel.visibility != View.VISIBLE) 100 else if (landscape) 69 else 84
+        player?.setPropertyInt("sub-pos", offset)
+    }
+
+    private fun time(ms: Long): String {
+        val seconds = ms.coerceAtLeast(0) / 1000
+        return if (seconds < 3600) "%02d:%02d".format(seconds / 60, seconds % 60)
+        else "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
+
+    private fun message(text: String) {
+        if (isInPictureInPictureMode) return
+        hint.text = text
+        hint.visibility = View.VISIBLE
+        timer.removeCallbacks(clearHint)
+        timer.postDelayed(clearHint, 1100)
+    }
+
+    private fun togglePause() {
+        val mpv = player ?: return
+        if (mpv.getPropertyBoolean("eof-reached") == true) {
+            seekTo(0)
+            paused = true
+        }
+        setPaused(!paused)
+        controls(true)
+    }
+
+    private fun setPaused(value: Boolean) {
+        paused = value
+        player?.setPropertyBoolean("pause", value)
+        pause.text = if (value) "继续" else "暂停"
+        if (value) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            save()
+        } else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun seekTo(target: Long) {
+        if (duration <= 0) return
+        val ms = target.coerceIn(0L, duration - 1)
+        player?.command(arrayOf("seek", (ms / 1000.0).toString(), "absolute+exact"))
+        message(time(ms))
+    }
+
+    private fun speeds() {
+        val options = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
+        val labels = options.map { it.toString().removeSuffix(".0") + "×" }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("播放速度")
+            .setSingleChoiceItems(labels, options.indexOf(speed)) { dialog, which ->
+                speed = options[which]
+                player?.setPropertyDouble("speed", speed)
+                speedButton.text = labels[which]
+                dialog.dismiss()
+                controls(true)
+            }.show()
+    }
+
+    private fun selectTrack(type: String) {
+        val mpv = player ?: return
+        val subtitle = type == "sub"
+        val key = if (subtitle) "sid" else "aid"
+        val list = mutableListOf<Pair<String, String>>()
+        if (subtitle) list.add("no" to "关闭字幕")
+        for (i in 0 until (mpv.getPropertyInt("track-list/count") ?: 0)) {
+            val path = "track-list/$i/"
+            if (mpv.getPropertyString(path + "type") != type) continue
+            val id = mpv.getPropertyInt(path + "id")?.toString() ?: continue
+            val label = listOf("title", "lang", "codec").mapNotNull { mpv.getPropertyString(path + it) }
+                .filter { it.isNotBlank() && it != "und" }.joinToString(" · ")
+            list.add(id to "$id    $label")
+        }
+        if (list.size <= (if (subtitle) 1 else 0)) {
+            message(if (subtitle) "没有可用字幕" else "没有可用音轨")
+            return
+        }
+        val current = mpv.getPropertyString(key)
+        AlertDialog.Builder(this).setTitle(if (subtitle) "字幕" else "音轨")
+            .setSingleChoiceItems(list.map { it.second }.toTypedArray(), list.indexOfFirst { it.first == current }) { dialog, index ->
+                tracks[key] = list[index].first
+                mpv.setPropertyString(key, list[index].first)
+                dialog.dismiss()
+                controls(true)
+            }.show()
+    }
+
+    private fun smallWindow() {
+        if (!canPip || isInPictureInPictureMode || !loaded) return
+        val options = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+        if (!runCatching { enterPictureInPictureMode(options) }.getOrDefault(false)) message("请允许画中画权限")
+    }
+
+    override fun onPictureInPictureModeChanged(small: Boolean, config: Configuration) {
+        super.onPictureInPictureModeChanged(small, config)
+        if (!::panel.isInitialized) return
+        if (small) hint.visibility = View.GONE
+        controls(!small)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -73,20 +266,32 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             return
         }
         player = mpv
+        loaded = false
         mpv.setOptionString("config", "no")
         mpv.setOptionString("msg-level", "all=no")
         mpv.setOptionString("vo", "gpu")
         mpv.setOptionString("gpu-context", "android")
-        mpv.setOptionString("hwdec", if (android.os.Build.HARDWARE.startsWith("ranchu")) "no" else "mediacodec-copy")
+        mpv.setOptionString("hwdec", if (Build.HARDWARE.startsWith("ranchu")) "no" else "mediacodec-copy")
         mpv.setOptionString("demuxer-max-bytes", "24MiB")
         mpv.setOptionString("keep-open", "yes")
-        mpv.setOptionString("start", (lastPosition / 1000.0).toString())
+        mpv.setOptionString("start", (position / 1000.0).toString())
         mpv.init()
         mpv.requestLogMessages("no")
+        mpv.addObserver(object : MPVLib.EventObserver {
+            override fun eventEndFile(reason: Int, error: Int) {
+                if (error < 0) timer.post {
+                    if (player === mpv && !isFinishing) {
+                        Toast.makeText(this@PlayerActivity, "视频读取失败，请检查网盘连接。", Toast.LENGTH_LONG).show()
+                        finish()
+                    }
+                }
+            }
+        })
         mpv.attachSurface(holder.surface)
+        mpv.setPropertyDouble("speed", speed)
+        mpv.setPropertyDouble("volume", volume)
+        setPaused(paused)
         mpv.command(arrayOf("loadfile", media.url))
-        val subtitles = JSONArray(media.subtitles)
-        for (i in 0 until subtitles.length()) mpv.command(arrayOf("sub-add", subtitles.getString(i), "auto"))
         timer.post(tick)
     }
 
@@ -94,51 +299,77 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         override fun run() {
             val mpv = player ?: return
             val pos = mpv.getPropertyDouble("time-pos")
-            val duration = mpv.getPropertyDouble("duration")
-            pause.text = if (mpv.getPropertyBoolean("pause") == true) "继续" else "暂停"
-            if (pos != null && duration != null && duration > 0.0) {
-                lastPosition = (pos * 1000).toLong()
-                if (!dragging) seek.progress = (1000 * pos / duration).toInt()
-                clock.text = "%d:%02d".format(pos.toInt() / 60, pos.toInt() % 60)
-                if (kotlin.math.abs(lastPosition - lastSave) >= 3000) {
+            val length = mpv.getPropertyDouble("duration")
+            if (pos != null && length != null && length > 0.0) {
+                if (!loaded) {
+                    loaded = true
+                    hint.visibility = View.GONE
+                    val subs = JSONArray(media.subtitles)
+                    for (i in 0 until subs.length()) {
+                        mpv.command(arrayOf("sub-add", subs.getString(i), if (i == 0) "select" else "auto"))
+                    }
+                    tracks.forEach { (key, value) -> mpv.setPropertyString(key, value) }
+                    placeSubtitles()
+                }
+                position = (pos * 1000).toLong()
+                duration = (length * 1000).toLong()
+                if (!dragging) {
+                    seek.progress = (10000 * pos / length).toInt()
+                    clock.text = time(position) + " / " + time(duration)
+                }
+                if (mpv.getPropertyBoolean("eof-reached") == true && !paused) {
+                    setPaused(true)
+                    pause.text = "重播"
+                    controls(true)
+                }
+                if (abs(position - lastSave) >= 3000) {
                     save()
                     if (BuildConfig.BUILD_TYPE == "smoke") {
                         val size = mpv.getPropertyInt("width")
                         val codec = mpv.getPropertyString("audio-codec-name")
                         val drops = mpv.getPropertyInt("frame-drop-count")
                         val decoderDrops = mpv.getPropertyInt("decoder-frame-drop-count")
-                        Log.i("MovieDB", "mpv $size px, audio=$codec, position=$lastPosition ms, drops=$drops, decoder=$decoderDrops")
+                        Log.i("MovieDB", "mpv $size px, audio=$codec, position=$position ms, drops=$drops, decoder=$decoderDrops, speed=$speed, tracks=$tracks")
                     }
                 }
             }
-            timer.postDelayed(this, 400)
+            timer.postDelayed(this, 350)
         }
     }
 
     private fun save() {
-        if (lastPosition > 0 && lastPosition != lastSave) {
-            Backend.update(media, lastPosition)
-            lastSave = lastPosition
+        if (loaded && position != lastSave) {
+            Backend.update(media, position)
+            lastSave = position
         }
     }
 
-    override fun onPause() {
-        player?.setPropertyBoolean("pause", true)
-        save()
-        super.onPause()
+    override fun onStop() {
+        if (player != null) setPaused(true)
+        super.onStop()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::panel.isInitialized && paused) controls(true)
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         player?.setPropertyString("android-surface-size", "${width}x${height}")
+        placeSubtitles()
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         timer.removeCallbacks(tick)
         save()
-        player?.apply {
-            detachSurface()
-            destroy()
-        }
+        val mpv = player
         player = null
+        mpv?.detachSurface()
+        mpv?.destroy()
+    }
+
+    override fun onDestroy() {
+        timer.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 }

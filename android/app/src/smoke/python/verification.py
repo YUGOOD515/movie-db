@@ -12,6 +12,11 @@ SAMPLES = {1080: "Test-1080p.mkv", 2160: "Test-2160p.mkv"}
 
 def configure(root):
     source = Flask("fixture", static_folder=None)
+    files = list(SAMPLES.values())
+    for name in SAMPLES.values():
+        subtitle = (root / name).with_suffix(".zh.srt")
+        subtitle.write_text("1\n00:00:00,100 --> 00:02:29,000\nMovieDB · 字幕测试\n", encoding="utf-8")
+        files.append(subtitle.name)
 
     @source.get("/find/<imdb>")
     def find(imdb):
@@ -34,13 +39,13 @@ def configure(root):
         rows = "".join(
             f"<response><href>/dav/{name}</href><propstat><prop><resourcetype/>"
             f"<getcontentlength>{(root / name).stat().st_size}</getcontentlength>"
-            "</prop></propstat></response>" for name in SAMPLES.values()
+            "</prop></propstat></response>" for name in files
         )
         return Response(f'<multistatus xmlns="DAV:">{rows}</multistatus>', 207, mimetype="application/xml")
 
     @source.get("/dav/<name>")
     def video(name):
-        if name not in SAMPLES.values():
+        if name not in files:
             abort(404)
         return send_file(root / name, conditional=True)
 
@@ -82,7 +87,7 @@ def run(origin, token):
     session.post(endpoint, json=payload, headers={"Origin": origin}, timeout=15).raise_for_status()
     print("MovieDB CHECK WebDAV login OK", flush=True)
     names = {row["name"] for row in media_source.list_directory("/" + mount)}
-    check(names == set(SAMPLES.values()), "WebDAV 列目录")
+    check(names.issuperset(SAMPLES.values()), "WebDAV 列目录")
     for height, name in SAMPLES.items():
         path = f"/{mount}/{name}"
         item = {"path": path, "title_id": f"tt900{height}"}
