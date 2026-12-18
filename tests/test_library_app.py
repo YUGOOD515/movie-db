@@ -433,7 +433,21 @@ class LibraryIntegrationTest(unittest.TestCase):
 
     def test_android_navigation_and_filters_are_runtime_only(self):
         url = "/catalog?type=movie&genre=Sci-Fi&rating=8&language=en&sort=rating"
-        with patch.dict(movie_app.app.jinja_env.globals, android_app=True):
+        with patch.dict(movie_app.app.config, ANDROID_APP=True):
+            home = self.client.get("/").get_data(as_text=True)
+            self.assertIn("library-cover", home)
+            self.assertIn("cover-title", home)
+            self.assertNotIn("home-hero-overview", home)
+            self.assertNotIn("home-hero-meta", home)
+            self.assertNotIn("embla-carousel", home)
+            self.assertNotIn("电影类别", home)
+            self.assertIn('action="/play/3"', home)
+            series = self.client.get("/title/tt6226232").get_data(as_text=True)
+            self.assertLess(series.index("detail-action-row"), series.index("season-nav"))
+            self.assertLess(series.index("season-nav"), series.index("phone-story"))
+            self.assertIn("data-episode-target", series)
+            self.assertIn("data-episode-hero-control", series)
+            self.assertIn("phone-story-toggle", series)
             catalog = self.client.get(url).get_data(as_text=True)
             self.assertIn("android.css", catalog)
             self.assertIn("android.js", catalog)

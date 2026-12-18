@@ -189,6 +189,21 @@ def fetch_title_summary(media_type: str, tmdb_id: int) -> dict:
     }
 
 
+def download_textless_poster(media_type: str, tmdb_id: int, destination: Path) -> bool:
+    """只接受 TMDB 明确标为无语言的竖图，避免在带片名的海报上再叠标志。"""
+    with _session() as session:
+        images = _get(session, f"/{media_type}/{tmdb_id}/images", {"include_image_language": "null"})
+        for image in images.get("posters") or []:
+            if image.get("iso_639_1", "") is not None or not image.get("file_path"):
+                continue
+            if (image.get("width") or 0) >= (image.get("height") or 0):
+                continue
+            url = f"{image_origin()}/{POSTER_SIZE}/{image['file_path'].lstrip('/')}"
+            _fetch_image(session, url, destination)
+            return True
+    return False
+
+
 def chinese_search_poster(media_type: str, tmdb_id: int) -> str | None:
     def fetch():
         with _session() as session:

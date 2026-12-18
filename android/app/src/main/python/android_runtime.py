@@ -56,7 +56,9 @@ def start(bridge, files, bundle, token, smoke):
         verification.configure(root)
 
     from app import app, _setup_guard
-    app.jinja_env.globals["android_app"] = True
+    app.config["ANDROID_APP"] = True
+    from android_posters import register_posters
+    register_posters(app, root.parent / "cache" / "portraits")
     # WebView localStorage is scoped to the random port of this process.
     theme_file = root / "theme"
     app.jinja_env.globals["android_theme"] = (

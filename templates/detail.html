@@ -34,6 +34,15 @@
                             <h1 class="display-4 fw-semibold lh-1 mb-4" id="detail-title">{{ media.name }}</h1>
                         {% endif %}
 
+                        {% if android_app %}
+                        <div class="title-summary d-flex flex-wrap align-items-center gap-3 small fw-semibold">
+                            {% if media.date_label %}<span>{{ media.date_label }}</span>{% endif %}
+                            {% if media.media_type == 'tv' and media.season_count %}<span>{{ media.season_count }} 季</span>
+                            {% elif media.runtime_label %}<span>{{ media.runtime_label }}</span>{% endif %}
+                            {% if media.imdb_rating %}<span>IMDb {{ "%.1f"|format(media.imdb_rating) }}</span>{% endif %}
+                        </div>
+                        {% if media.media_type == 'tv' %}<div class="selected-episode-label fw-semibold mb-3" hidden></div>{% endif %}
+                        {% endif %}
                         <div class="detail-action-row d-flex align-items-stretch gap-3 w-100">
                             {% if media.media_type == "movie" and media.play_url %}
                                 {{ play_control(media.sources, media.featured_source, media.play_label, "btn media-primary-action detail-play w-100 h-100 d-inline-flex align-items-center justify-content-center gap-2", "detail-play-slot") }}
@@ -56,6 +65,7 @@
                         </div>
                     </div>
 
+                    {% if not android_app %}
                     <div class="detail-feature flex-grow-1 min-w-0 position-relative"{% if media.media_type == "tv" %} aria-live="polite"{% endif %}>
                         {% if media.media_type == "tv" %}
                             <button type="button" class="detail-info-toggle" data-series-toggle aria-pressed="true" title="查看本集信息">
@@ -98,6 +108,7 @@
                             <div class="detail-ratings-row mt-3 pt-2">{{ rating_items(media.ratings, media.imdb_rating) }}</div>
                         {% endif %}
                     </div>
+                    {% endif %}
                 </div>
             </div>
         </section>
@@ -143,8 +154,13 @@
                                         <div class="episode-rail-item media-rail-item"><article class="episode-card position-relative{% if episode.active %} active{% endif %}" data-episode-card>
                                             <div class="episode-still-frame squircle-card ratio ratio-16x9 overflow-hidden bg-body-tertiary shadow-sm">
                                                 <div>
+                                                    {% if android_app and not episode.still_path %}
+                                                        <span class="episode-number" aria-hidden="true">{{ episode.episode_number }}</span>
+                                                    {% else %}
                                                     {% if episode.image %}<img class="media-cover" src="{{ url_for('static', filename=episode.image|card_image) }}" alt="{{ media.name }}第 {{ episode.season_number }} 季第 {{ episode.episode_number }} 集剧照" width="640" height="360" loading="lazy" data-media-image>{% endif %}
                                                     {{ image_fallback(episode.image) }}
+                                                    {% endif %}
+                                                    {% if not android_app %}
                                                     <span class="episode-card-scrim position-absolute top-0 start-0 w-100 h-100" aria-hidden="true"></span>
                                                     <span class="episode-selected-badge badge position-absolute">当前</span>
                                                     <span class="episode-card-copy position-absolute d-flex align-items-end justify-content-between gap-3">
@@ -154,12 +170,22 @@
                                                         </span>
                                                         {% if episode.runtime_label %}<span class="episode-card-runtime flex-shrink-0">{{ episode.runtime_label }}</span>{% endif %}
                                                     </span>
+                                                    {% endif %}
                                                     {% if episode.progress %}
                                                         <span class="progress watch-progress rounded-0" role="progressbar" aria-label="S{{ episode.season_number }}E{{ episode.episode_number }} 观看进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ episode.progress }}"><span class="progress-bar" style="width: {{ episode.progress }}%"></span></span>
                                                     {% endif %}
                                                 </div>
                                             </div>
-                                            <button class="episode-selector position-absolute top-0 start-0 w-100 h-100 border-0 bg-transparent" type="button" data-episode-target="{{ episode.episode_id }}" data-panel-url="{{ url_for('episode_panel', title_id=episode.episode_id) }}" aria-label="选择 Season {{ episode.season_number }} Episode {{ episode.episode_number }} {{ episode.episode_name or '未命名单集' }}" aria-pressed="{{ 'true' if episode.active else 'false' }}"></button>
+                                            {% if android_app %}
+                                            <div class="pt-2">
+                                                <div class="d-flex align-items-center justify-content-between small text-body-secondary mb-1">
+                                                    <span>第 {{ episode.episode_number }} 集</span>
+                                                    {% if episode.runtime_label %}<span>{{ episode.runtime_label }}</span>{% endif %}
+                                                </div>
+                                                <span class="episode-card-title">{{ episode.episode_name or "未命名单集" }}</span>
+                                            </div>
+                                            {% endif %}
+                                            <button class="episode-selector position-absolute top-0 start-0 w-100 h-100 border-0 bg-transparent" type="button" data-episode-target="{{ episode.episode_id }}" data-panel-url="{{ url_for('episode_panel', title_id=episode.episode_id) }}" aria-label="选择{% if android_app %}第 {{ episode.season_number }} 季第 {{ episode.episode_number }} 集{% else %} Season {{ episode.season_number }} Episode {{ episode.episode_number }}{% endif %} {{ episode.episode_name or '未命名单集' }}" aria-pressed="{{ 'true' if episode.active else 'false' }}"></button>
                                         </article></div>
                                     {% else %}
                                         {{ empty_state("本季暂无单集数据。") }}
@@ -173,6 +199,8 @@
                 </div>
             </section>
         {% endif %}
+
+        {% if android_app %}{% include "_android_synopsis.html" %}{% endif %}
 
         {% if media.cast %}
             <section class="detail-cast py-5" aria-labelledby="cast-heading">
@@ -202,6 +230,10 @@
                 <section aria-labelledby="information-heading">
                     <h2 class="h4 mb-4" id="information-heading">作品信息</h2>
                     <dl class="row gy-3 mb-0 detail-facts">
+                        {% if android_app and media.genres %}
+                        <dt class="col-sm-3 text-body-secondary fw-normal">类型</dt>
+                        <dd class="col-sm-9 mb-0">{{ media.genres|join(" / ") }}</dd>
+                        {% endif %}
                         <dt class="col-sm-3 text-body-secondary fw-normal">原名</dt>
                         <dd class="col-sm-9 mb-0">{{ media.original_name }}</dd>
 

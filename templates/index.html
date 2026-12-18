@@ -5,9 +5,9 @@
 
 {% block title %} - 主页{% endblock %}
 
-{% block html_attrs %}{% set hero_tone = page.featured[0].backdrop|image_tone if page.featured else none %}{% if hero_tone %} data-ambient style="--ambient-tone: {{ hero_tone.color }}"{% endif %}{% endblock %}
+{% block html_attrs %}{% set hero_tone = page.featured[0].backdrop|image_tone if page.featured and not android_app else none %}{% if hero_tone %} data-ambient style="--ambient-tone: {{ hero_tone.color }}"{% endif %}{% endblock %}
 
-{% block main_class %}{% if page.featured %}home-main pb-5{% else %}pt-5 mt-3 pb-5{% endif %}{% endblock %}
+{% block main_class %}{% if android_app %}phone-library pb-4{% elif page.featured %}home-main pb-5{% else %}pt-5 mt-3 pb-5{% endif %}{% endblock %}
 
 {% macro section_header(title, href=none, heading_id=none, label='查看全部', rail=false) %}
     <header class="container-xl d-flex align-items-end justify-content-between gap-3 mb-3">
@@ -106,9 +106,11 @@
         <div class="container-xl">{{ empty_card('媒体库还是空的', icon='clapperboard', hint='添加网盘并选择存放影视文件的目录，扫描后确认关联，影片就会出现在这里。', href=url_for('media_sources'), label='去添加网盘和关联', primary=true) }}</div>
     </section>
     {% else %}
-    {% if page.featured %}{{ featured_hero(page.featured) }}{% endif %}
+    {% if android_app %}
+        {% include "_android_featured.html" %}
+    {% elif page.featured %}{{ featured_hero(page.featured) }}{% endif %}
     {% if not android_app or page.recent_watch %}
-    <section class="library-section library-section--first{% if page.featured %} library-section--after-hero{% endif %} mb-5" aria-labelledby="recent-watch-heading">
+    <section class="library-section library-section--first{% if page.featured and not android_app %} library-section--after-hero{% endif %} mb-5" aria-labelledby="recent-watch-heading">
         {{ section_header('最近观看', heading_id='recent-watch-heading', rail=page.recent_watch) }}
         {% if page.recent_watch %}
             {{ media_rail(page.recent_watch, 6, '最近观看', 'backdrop') }}
@@ -129,6 +131,7 @@
     </section>
 
     {% endif %}
+    {% if not android_app %}
     <section class="library-section mb-5" aria-labelledby="recent-added-heading">
         {{ section_header('最近添加', url_for('recent_added_library'), heading_id='recent-added-heading', rail=page.recent_added) }}
         {% if page.recent_added %}
@@ -139,7 +142,6 @@
     </section>
 
     {% for heading, genres, media_type in [('电影类别', page.movie_genres, 'movie'), ('剧集类别', page.series_genres, 'series')] %}
-        {% if not android_app or genres %}
         <section class="library-section mb-5" aria-label="{{ heading }}">
             {{ section_header(heading, url_for('catalog', type=media_type), rail=genres) }}
             {% if genres %}
@@ -148,8 +150,8 @@
                 {{ empty_state('当前没有可用类别。') }}
             {% endif %}
         </section>
-        {% endif %}
     {% endfor %}
+    {% endif %}
 
     {% if not android_app or page.unwatched %}
     <section class="library-section mb-5" aria-labelledby="unwatched-heading">
@@ -176,7 +178,7 @@
 {% endblock %}
 
 {% block scripts %}
-    {% if page.featured|length > 1 %}
+    {% if not android_app and page.featured|length > 1 %}
         <script src="{{ url_for('static', filename='vendor/embla-carousel.umd.js') }}" defer></script>
         <script src="{{ url_for('static', filename='vendor/embla-carousel-fade.umd.js') }}" defer></script>
         <script src="{{ url_for('static', filename='home.js') }}" defer></script>

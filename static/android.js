@@ -40,6 +40,36 @@
     });
 
     const nav = document.querySelector('.phone-nav');
+    const covers = document.querySelectorAll('.library-cover');
+    if (covers.length) {
+        // Local artwork is visible immediately. Only fetch portraits near the viewport.
+        const observer = new IntersectionObserver(entries => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                observer.unobserve(entry.target);
+                const image = entry.target.querySelector('[data-portrait]');
+                if (!image) continue;
+                image.onload = () => {
+                    image.hidden = false;
+                    entry.target.querySelector('.cover-image:not(.cover-portrait)')?.remove();
+                };
+                image.src = image.dataset.portrait;
+            }
+        }, {root: document.querySelector('.cover-rail'), rootMargin: '0px 80px'});
+        for (const cover of covers) {
+            const fallback = cover.querySelector('[data-print-fallback]');
+            if (fallback) {
+                const usePoster = () => {
+                    fallback.classList.remove('d-none');
+                    fallback.classList.add('cover-printed');
+                    fallback.src = fallback.dataset.printFallback;
+                };
+                if (fallback.complete && !fallback.naturalWidth) usePoster();
+                else fallback.addEventListener('error', usePoster, {once: true});
+            }
+            observer.observe(cover);
+        }
+    }
     if (nav) {
         // Ignore small direction changes. Only switch sizes after sustained movement.
         let anchor = scrollY;
@@ -80,6 +110,46 @@
         });
         // Dismissing the sheet discards unsubmitted selections.
         document.querySelector('#phone-filters').addEventListener('hidden.bs.offcanvas', () => catalog.reset());
+    }
+
+    const series = document.querySelector('[data-episode-browser]');
+    if (series) {
+        const label = series.querySelector('.selected-episode-label');
+        const summary = series.querySelector('.title-summary');
+        const toggle = series.querySelector('[data-series-toggle]');
+        function showSelection() {
+            const panel = series.querySelector('[data-episode-hero]:not([hidden])');
+            const episodeMode = panel && toggle?.getAttribute('aria-pressed') === 'false';
+            if (episodeMode) {
+                const number = panel.querySelector('.detail-episode-index').textContent;
+                label.textContent = number + '　' + panel.querySelector('h2').textContent;
+            }
+            label.hidden = !episodeMode;
+            summary.classList.toggle('d-none', Boolean(episodeMode));
+        }
+        function revealCard() {
+            const season = series.querySelector('.season-pill-btn.active');
+            if (season) {
+                const strip = season.parentElement;
+                const start = season.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+                if (start < 0 || start + season.offsetWidth > strip.clientWidth) {
+                    strip.scrollLeft += start - (strip.clientWidth - season.offsetWidth) / 2;
+                }
+            }
+            const card = series.querySelector('.season-pane:not([hidden]) .episode-card.active');
+            if (!card) return;
+            const rail = card.closest('.episode-rail');
+            const bounds = card.getBoundingClientRect();
+            if (bounds.left < 0 || bounds.right > rail.clientWidth) {
+                rail.scrollLeft += bounds.left - (rail.clientWidth - bounds.width) / 2;
+            }
+        }
+        toggle?.addEventListener('click', showSelection);
+        series.addEventListener('detail:shown', () => {
+            showSelection();
+            revealCard();
+        }, true);
+        revealCard();
     }
 
     const revealTab = tab => tab?.scrollIntoView({block: 'nearest', inline: 'nearest'});

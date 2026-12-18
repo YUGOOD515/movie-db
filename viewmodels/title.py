@@ -522,6 +522,7 @@ def build_title_viewmodel(
         ),
         "versions": build_media_versions(source_state["sources"], featured_source_view),
         "seasons": episode_state["seasons"],
+        "season_count": sum(season["season_number"] > 0 for season in episode_state["seasons"]),
         "current_season": episode_state["current_season"],
         "selected_episode": episode_state["selected"],
         "resume_episode": episode_state["resume"],

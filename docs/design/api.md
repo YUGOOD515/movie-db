@@ -4,6 +4,8 @@
 
 ## 约定
 
+Android 独立进程额外提供 `GET /android/portrait/<title_id>`，只接受带应用本机认证 Cookie 的请求。按片库内的电影或剧集记录查找 TMDB 无语言竖图，结果保存在应用缓存目录。缺图或网络异常返回 204，页面继续显示本地图片；无效作品返回 404。此接口不在桌面和云端快照注册。
+
 ### 页面与接口
 
 - 页面（GET，返回 HTML）：查询 → viewmodel → `render_template`。

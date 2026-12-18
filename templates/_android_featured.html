@@ -1,0 +1,36 @@
+<section class="library-section mb-5" aria-labelledby="library-heading">
+    <header class="container-xl d-flex align-items-center justify-content-between mb-3">
+        <h1 class="h2 fw-bold m-0" id="library-heading">媒体库</h1>
+        <a class="link-body-emphasis text-decoration-none d-flex align-items-center gap-1" href="{{ url_for('recent_added_library') }}">最近添加{{ ui_icon('chevron-right') }}</a>
+    </header>
+    <div class="media-rail cover-rail overflow-x-auto" tabindex="0" aria-label="最近添加">
+        <div class="container-xl media-rail-track d-flex gap-3 gap-lg-4">
+            {% for item in page.featured %}
+                <article class="media-rail-item library-cover squircle-card">
+                    <a class="cover-link" href="{{ item.detail_url }}" aria-label="查看{{ item.title }}详情">
+                        {{ ui_icon('film', 'cover-placeholder') }}
+                        {% if item.backdrop %}
+                            <img class="cover-image" alt="" src="{{ url_for('static', filename=item.backdrop|card_image) }}" data-media-image{% if item.poster %} data-print-fallback="{{ url_for('static', filename=item.poster|card_image) }}"{% endif %}>
+                        {% elif item.poster %}
+                            <img class="cover-image cover-printed" alt="" src="{{ url_for('static', filename=item.poster|card_image) }}" data-media-image>
+                        {% endif %}
+                        {% if item.tmdb_id %}
+                            <img class="cover-image cover-portrait" alt="" data-portrait="/android/portrait/{{ item.title_id }}" decoding="async" hidden>
+                        {% endif %}
+                        <span class="cover-title">
+                            {% if item.logo %}
+                                <img class="cover-logo" alt="{{ item.title }}" src="{{ url_for('static', filename=item.logo|card_image) }}" data-media-logo>
+                            {% endif %}
+                            <span class="fw-bold{% if item.logo %} visually-hidden{% endif %}" data-logo-fallback>{{ item.title }}</span>
+                        </span>
+                    </a>
+                    {% if item.play_url %}
+                        <form action="{{ item.play_url }}" method="post">
+                            <button class="btn" type="submit" aria-label="{{ item.play_label }}{{ item.title }}">{{ ui_icon('play', 'icon-filled') }}{{ item.play_label }}</button>
+                        </form>
+                    {% endif %}
+                </article>
+            {% endfor %}
+        </div>
+    </div>
+</section>
