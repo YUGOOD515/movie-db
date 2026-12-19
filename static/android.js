@@ -183,7 +183,7 @@
             anchor = scrollY;
         });
         addEventListener('scroll', () => {
-            if (menuOpen || nav.querySelector('.phone-tasks[aria-expanded="true"]')) return;
+            if (menuOpen) return;
             const y = Math.max(0, scrollY);
             if (compact) {
                 anchor = Math.max(anchor, y);

@@ -713,7 +713,7 @@
         let text, mark;
         if (summary.active) {
             const parts = [summary.running ? `${summary.running} 部正在关联` : "", summary.queued ? `${summary.queued} 部排队中` : ""].filter(Boolean).join("，");
-            text = `已提交 ${summary.total} 部：${parts}。进度在左上角的圆钮里，完成后可在首页观看。`;
+            text = `已提交 ${summary.total} 部：${parts}。点顶部的任务入口查看进度，完成后可在首页观看。`;
             mark = "busy";
         } else {
             const names = summary.done.slice(0, 2).map(name => `《${name}》`).join("") + (summary.done.length > 2 ? ` 等 ${summary.done.length} 部` : "");
@@ -782,7 +782,7 @@
         if (summary.total) {
             step = "watch";
             if (summary.active) {
-                text = "正在后台关联：进度在这个圆钮里，可以点开查看或停止。完成后就能在首页看到。"; actions = [progressButton()];
+                text = "正在后台关联。点这里查看进度或停止任务，完成后可在首页观看。"; actions = [progressButton()];
                 target = firstVisible("[data-task-orb]"); placement = "bottom-start";
             } else if (summary.done.length) {
                 text = "关联完成！去首页看看你的影视库吧。以后添加了新视频，回到这里重新扫描即可。"; actions = [homeLink("去首页观看", true)];

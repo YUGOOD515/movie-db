@@ -447,8 +447,11 @@ class LibraryIntegrationTest(unittest.TestCase):
             self.assertIn('豆瓣 8.9', home)
             tabs = home.split('class="phone-tabs phone-surface"')[1].split('class="dropup"')[0]
             self.assertIn('href="/media/sources"', tabs)
-            self.assertIn('data-task-orb', tabs)
-            self.assertIn('data-task-count', tabs)
+            self.assertNotIn('data-task-orb', tabs)
+            self.assertIn('data-orb-summary', home)
+            self.assertIn('data-orb-stack', home)
+            self.assertIn('data-task-center hidden', home)
+            self.assertIn('aria-controls="task-island-list" hidden', home)
             self.assertEqual(home.count('data-task-orb'), 1)
             self.assertIn('class="phone-tab tablet-only"', tabs)
             self.assertIn('data-phone-src=', home)
@@ -501,6 +504,7 @@ class LibraryIntegrationTest(unittest.TestCase):
         self.assertNotIn("android.js", desktop)
         self.assertNotIn("data-phone-src", desktop)
         self.assertEqual(desktop.count('data-task-orb'), 1)
+        self.assertNotIn('data-orb-summary', desktop)
 
     def test_home_catalog_and_title_viewmodels_render_expected_data(self):
         home = self.client.get("/").get_data(as_text=True)

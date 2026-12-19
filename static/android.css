@@ -29,7 +29,7 @@ body:has(.phone-nav) .status-dock { bottom: calc(var(--phone-nav-space) + .75rem
     position: fixed;
     inset: auto 0 var(--phone-nav-gap);
     margin-inline: auto;
-    width: min(23rem, calc(100% - 2rem));
+    width: min(19rem, calc(100% - 2rem));
     height: var(--phone-nav-height);
     display: flex;
     gap: .625rem;
@@ -87,7 +87,7 @@ body:has(.phone-nav) .status-dock { bottom: calc(var(--phone-nav-space) + .75rem
     white-space: nowrap;
 }
 .phone-nav .app-icon, .phone-back .app-icon { width: 1.3rem; height: 1.3rem; }
-.phone-tab[aria-current], .phone-tab[aria-expanded="true"], .phone-tab:active, .phone-tab.is-pressed {
+.phone-tab[aria-current], .phone-tab:active, .phone-tab.is-pressed {
     background: var(--dock-selection);
     font-weight: 700;
 }
@@ -105,9 +105,9 @@ body:has(.phone-nav) .status-dock { bottom: calc(var(--phone-nav-space) + .75rem
 }
 .phone-more .app-icon { width: 1.625rem; height: 1.625rem; }
 .phone-more:not(.show) [data-icon="x"], .phone-more.show [data-icon="ellipsis"] { display: none; }
-.phone-nav:has(.phone-more.show, .phone-tasks[aria-expanded="true"]) { z-index: 1041; }
+.phone-nav:has(.phone-more.show) { z-index: 1041; }
 /* An outside tap dismisses the menu without also playing the card underneath. */
-.phone-nav:has(.phone-more.show, .phone-tasks[aria-expanded="true"])::before {
+.phone-nav:has(.phone-more.show)::before {
     content: "";
     position: fixed;
     inset: 0;
@@ -156,42 +156,6 @@ body:has(.phone-nav) .status-dock { bottom: calc(var(--phone-nav-space) + .75rem
 .tablet-only { display: none; }
 .phone-nav.is-compact .phone-tab > span:last-child { display: none; }
 .phone-nav.is-compact .phone-tab { gap: 0; }
-.phone-task-icon { position: relative; display: flex; }
-.phone-task-icon .island-ring { position: absolute; inset: -.25rem; }
-.phone-task-icon .island-ring:not([hidden]) ~ .phone-task-count { left: 100%; }
-.phone-task-count:not(:empty) {
-    position: absolute;
-    left: 90%;
-    top: -.35rem;
-    color: var(--media-accent-contrast);
-    background: var(--media-accent);
-    padding: 0 .25rem;
-    min-width: 1rem;
-    font-size: .6875rem;
-    line-height: 1rem;
-    border-radius: 1rem;
-}
-.phone-tasks:is([data-alert="warning"], [data-alert="danger"]) .phone-task-count {
-    background: var(--bs-warning);
-    color: #171717;
-}
-.island-list {
-    inset: auto .75rem calc(var(--phone-nav-space) + .625rem);
-    margin-inline: auto;
-    width: min(26rem, 100vw - 1.5rem);
-    padding: .5rem;
-    max-height: calc(100dvh - var(--phone-nav-space) - 1.5rem);
-    background: var(--dock-surface);
-    border: 1px solid var(--media-card-border);
-    border-radius: var(--radius-card);
-    z-index: 1042;
-}
-.island-list::before {
-    content: "后台任务";
-    padding: .5rem .625rem 0;
-    font-weight: 650;
-}
-.island-empty { padding: 1rem .625rem 1.5rem; color: var(--bs-secondary-color); text-align: center; }
 @media (max-width: 699.98px), (max-height: 519.98px) {
     .phone-nav:has(.phone-only [aria-current]) .phone-more {
         background: var(--media-accent);
@@ -199,17 +163,148 @@ body:has(.phone-nav) .status-dock { bottom: calc(var(--phone-nav-space) + .75rem
     }
 }
 @media (min-width: 576px) {
-    .phone-nav { width: 28rem; gap: .75rem; }
+    .phone-nav { width: 21rem; gap: .75rem; }
     .phone-tab { flex-direction: row; gap: .55rem; font-size: .9375rem; }
     .phone-menu .dropdown-item { min-height: 3rem; }
-    .phone-tasks:has(.phone-task-count:not(:empty)) { gap: 1rem; }
 }
 @media (min-width: 700px) and (min-height: 520px) {
-    .phone-nav { width: min(47rem, 100% - 2rem); }
+    .phone-nav { width: min(41rem, 100% - 2rem); }
     .tablet-only { display: flex; }
     .phone-only { display: none; }
-    .island-list { margin-right: .5rem; }
 }
+/* One surface expands from the progress capsule. MainActivity already clears the status bar. */
+.task-center {
+    --orb-size: 2.75rem;
+    --island-width: min(24rem, 100vw - 1.5rem);
+    --media-accent: #fff;
+    --media-accent-rgb: 255, 255, 255;
+    --media-accent-contrast: #111;
+    --ui-fill: rgba(255,255,255,.13);
+    --media-card-border: rgba(255,255,255,.12);
+    position: fixed;
+    inset: .5rem 0 auto;
+    margin-inline: auto;
+    z-index: 1039;
+    width: 9.75rem;
+    max-width: var(--island-width);
+    background: #090a0c;
+    color: #fff;
+    box-shadow: 0 3px 16px rgba(0,0,0,.22), 0 0 0 1px rgba(255,255,255,.09);
+    border-radius: 1.5rem;
+    corner-shape: round;
+    overflow: hidden;
+    transform-origin: center top;
+}
+.task-center:has(.orb-stack-item + .orb-stack-item) { width: 11.25rem; }
+.task-center:has(.task-orb.is-live) { width: min(16rem, 100vw - 7.5rem); }
+.task-center:has(.task-orb[aria-expanded="true"]) { width: var(--island-width); }
+body:has(.task-orb[aria-expanded="true"])::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 1038;
+    background: rgba(0,0,0,.24);
+    touch-action: none;
+}
+.task-orb {
+    position: relative;
+    inset: auto;
+    display: flex;
+    width: 100%;
+    gap: .5rem;
+    padding: 0 .75rem 0 .4375rem;
+    background: none;
+    color: inherit;
+    border: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    -webkit-tap-highlight-color: transparent;
+}
+.task-orb:focus-visible { outline-offset: -3px; }
+.orb-stack-item { width: 1.875rem; height: 1.875rem; }
+.orb-stack-item + .orb-stack-item { margin-left: -1.125rem; }
+.orb-stack-item > :is(.island-glyph, .island-poster) {
+    width: 100%;
+    height: 100%;
+    color: #fff;
+    box-shadow: 0 0 0 2px #090a0c;
+}
+.orb-stack-item .island-glyph .app-icon { width: 1rem; height: 1rem; }
+.orb-summary, .task-orb.is-live .orb-live {
+    flex: 1;
+    overflow: hidden;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+}
+.orb-summary { font-size: .8125rem; font-weight: 600; text-align: center; }
+.task-orb > .island-ring { flex: none; width: 1.375rem; height: 1.375rem; }
+.task-orb .ring-value { stroke-width: 4; }
+.task-orb .ring-track { stroke-width: 4; stroke: #434347; }
+.task-orb .orb-alert { inset: .4375rem .5rem auto auto; width: .5rem; height: .5rem; box-shadow: 0 0 0 2px #090a0c; }
+.task-orb .orb-more, .task-orb:not(.is-live) .orb-live,
+.task-orb.is-live .orb-summary, .task-orb:not([aria-expanded="true"]) .orb-collapse,
+.task-orb[aria-expanded="true"] :is(.orb-stack, .island-ring, .orb-alert) { display: none; }
+.task-orb[aria-expanded="true"] { padding-inline: 1.125rem; }
+.task-orb[aria-expanded="true"] .orb-summary { text-align: left; font-size: .9375rem; }
+.orb-collapse { width: 1.125rem; height: 1.125rem; color: var(--bs-secondary-color); }
+.island-list {
+    position: static;
+    width: var(--island-width);
+    max-height: calc(100dvh - var(--orb-size) - 1.5rem);
+    gap: 0;
+    padding: 0 .625rem;
+}
+.island-list > :last-child { margin-bottom: .625rem; }
+.island-card, .island-note {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+.island-card:has(.island-card-head[aria-expanded="true"]) { background: rgba(255,255,255,.07); }
+.island-card-head > .island-glyph { height: 2.25rem; border-radius: 50%; }
+.island-card-head { min-height: 4.375rem; }
+.island-card-stop { width: var(--phone-touch); height: var(--phone-touch); right: 0; }
+.island-card:has(.island-card-stop:not([hidden])) .island-card-text { padding-right: 2rem; }
+.island-card-detail { padding-left: .75rem; padding-right: .75rem; }
+.island-files-grid { max-height: 7.5rem; padding: .1875rem; }
+.island-files-season { line-height: 2rem; }
+.island-files-cells { display: grid; grid-template-columns: repeat(5, 1fr); gap: .25rem; }
+.island-file {
+    width: 100%;
+    height: 2rem;
+    border-radius: .5rem;
+    color: var(--bs-body-color);
+    font-size: .8125rem;
+    font-variant-numeric: tabular-nums;
+}
+.island-file:is([data-state="done"], [data-state="active"]) { color: var(--media-accent-contrast); }
+.island-actions .btn, .island-footer .btn { min-height: var(--phone-touch); }
+@media (prefers-reduced-motion: no-preference) {
+    .task-center { transition: width .32s cubic-bezier(.32,.72,0,1); }
+}
+/* Keep short landscape heroes clear, and leave the page heading at the left. */
+body:not(:has(.phone-library--hero, .detail-main)) .task-center {
+    margin-right: .75rem;
+    transform-origin: right top;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+    .task-center { margin-right: .75rem; transform-origin: right top; }
+}
+body:has(.task-center:not([hidden])) main.pt-5:not(:has(.management-shell)),
+body:has(.task-center:not([hidden])) .phone-library:not(.phone-library--hero) {
+    padding-top: 3.75rem !important;
+}
+@media (min-width: 768px) {
+    body:has(.task-center:not([hidden])) .management-header { padding-right: 11rem; }
+}
+
 .phone-back {
     position: fixed;
     top: .5rem;

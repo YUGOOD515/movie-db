@@ -20,16 +20,6 @@
         {{ link(('index', '媒体库', 'film', ['title_detail']), 'phone-tab') }}
         {{ link(('media_sources', '源数据', 'database', []), 'phone-tab') }}
         {% for entry in tablet_links %}{{ link(entry, 'phone-tab tablet-only') }}{% endfor %}
-        {% if not read_only %}
-        <button type="button" class="phone-tab phone-tasks" data-task-orb aria-label="任务" aria-expanded="false" aria-controls="task-island-list">
-            <span class="phone-task-icon">
-                {{ ui_icon('list-todo') }}
-                <span class="island-ring" data-orb-ring aria-hidden="true" hidden></span>
-                <span class="phone-task-count" data-task-count aria-hidden="true"></span>
-            </span>
-            <span>任务</span>
-        </button>
-        {% endif %}
     </div>
     <div class="dropup">
         <button type="button" class="phone-more phone-surface" data-bs-toggle="dropdown" data-bs-display="static"
