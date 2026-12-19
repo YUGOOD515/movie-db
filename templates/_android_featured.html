@@ -11,8 +11,8 @@
                 <a class="phone-hero-media"{{ tone_attrs(item.backdrop) }} href="{{ item.detail_url }}" aria-label="查看{{ item.title }}详情">
                     {% if item.backdrop %}
                         <img class="phone-hero-art phone-hero-backdrop" alt=""
-                             src="{{ url_for('static', filename=item.backdrop) }}"
-                             {% if loop.first %}fetchpriority="high"{% else %}loading="lazy"{% endif %}
+                             {% if loop.first %}src{% else %}data-phone-src{% endif %}="{{ url_for('static', filename=item.backdrop) }}" decoding="async"
+                             {% if loop.first %}fetchpriority="high"{% else %}loading="lazy" fetchpriority="low"{% endif %}
                              data-media-image{% if item.poster %} data-print-fallback="{{ url_for('static', filename=item.poster|card_image) }}"{% endif %}>
                     {% elif item.poster %}
                         <img class="phone-hero-art phone-hero-printed" alt=""
@@ -31,15 +31,18 @@
                     <div class="phone-hero-copy">
                         <a class="phone-hero-heading text-decoration-none" href="{{ item.detail_url }}">
                             {% if item.logo %}
-                                <img class="phone-hero-logo" src="{{ url_for('static', filename=item.logo|card_image) }}" alt="{{ item.title }}" data-media-logo>
+                                <img class="phone-hero-logo" src="{{ url_for('static', filename=item.logo|card_image) }}" alt="{{ item.title }}" data-media-logo{% if not loop.first %} loading="lazy" fetchpriority="low"{% endif %}>
                                 <h2 class="phone-hero-title fw-bold lh-1 visually-hidden" data-logo-fallback>{{ item.title }}</h2>
                             {% else %}
                                 <h2 class="phone-hero-title fw-bold lh-1">{{ item.title }}</h2>
                             {% endif %}
                         </a>
-                        {% set meta = [item.type_label, item.year, ('IMDb ' ~ '%.1f'|format(item.rating)) if item.rating else none]|select|list %}
+                        {% set meta = [item.type_label, item.year, ('IMDb ' ~ '%.1f'|format(item.rating)) if item.rating else none, ('豆瓣 ' ~ '%.1f'|format(item.douban_rating)) if item.douban_rating else none]|select|list %}
                         {% if meta %}
                             <p class="phone-hero-meta small fw-semibold mb-0">{{ meta|join(' · ') }}</p>
+                        {% endif %}
+                        {% if item.overview or item.tagline %}
+                            <p class="phone-hero-overview mb-0">{{ item.overview or item.tagline }}</p>
                         {% endif %}
                         <div class="phone-hero-actions d-flex align-items-center gap-2">
                             {% if item.play_url %}

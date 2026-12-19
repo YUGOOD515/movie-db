@@ -8,6 +8,7 @@
      data-scan-url="{{ url_for('discover_import_media') }}"
      data-rating-url="{{ url_for('refresh_manager_ratings') }}"
      data-image-base="{{ url_for('static', filename='') }}">
+    {% if not android_app %}
     <button type="button" class="task-orb" data-task-orb aria-expanded="false" aria-controls="task-island-list" hidden>
         <span class="orb-more" data-orb-more aria-hidden="true"></span>
         <span class="orb-stack" data-orb-stack aria-hidden="true"></span>
@@ -15,5 +16,6 @@
         <span class="orb-alert" aria-hidden="true"></span>
         <span class="orb-live" aria-hidden="true"><span class="island-title" data-orb-title></span><span class="island-caption" data-orb-caption></span></span>
     </button>
+    {% endif %}
     <ul class="island-list" id="task-island-list" data-task-list aria-label="后台任务" hidden></ul>
 </div>

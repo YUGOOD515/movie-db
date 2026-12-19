@@ -185,6 +185,7 @@ def get_featured_titles(db: Connection, limit: int = 6, *, portrait: bool = Fals
             f"""
             SELECT title.title_id,
                    title.overview,
+                   title.douban_rating,
                    title.tagline,
                    title.runtime_minutes,
                    (SELECT MIN(file.file_id)

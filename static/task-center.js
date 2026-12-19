@@ -17,7 +17,9 @@
     const root = document.querySelector('[data-task-center]');
     if (!root) return;
     const $ = selector => root.querySelector(selector);
-    const orb = $('[data-task-orb]'), stack = $('[data-orb-stack]'), orbRing = $('[data-orb-ring]'), orbMore = $('[data-orb-more]');
+    const orb = document.querySelector('[data-task-orb]');
+    const dockCount = orb.querySelector('[data-task-count]');
+    const stack = $('[data-orb-stack]'), orbRing = orb.querySelector('[data-orb-ring]'), orbMore = $('[data-orb-more]');
     const orbTitle = $('[data-orb-title]'), orbCaption = $('[data-orb-caption]');
     const list = $('[data-task-list]');
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -235,7 +237,7 @@
 
     // 实时活动：圆钮横向展开成胶囊显示这件事，几秒后缩回。
     function moment(title, text, tone = '') {
-        if (!ready || open) return;
+        if (!ready || open || dockCount) return;
         clearTimeout(liveTimer);
         orbTitle.textContent = title; orbCaption.textContent = text;
         orb.dataset.moment = tone;
@@ -249,6 +251,14 @@
         let [title, text] = headline(tasks);
         if (stale) text = '连接中断，正在重试';
         orb.dataset.alert = alert;
+        if (dockCount) {
+            root.hidden = !open;
+            dockCount.textContent = tasks.length ? String(tasks.length) : showing || stale ? '!' : '';
+            orbRing.hidden = !tasks.length;
+            if (tasks.length) ring(tasks.find(active) || tasks[0]);
+            orb.setAttribute('aria-label', showing ? `任务：${title}，${text}` : '任务');
+            return;
+        }
         if (!liveTimer) { orbTitle.textContent = title; orbCaption.textContent = text; }
         orb.setAttribute('aria-label', `后台任务：${title}，${text}。点击${open ? '收起' : '查看'}`);
         orb.title = tasks.map(task => `${task.name} · ${caption(task)}`).join('\n');
@@ -514,6 +524,11 @@
         const ids = new Set(tasks.map(task => task.id));
         for (const [id, row] of rows) if (!ids.has(id) && !row.node.getAnimations().length) { row.node.remove(); rows.delete(id); signatures.delete(id); details.delete(id); picked.delete(id); }
         const nodes = [];
+        if (dockCount && !tasks.length && !state.services.length) {
+            const empty = list.querySelector('.island-empty') || el('li', 'island-empty');
+            empty.textContent = stale ? '连接中断，正在重试' : ready ? '暂无后台任务' : '正在读取任务…';
+            nodes.push(empty);
+        } else list.querySelector('.island-empty')?.remove();
         if (state.services.length) {
             const note = list.querySelector('.island-note') || el('li', 'island-note');
             note.replaceChildren(icon('hourglass'), el('span', '', state.services.map(service => `${service.name} · ${service.reason}`).join('；')));
@@ -645,7 +660,7 @@
             clearTimeout(liveTimer); liveTimer = null; orb.classList.remove('is-live'); delete orb.dataset.moment;
             list.hidden = false;
             render();
-            if (!reduced()) [...list.children].forEach((node, index) => node.animate([
+            if (!dockCount && !reduced()) [...list.children].forEach((node, index) => node.animate([
                 {opacity: 0, transform: 'translateY(-0.75rem) scale(0.94)', filter: 'blur(4px)'},
                 {opacity: 1, transform: 'none', filter: 'blur(0px)'},
             ], {duration: 380, delay: Math.min(index, 6) * 40, easing: SPRING, fill: 'backwards'}));
@@ -660,7 +675,7 @@
             list.replaceChildren(); rows.clear(); signatures.clear();
             render();
         };
-        if (reduced()) done();
+        if (dockCount || reduced()) done();
         else {
             const nodes = [...list.children];
             const animations = nodes.map((node, index) => node.animate([
@@ -691,7 +706,7 @@
         const flights = sources.slice(0, 6).filter(({rect}) => rect.width && rect.bottom > 0 && rect.top < innerHeight);
         const hidden = new Set();
         const settle = () => { incoming = new Set(); hidden.forEach(node => { node.style.opacity = ''; }); };
-        if (reduced() || root.hidden || orb.hidden || !flights.length || !stack.firstElementChild) return settle();
+        if (dockCount || reduced() || root.hidden || orb.hidden || !flights.length || !stack.firstElementChild) return settle();
         let landed = 0;
         flights.forEach((source, index) => {
             const {rect} = source;

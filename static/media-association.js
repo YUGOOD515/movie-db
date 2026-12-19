@@ -2093,8 +2093,30 @@
     const pageUrl = new URL(location.href), wantsRoot = pageUrl.searchParams.has("add_root");
     if (wantsRoot) { pageUrl.searchParams.delete("add_root"); history.replaceState(history.state, "", pageUrl); }
     // 打开页面先显示已有结果（启动时的后台扫描或上次快照），没有结果时才开始扫描。
-    syncSource(); renderList(); loadLinked();
-    discover().then(data => {
+    // Android switches documents for each tab. Restore list UI only, never cached
+    // discovery results, editor state, credentials or selections for import.
+    let restoreScroll = 0;
+    if (document.querySelector('.phone-nav') && !wantsRoot && !pageUrl.search) {
+        const filter = $("[data-discovery-filter]");
+        try {
+            const saved = JSON.parse(sessionStorage.getItem('source-list'));
+            if (saved && TABS.some(([key]) => key === saved.tab)) {
+                tab = saved.tab;
+                filter.value = saved.filter;
+                restoreScroll = saved.scroll;
+            }
+        } catch {}
+        window.addEventListener('pagehide', () => {
+            const scroll = currentView() === 'list' ? scrollY : listScroll;
+            try {
+                sessionStorage.setItem('source-list', JSON.stringify({tab, filter: filter.value, scroll}));
+            } catch {}
+        });
+        window.addEventListener('pointerdown', () => { restoreScroll = 0; }, {once: true});
+    }
+    syncSource(); renderList();
+    const linkedReady = loadLinked();
+    const scanReady = discover().then(data => {
         pollJobs(true);
         // 引导页过来的新用户：选定目录后 updateRoot 才开始扫描，不在弹窗选目录的同时抢跑一次空扫
         if (wantsRoot) { addRoot(); return; }
@@ -2102,5 +2124,8 @@
         // 首次使用还没选目录时同样不盲扫，顶部指引会让用户先选目录
         if (firstRun && !roots.length) return;
         if (data && (data.status === "idle" || data.restored) && !noDrives()) discover(true);
+    });
+    if (restoreScroll) Promise.all([linkedReady, scanReady]).then(() => {
+        if (restoreScroll && !scrollY) window.scrollTo({top: restoreScroll, behavior: 'instant'});
     });
 })();

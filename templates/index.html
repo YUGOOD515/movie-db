@@ -27,7 +27,7 @@
                     {% if kind == 'backdrop' %}
                         {{ backdrop_card(item) }}
                     {% elif kind == 'poster' %}
-                        {{ poster_card(item) }}
+                        {{ poster_card(item, defer_image=android_app) }}
                     {% elif kind == 'genre' %}
                         {{ genre_card(item) }}
                     {% elif kind == 'collection' %}

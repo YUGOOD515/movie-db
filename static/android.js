@@ -40,6 +40,20 @@
     });
 
     const nav = document.querySelector('.phone-nav');
+    // WebView's native lazy loading can still fetch several screens of posters.
+    // Observe the nested rails too, so offscreen cards don't compete with navigation.
+    const images = document.querySelectorAll('img[data-phone-src]');
+    if (images.length) {
+        const near = new IntersectionObserver(entries => {
+            for (const {target, isIntersecting} of entries) {
+                if (!isIntersecting) continue;
+                near.unobserve(target);
+                if (!target.hasAttribute('src') && target.dataset.phoneSrc) target.src = target.dataset.phoneSrc;
+                delete target.dataset.phoneSrc;
+            }
+        }, {rootMargin: '120px'});
+        images.forEach(image => near.observe(image));
+    }
     const hero = document.querySelector('[data-phone-hero]');
     if (hero) {
         const track = hero.querySelector('[data-phone-hero-track]');
@@ -72,8 +86,7 @@
             });
             const tone = slides[index]?.dataset.tone;
             if (tone) document.documentElement.style.setProperty('--ambient-tone', tone);
-            if (slides[index]) loadPortrait(slides[index]);
-            if (slides[index + 1]) loadPortrait(slides[index + 1]);
+            if (document.readyState === 'complete' && slides[index]) loadPortrait(slides[index]);
         };
 
         for (const slide of slides) {
@@ -84,14 +97,14 @@
                     fallback.classList.add('phone-hero-printed');
                     fallback.src = fallback.dataset.printFallback;
                 };
-                if (fallback.complete && !fallback.naturalWidth) usePoster();
+                if (fallback.complete && !fallback.naturalWidth && !fallback.dataset.phoneSrc) usePoster();
                 else fallback.addEventListener('error', usePoster, {once: true});
             }
         }
 
         const observer = new IntersectionObserver(entries => {
             for (const entry of entries) {
-                if (!entry.isIntersecting) continue;
+                if (entry.intersectionRatio < 0.6) continue;
                 const index = Number(entry.target.dataset.phoneHeroSlide);
                 if (!Number.isNaN(index)) setActive(index);
             }
@@ -109,30 +122,49 @@
         portraitMedia.addEventListener('change', () => {
             if (portraitMedia.matches && slides[activeIndex]) {
                 loadPortrait(slides[activeIndex]);
-                if (slides[activeIndex + 1]) loadPortrait(slides[activeIndex + 1]);
             }
         });
-        setActive(0);
+        // Keep optional artwork off the initial document's critical path.
+        if (document.readyState === 'complete') setActive(0);
+        else addEventListener('load', () => setActive(activeIndex), {once: true});
     }
     const cancelPendingPortraits = () => {
         document.querySelectorAll('img[data-portrait][hidden]').forEach(image => {
-            if (image.getAttribute('src')) image.removeAttribute('src');
+            if (image.getAttribute('src')) {
+                image.removeAttribute('src');
+                delete image.dataset.portraitRequested;
+            }
         });
     };
     addEventListener('pagehide', cancelPendingPortraits);
 
     if (nav) {
-        // Instant visual feedback on tab tap; cancel in-flight optional portrait fetches before navigating.
-        nav.querySelector('.phone-tabs')?.addEventListener('click', event => {
+        let pressed;
+        const release = () => {
+            pressed?.classList.remove('is-pressed');
+            pressed = null;
+        };
+        nav.addEventListener('pointerdown', event => {
+            release();
+            pressed = event.target.closest('.phone-tab');
+            pressed?.classList.add('is-pressed');
+        }, {passive: true});
+        addEventListener('pointerup', release);
+        addEventListener('pointercancel', release);
+        nav.addEventListener('click', event => {
             const link = event.target.closest('a[href]');
             if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey) return;
+            // A detail page also highlights its parent. Only suppress identical URLs.
+            if (link.href === location.href) {
+                event.preventDefault();
+                window.scrollTo({top: 0, behavior: 'instant'});
+                return;
+            }
             cancelPendingPortraits();
-            if (link.getAttribute('aria-current') === 'page') return;
-            nav.querySelectorAll('.phone-tabs a[aria-current]').forEach(item => item.removeAttribute('aria-current'));
-            link.setAttribute('aria-current', 'page');
+            if (link.matches('.phone-tab')) link.classList.add('is-pressed');
         });
-        nav.querySelector('.phone-menu')?.addEventListener('click', event => {
-            if (event.target.closest('a[href]')) cancelPendingPortraits();
+        addEventListener('pageshow', () => {
+            nav.querySelectorAll('.is-pressed').forEach(tab => tab.classList.remove('is-pressed'));
         });
         // Ignore small direction changes. Only switch sizes after sustained movement.
         let anchor = scrollY;
@@ -151,7 +183,7 @@
             anchor = scrollY;
         });
         addEventListener('scroll', () => {
-            if (menuOpen) return;
+            if (menuOpen || nav.querySelector('.phone-tasks[aria-expanded="true"]')) return;
             const y = Math.max(0, scrollY);
             if (compact) {
                 anchor = Math.max(anchor, y);
@@ -190,7 +222,7 @@
             label.hidden = !episodeMode;
             summary.classList.toggle('d-none', Boolean(episodeMode));
         }
-        function revealCard() {
+        function revealCard(animate = false) {
             const season = series.querySelector('.season-pill-btn.active');
             if (season) {
                 const strip = season.parentElement;
@@ -203,16 +235,19 @@
             if (!card) return;
             const rail = card.closest('.episode-rail');
             const bounds = card.getBoundingClientRect();
-            if (bounds.left < 0 || bounds.right > rail.clientWidth) {
-                rail.scrollLeft += bounds.left - (rail.clientWidth - bounds.width) / 2;
-            }
+            const delta = bounds.left + bounds.width / 2 - rail.getBoundingClientRect().left - rail.clientWidth / 2;
+            rail.scrollBy({
+                left: delta,
+                behavior: animate && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant',
+            });
         }
         toggle?.addEventListener('click', showSelection);
         series.addEventListener('detail:shown', () => {
             showSelection();
-            revealCard();
+            revealCard(true);
         }, true);
         revealCard();
+        addEventListener('resize', () => revealCard());
     }
 
     const revealTab = tab => tab?.scrollIntoView({block: 'nearest', inline: 'nearest'});

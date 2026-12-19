@@ -433,10 +433,25 @@ class LibraryIntegrationTest(unittest.TestCase):
 
     def test_android_navigation_and_filters_are_runtime_only(self):
         url = "/catalog?type=movie&genre=Sci-Fi&rating=8&language=en&sort=rating"
+        with closing(self.connect()) as db:
+            db.execute(
+                "UPDATE title_basic SET overview = ?, douban_rating = ? WHERE title_id = ?",
+                ("一段测试简介", 8.9, "tt0816692"),
+            )
+            db.commit()
         with patch.dict(movie_app.app.config, ANDROID_APP=True):
             home = self.client.get("/").get_data(as_text=True)
             self.assertIn("phone-hero-slide", home)
             self.assertIn("phone-hero-heading", home)
+            self.assertIn('phone-hero-overview mb-0">一段测试简介', home)
+            self.assertIn('豆瓣 8.9', home)
+            tabs = home.split('class="phone-tabs phone-surface"')[1].split('class="dropup"')[0]
+            self.assertIn('href="/media/sources"', tabs)
+            self.assertIn('data-task-orb', tabs)
+            self.assertIn('data-task-count', tabs)
+            self.assertEqual(home.count('data-task-orb'), 1)
+            self.assertIn('class="phone-tab tablet-only"', tabs)
+            self.assertIn('data-phone-src=', home)
             self.assertNotIn("home-hero-overview", home)
             self.assertNotIn("home-hero-tagline", home)
             self.assertNotIn("embla-carousel", home)
@@ -484,6 +499,8 @@ class LibraryIntegrationTest(unittest.TestCase):
         self.assertNotIn("phone-more-menu", desktop)
         self.assertNotIn("android.css", desktop)
         self.assertNotIn("android.js", desktop)
+        self.assertNotIn("data-phone-src", desktop)
+        self.assertEqual(desktop.count('data-task-orb'), 1)
 
     def test_home_catalog_and_title_viewmodels_render_expected_data(self):
         home = self.client.get("/").get_data(as_text=True)

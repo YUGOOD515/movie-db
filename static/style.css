@@ -907,6 +907,11 @@ select {
     z-index: 1;
 }
 
+/* The translated form creates a stacking context above the card's detail link. */
+.continue-visual > form {
+    z-index: 2;
+}
+
 .continue-logo {
     bottom: 1.25rem;
     left: 1.25rem;

@@ -75,7 +75,7 @@
         {% if page["items"] %}
             <div class="row row-cols-2 row-cols-sm-3 row-cols-md-4 row-cols-lg-6 g-3 g-lg-4">
                 {% for item in page["items"] %}
-                    <div class="col">{{ poster_card(item) }}</div>
+                    <div class="col">{{ poster_card(item, defer_image=android_app and loop.index > 6) }}</div>
                 {% endfor %}
             </div>
         {% else %}

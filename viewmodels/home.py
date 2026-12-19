@@ -143,6 +143,7 @@ def build_featured(rows: list[dict]) -> list[dict]:
                 "runtime": "" if is_series else format_runtime(row.get("runtime_minutes")),
                 "genres": genres[:3],
                 "rating": row.get("average_rating"),
+                "douban_rating": row.get("douban_rating"),
                 "tagline": row.get("tagline") or "",
                 "title_id": row["title_id"],
                 "poster": row.get("poster_path"),

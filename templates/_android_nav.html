@@ -1,38 +1,49 @@
-{% set secondary = request.endpoint not in ['index', 'catalog', 'favorites_library'] %}
+{% set secondary = request.endpoint not in ['index', 'catalog', 'favorites_library', 'media_sources', 'media'] %}
 {% if secondary %}
     <a class="phone-back icon-btn" href="{{ url_for('index') }}" aria-label="返回" data-phone-back>{{ ui_icon('arrow-left') }}</a>
 {% endif %}
 
+{% set tablet_links = [
+    ('media', '个性化', 'palette', []),
+    ('catalog', '分类', 'layout-grid', []),
+    ('favorites_library', '收藏', 'bookmark', ['collection_detail'])
+] %}
+{% macro link(entry, classes) %}
+    {% set endpoint, label, icon, related = entry %}
+    <a class="{{ classes }}" href="{{ url_for(endpoint) }}" aria-label="{{ label }}"{% if request.endpoint == endpoint or request.endpoint in related %} aria-current="page"{% endif %}>
+        {{ ui_icon(icon) }}<span>{{ label }}</span>
+    </a>
+{% endmacro %}
+
 <nav class="phone-nav" aria-label="主导航">
     <div class="phone-tabs phone-surface">
-        {% for endpoint, label, icon, related in [
-            ('index', '媒体库', 'film', ['title_detail']),
-            ('catalog', '分类', 'layout-grid', []),
-            ('favorites_library', '收藏', 'bookmark', ['collection_detail'])
-        ] %}
-            <a href="{{ url_for(endpoint) }}" aria-label="{{ label }}"{% if request.endpoint == endpoint or request.endpoint in related %} aria-current="page"{% endif %}>
-                {{ ui_icon(icon) }}<span>{{ label }}</span>
-            </a>
-        {% endfor %}
+        {{ link(('index', '媒体库', 'film', ['title_detail']), 'phone-tab') }}
+        {{ link(('media_sources', '源数据', 'database', []), 'phone-tab') }}
+        {% for entry in tablet_links %}{{ link(entry, 'phone-tab tablet-only') }}{% endfor %}
+        {% if not read_only %}
+        <button type="button" class="phone-tab phone-tasks" data-task-orb aria-label="任务" aria-expanded="false" aria-controls="task-island-list">
+            <span class="phone-task-icon">
+                {{ ui_icon('list-todo') }}
+                <span class="island-ring" data-orb-ring aria-hidden="true" hidden></span>
+                <span class="phone-task-count" data-task-count aria-hidden="true"></span>
+            </span>
+            <span>任务</span>
+        </button>
+        {% endif %}
     </div>
-
     <div class="dropup">
         <button type="button" class="phone-more phone-surface" data-bs-toggle="dropdown" data-bs-display="static"
                 aria-controls="phone-more-menu" aria-expanded="false" aria-label="更多">
             {{ ui_icon('ellipsis') }}{{ ui_icon('x') }}
         </button>
         <div class="dropdown-menu dropdown-menu-end phone-menu phone-surface" id="phone-more-menu" aria-label="更多">
-            {% for links in [nav_groups[0][1][1:], nav_groups[2][1]] %}
-                <div role="group" aria-label="{{ '浏览' if loop.first else '管理' }}">
-                    {% for endpoint, label, icon, related in links %}
-                        <a class="dropdown-item" href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>
-                            {{ ui_icon(icon) }}{{ label }}
-                            {% if request.endpoint == endpoint %}{{ ui_icon('check', 'ms-auto') }}{% endif %}
-                        </a>
-                    {% endfor %}
-                </div>
+            <div class="phone-only">
+                {% for entry in tablet_links %}{{ link(entry, 'dropdown-item') }}{% endfor %}
                 <hr class="dropdown-divider">
-            {% endfor %}
+            </div>
+            {% for entry in nav_groups[0][1][1:] %}{{ link(entry, 'dropdown-item') }}{% endfor %}
+            <hr class="dropdown-divider">
+            {% if not read_only %}{{ link(('settings_page', '设置', 'settings', ['setup_page']), 'dropdown-item') }}{% endif %}
             <button type="button" class="dropdown-item" id="theme-toggle" aria-label="切换明暗主题">{{ ui_icon('moon') }}</button>
         </div>
     </div>

@@ -66,7 +66,7 @@
         // 记录初始预览，放弃修改时原样恢复。
         const originals = new Map();
         card.querySelectorAll("[data-preview-type]").forEach((image) => {
-            originals.set(image, { src: image.getAttribute("src"), hidden: image.classList.contains("d-none") });
+            originals.set(image, { src: image.dataset.phoneSrc ?? image.getAttribute("src"), hidden: image.classList.contains("d-none") });
         });
         // 保存原图按钮跟随当前预览的那张图。
         const downloads = new Map();

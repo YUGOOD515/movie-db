@@ -10,12 +10,12 @@
     {% endif %}
 {% endmacro %}
 
-{% macro poster_card(item) %}
+{% macro poster_card(item, defer_image=false) %}
     <article class="poster-card h-100">
         <a class="poster-link d-block h-100 text-body text-decoration-none" href="{{ item.detail_url }}" aria-label="查看{{ item.title }}详情">
             <span class="poster-frame squircle-card ratio ratio-poster d-block overflow-hidden bg-body-tertiary shadow-sm"{{ tone_attrs(item.poster) }} data-tilt-card>
                 {% if item.poster %}
-                    <img class="media-cover" src="{{ url_for('static', filename=item.poster) }}" alt="{{ item.title }}海报" width="500" height="750" loading="lazy" data-media-image>
+                    <img class="media-cover" {% if defer_image %}data-phone-src{% else %}src{% endif %}="{{ url_for('static', filename=item.poster) }}" alt="{{ item.title }}海报" width="500" height="750" loading="lazy" data-media-image>
                 {% endif %}
                 {{ image_fallback(item.poster) }}
             </span>
@@ -149,7 +149,8 @@
     {% if path %}<a class="btn btn-sm artwork-menu-btn d-inline-flex align-items-center" href="{{ url_for('static', filename=path) }}" download title="保存原图{{ label }}" aria-label="保存原图{{ label }}" data-artwork-download="{{ image_type }}">{{ ui_icon('download', '') }}</a>{% endif %}
 {% endmacro %}
 
-{% macro overview_card(item) %}
+{% macro overview_card(item, defer_image=false) %}
+    {% set image_src = 'data-phone-src' if defer_image else 'src' %}
     <article class="overview-card h-100" data-name="{{ item.name }}">
         <form class="overview-card-form d-flex flex-column h-100" action="{{ url_for('select_media_artwork', title_id=item.media_id) }}" method="post">
             <input type="hidden" name="return_to" value="{{ item.return_to }}">
@@ -176,10 +177,10 @@
                 <div class="overview-artwork-col--backdrop">
                     <div class="artwork-preview artwork-preview--backdrop">
                         <div class="artwork-preview-media squircle-card overflow-hidden position-absolute top-0 start-0 w-100 h-100 bg-body-tertiary">
-                            {% if item.backdrop_path %}<img class="position-absolute top-0 start-0 w-100 h-100 object-fit-cover" src="{{ url_for('static', filename=item.backdrop_path|card_image) }}" alt="{{ item.name }}横版海报" loading="lazy" data-media-image data-preview-type="backdrops">{% endif %}
+                            {% if item.backdrop_path %}<img class="position-absolute top-0 start-0 w-100 h-100 object-fit-cover" {{ image_src }}="{{ url_for('static', filename=item.backdrop_path|card_image) }}" alt="{{ item.name }}横版海报" loading="lazy" data-media-image data-preview-type="backdrops">{% endif %}
                             {{ image_fallback(item.backdrop_path, "image", "fs-4") }}
                             <span class="artwork-backdrop-scrim position-absolute bottom-0 start-0 w-100 h-50" aria-hidden="true"></span>
-                            <img class="artwork-backdrop-logo position-absolute{% if not item.logo_path %} d-none{% endif %}" src="{% if item.logo_path %}{{ url_for('static', filename=item.logo_path|card_image) }}{% endif %}" alt="" loading="lazy" data-media-logo data-preview-type="logos">
+                            <img class="artwork-backdrop-logo position-absolute{% if not item.logo_path %} d-none{% endif %}" {{ image_src }}="{% if item.logo_path %}{{ url_for('static', filename=item.logo_path|card_image) }}{% endif %}" alt="" loading="lazy" data-media-logo data-preview-type="logos">
                         </div>
                         <div class="artwork-actions d-flex align-items-center gap-1">{{ artwork_download(item.backdrop_path, "backdrops", "背景") }}{{ artwork_menu(item, "backdrops", "背景") }}{{ artwork_menu(item, "logos", "Logo") }}</div>
                     </div>
@@ -188,7 +189,7 @@
                 <div class="overview-artwork-col--poster">
                     <div class="artwork-preview artwork-preview--poster">
                         <div class="artwork-preview-media squircle-card overflow-hidden position-absolute top-0 start-0 w-100 h-100 bg-body-tertiary">
-                            {% if item.poster_path %}<img class="position-absolute top-0 start-0 w-100 h-100 object-fit-cover" src="{{ url_for('static', filename=item.poster_path) }}" alt="{{ item.name }}竖版海报" loading="lazy" data-media-image data-preview-type="posters">{% endif %}
+                            {% if item.poster_path %}<img class="position-absolute top-0 start-0 w-100 h-100 object-fit-cover" {{ image_src }}="{{ url_for('static', filename=item.poster_path) }}" alt="{{ item.name }}竖版海报" loading="lazy" data-media-image data-preview-type="posters">{% endif %}
                             {{ image_fallback(item.poster_path, "image", "fs-4") }}
                         </div>
                         <div class="artwork-actions d-flex align-items-center gap-1">{{ artwork_download(item.poster_path, "posters", "海报") }}{{ artwork_menu(item, "posters", "海报") }}</div>
