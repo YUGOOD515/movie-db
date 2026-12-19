@@ -149,7 +149,7 @@
     {% if path %}<a class="btn btn-sm artwork-menu-btn d-inline-flex align-items-center" href="{{ url_for('static', filename=path) }}" download title="保存原图{{ label }}" aria-label="保存原图{{ label }}" data-artwork-download="{{ image_type }}">{{ ui_icon('download', '') }}</a>{% endif %}
 {% endmacro %}
 
-{% macro overview_card(item, defer_image=false) %}
+{% macro overview_card(item, defer_image=false, phone=false) %}
     {% set image_src = 'data-phone-src' if defer_image else 'src' %}
     <article class="overview-card h-100" data-name="{{ item.name }}">
         <form class="overview-card-form d-flex flex-column h-100" action="{{ url_for('select_media_artwork', title_id=item.media_id) }}" method="post">
@@ -164,12 +164,16 @@
                         <a class="overview-card-link" href="{{ item.detail_url }}" title="查看《{{ item.name }}》详情"><span class="text-truncate">{{ item.name }}</span>{{ ui_icon('chevron-right', '') }}</a>
                     </h2>
                     <div class="overview-card-meta text-truncate text-body-secondary">
-                        <span>{{ item.type_label }}{% if item.year %} · {{ item.year }}{% endif %}</span> · <span class="overview-card-ids">{{ item.title_id }}</span>{% if item.tmdb_id %} · <span class="overview-card-ids">TMDB {{ item.tmdb_id }}</span>{% endif %}
+                        <span>{{ item.type_label }}{% if item.year %} · {{ item.year }}{% endif %}</span>
+                        {% if not phone %} · {% endif %}<span class="overview-card-ids{% if phone %} d-none{% endif %}">{{ item.title_id }}{% if item.tmdb_id %} · TMDB {{ item.tmdb_id }}{% endif %}</span>
                     </div>
                 </div>
                 <div class="flex-shrink-0 d-flex align-items-center gap-2">
                     {% if item.missing %}<span class="health-badge" title="{{ item.missing }} 个源文件已失效">{{ ui_icon('triangle-alert', '') }}<span class="visually-hidden">个源文件已失效：</span>{{ item.missing }}</span>{% endif %}
                     <span class="artwork-pending-badge" data-artwork-pending>{{ ui_icon('pencil', '') }}未保存</span>
+                    {% if phone and (item.backdrop_path or item.poster_path or item.logo_path) %}
+                    <button type="button" class="btn genre-pill-btn" data-bs-toggle="modal" data-bs-target="#artwork-picker" aria-label="更换《{{ item.name }}》图片">{{ ui_icon('pencil') }} 换图</button>
+                    {% endif %}
                 </div>
             </header>
 
@@ -182,7 +186,11 @@
                             <span class="artwork-backdrop-scrim position-absolute bottom-0 start-0 w-100 h-50" aria-hidden="true"></span>
                             <img class="artwork-backdrop-logo position-absolute{% if not item.logo_path %} d-none{% endif %}" {{ image_src }}="{% if item.logo_path %}{{ url_for('static', filename=item.logo_path|card_image) }}{% endif %}" alt="" loading="lazy" data-media-logo data-preview-type="logos">
                         </div>
+                        {% if phone %}
+                        {% if item.backdrop_path or item.logo_path %}<button class="btn position-absolute inset-artwork" type="button" data-bs-toggle="modal" data-bs-target="#artwork-picker" data-open-type="backdrops" aria-label="更换《{{ item.name }}》背景或 Logo"></button>{% endif %}
+                        {% else %}
                         <div class="artwork-actions d-flex align-items-center gap-1">{{ artwork_download(item.backdrop_path, "backdrops", "背景") }}{{ artwork_menu(item, "backdrops", "背景") }}{{ artwork_menu(item, "logos", "Logo") }}</div>
+                        {% endif %}
                     </div>
                 </div>
 
@@ -192,10 +200,26 @@
                             {% if item.poster_path %}<img class="position-absolute top-0 start-0 w-100 h-100 object-fit-cover" {{ image_src }}="{{ url_for('static', filename=item.poster_path) }}" alt="{{ item.name }}竖版海报" loading="lazy" data-media-image data-preview-type="posters">{% endif %}
                             {{ image_fallback(item.poster_path, "image", "fs-4") }}
                         </div>
+                        {% if phone %}
+                        {% if item.poster_path %}<button class="btn position-absolute inset-artwork" type="button" data-bs-toggle="modal" data-bs-target="#artwork-picker" data-open-type="posters" aria-label="更换《{{ item.name }}》海报"></button>{% endif %}
+                        {% else %}
                         <div class="artwork-actions d-flex align-items-center gap-1">{{ artwork_download(item.poster_path, "posters", "海报") }}{{ artwork_menu(item, "posters", "海报") }}</div>
+                        {% endif %}
                     </div>
                 </div>
             </div>
+            {% if phone %}
+            <div hidden data-artwork-options>
+                {% for kind, label in [('backdrops', '背景'), ('logos', 'Logo'), ('posters', '海报')] %}
+                    {% for image in item.image_options[kind] %}
+                    <button type="button" class="artwork-tile{% if image.is_current %} active{% endif %}" data-artwork-option
+                        data-type="{{ kind }}" data-position="{{ image.image_position }}" data-src="{{ url_for('static', filename=image.local_path|card_image) }}"
+                        data-original="{{ url_for('static', filename=image.local_path) }}" aria-pressed="{{ 'true' if image.is_current else 'false' }}" aria-label="{{ label }} {{ loop.index }}">
+                    </button>
+                    {% endfor %}
+                {% endfor %}
+            </div>
+            {% endif %}
         </form>
     </article>
 {% endmacro %}

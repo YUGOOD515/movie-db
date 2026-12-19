@@ -1,0 +1,24 @@
+<div id="artwork-picker" class="modal fade" tabindex="-1" aria-labelledby="artwork-heading" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content squircle-card">
+            <div class="modal-header border-0 pb-2">
+                <div class="min-w-0">
+                    <h2 class="h5 fw-bold mb-1 text-truncate" id="artwork-heading"></h2>
+                    <div class="text-body-secondary small text-truncate" data-artwork-meta></div>
+                </div>
+                <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="px-3 pb-3" data-artwork-preview></div>
+            <div class="segmented-control mx-3" role="group" aria-label="图片类型">
+                {% for kind, label in [('backdrops', '背景'), ('logos', 'Logo'), ('posters', '海报')] %}
+                <button class="btn flex-fill" type="button" data-artwork-tab="{{ kind }}">{{ label }}</button>
+                {% endfor %}
+            </div>
+            <div class="modal-body"></div>
+            <div class="modal-footer border-0 pt-0 justify-content-between">
+                <a class="btn chip-btn" download data-original-link>{{ ui_icon('download') }}保存原图</a>
+                <button class="btn media-primary-action rounded-pill px-4" type="button" data-bs-dismiss="modal">完成</button>
+            </div>
+        </div>
+    </div>
+</div>

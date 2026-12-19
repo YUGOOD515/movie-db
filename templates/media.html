@@ -7,20 +7,38 @@
     - {{ '源数据' if active_tab == 'associate' else '个性化' }}
 {% endblock %}
 
+{% macro refresh_ratings() %}
+    <button
+        class="btn btn-sm chip-btn"
+        type="button"
+        data-rating-refresh
+        data-start-url="{{ url_for('refresh_manager_ratings') }}"
+        data-status-url="{{ url_for('manager_rating_refresh_status') }}"
+    >
+        {{ ui_icon('refresh-cw', '') }}刷新评分
+    </button>
+{% endmacro %}
+
 {% block main %}
     {% if active_tab == 'overview' %}
-    <div class="container-xl management-shell text-start"{% if not read_only %} data-rating-status-url="{{ url_for('manager_rating_refresh_status') }}"{% endif %}>
+    <div class="container-xl management-shell text-start{% if android_app %} phone-overview{% endif %}"{% if not read_only %} data-rating-status-url="{{ url_for('manager_rating_refresh_status') }}"{% endif %}>
         <header class="management-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
-            <h1 class="h3 fw-bold mb-0 text-nowrap">个性化</h1>
+            {% if android_app %}
+            <div class="d-flex align-items-baseline gap-2 flex-wrap">
+                <h1 class="h3 fw-bold mb-0">个性化</h1>
+                <span class="small text-body-secondary" id="overview-count-label">{{ overview.media_items|length }} 部作品</span>
+            </div>
+            {% else %}<h1 class="h3 fw-bold mb-0 text-nowrap">个性化</h1>{% endif %}
             <form class="d-flex flex-wrap align-items-center gap-2 mb-0 ms-auto" action="{{ url_for('media') }}" method="get" id="overview-search-form" role="search" data-auto-submit>
                 <div class="manager-search">
+                    {% if android_app %}{{ ui_icon('search') }}{% endif %}
                     <input
                         class="form-control form-control-sm bg-body-tertiary"
                         id="overview-search-input"
                         name="q"
                         type="search"
                         value="{{ overview.query }}"
-                        placeholder="按名称、IMDb ID 或 TMDB ID 搜索..."
+                        placeholder="{{ '搜索片名、IMDb 或 TMDB 编号' if android_app else '按名称、IMDb ID 或 TMDB ID 搜索...' }}"
                         aria-label="搜索媒体"
                         autocomplete="off"
                     >
@@ -35,35 +53,37 @@
                     <input class="btn-check" type="radio" name="type" id="filter-type-tv" value="tv"{% if overview.media_type == 'tv' %} checked{% endif %}>
                     <label class="btn btn-sm" for="filter-type-tv">剧集</label>
                 </div>
+                {% if android_app %}
+                    {% if health %}<input type="hidden" name="health" value="missing">{% endif %}
+                    {{ refresh_ratings() }}
+                {% endif %}
             </form>
         </header>
 
         <section class="overview-section" aria-labelledby="overview-list-heading">
+            {% if not android_app or missing_total %}
             <div class="overview-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
-                <h2 class="h5 mb-0" id="overview-list-heading">媒体列表</h2>
+                <h2 class="h5 mb-0{% if android_app %} visually-hidden{% endif %}" id="overview-list-heading">媒体列表</h2>
                 <div class="d-flex align-items-center gap-3">
                     {% if missing_total %}
                     <a class="btn btn-sm chip-btn health-chip{{ ' active' if health }}" href="{{ url_for('media', health=None if health else 'missing', q=overview.query or None, type=None if overview.media_type == 'all' else overview.media_type) }}"{% if health %} aria-pressed="true"{% endif %}>
                         {{ ui_icon('triangle-alert', '') }}失效 {{ missing_total }}{% if health %}{{ ui_icon('x', '') }}{% endif %}
                     </a>
                     {% endif %}
+                    {% if not android_app %}
                     <span class="small text-body-secondary" id="overview-count-label">共 {{ overview.media_items|length }} 部作品</span>
-                    <button
-                        class="btn btn-sm chip-btn"
-                        type="button"
-                        data-rating-refresh
-                        data-start-url="{{ url_for('refresh_manager_ratings') }}"
-                        data-status-url="{{ url_for('manager_rating_refresh_status') }}"
-                    >
-                        {{ ui_icon('refresh-cw', '') }}刷新评分
-                    </button>
+                    {{ refresh_ratings() }}
+                    {% endif %}
                 </div>
             </div>
 
-            <div class="overview-media-list row row-cols-1 row-cols-md-2 row-cols-lg-3 gx-4 gy-5" id="overview-card-grid">
+            {% else %}
+            <h2 class="visually-hidden" id="overview-list-heading">媒体列表</h2>
+            {% endif %}
+            <div class="overview-media-list row row-cols-1 {% if android_app %}row-cols-sm-2 row-cols-lg-3 g-3 g-lg-4{% else %}row-cols-md-2 row-cols-lg-3 gx-4 gy-5{% endif %}" id="overview-card-grid">
                 {% for item in overview.media_items %}
                     <div class="col overview-col">
-                        {{ overview_card(item, defer_image=android_app and loop.index > 3) }}
+                        {{ overview_card(item, phone=android_app, defer_image=android_app and loop.index > 3) }}
                     </div>
                 {% endfor %}
             </div>
@@ -76,6 +96,7 @@
         </section>
     </div>
 
+    {% if android_app %}{% include "_android_artwork.html" %}{% endif %}
     {% else %}
     {# 源数据：左栏是网盘来源与已忽略，右栏是文件与作品的关联；筛选和状态切换放在页头右侧，与个性化页一致 #}
     <div class="container-xl management-shell text-start" data-association-workspace>
@@ -150,6 +171,7 @@
 {% block scripts %}
     {% if active_tab == 'overview' %}
     <script src="{{ url_for('static', filename='manager.js') }}"></script>
+    {% if android_app %}<script src="{{ url_for('static', filename='android-artwork.js') }}"></script>{% endif %}
     {% elif not read_only %}
     <script src="{{ url_for('static', filename='title-search.js') }}" defer></script>
     <script src="{{ url_for('static', filename='filename-rules.js') }}" defer></script>

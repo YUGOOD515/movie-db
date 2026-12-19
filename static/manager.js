@@ -16,6 +16,7 @@
 
     // 概览卡片：点选图片即时试用，未保存的修改统一显示在底部状态栏（放弃 / 保存）。
     const dirtyCards = new Set();
+    const phonePicker = document.getElementById("artwork-picker");
 
     function syncArtworkBar() {
         if (!window.StatusBar) return;
@@ -25,7 +26,8 @@
         }
         const names = [...dirtyCards].map((card) => card.dataset.name).filter(Boolean);
         window.StatusBar.pending("artwork", {
-            text: dirtyCards.size === 1 && names[0] ? `《${names[0]}》的图片有未保存的修改` : `${dirtyCards.size} 部作品的图片有未保存的修改`,
+            text: phonePicker ? `${dirtyCards.size} 部未保存` :
+                dirtyCards.size === 1 && names[0] ? `《${names[0]}》的图片有未保存的修改` : `${dirtyCards.size} 部作品的图片有未保存的修改`,
             discard: { run: () => [...dirtyCards].forEach((card) => card.artwork.discard()) },
             save: { label: dirtyCards.size > 1 ? `保存 ${dirtyCards.size} 部` : "保存", run: saveAllArtwork },
         });
@@ -83,10 +85,13 @@
             }
         }
 
+        // Android moves these same buttons into the shared dialog while editing.
+        const options = [...card.querySelectorAll("[data-artwork-option]")];
         function markOptions(imageType, chosen) {
-            card.querySelectorAll(`[data-artwork-option][data-type="${imageType}"]`).forEach((option) => {
+            options.filter(option => option.dataset.type === imageType).forEach((option) => {
                 const active = option.dataset.position === chosen;
                 option.classList.toggle("active", active);
+                option.setAttribute("aria-pressed", String(active));
                 if (active) setOptionState(option, chosen === "1" ? "当前使用" : "试用中");
                 else setOptionState(option, option.dataset.position === "1" ? "原首选" : "点击试用");
             });
@@ -100,7 +105,7 @@
             syncArtworkBar();
         }
 
-        card.querySelectorAll("[data-artwork-option]").forEach((option) => {
+        options.forEach((option) => {
             option.addEventListener("click", () => {
                 const imageType = option.dataset.type;
                 const preview = card.querySelector(`[data-preview-type="${imageType}"]`);
@@ -139,8 +144,8 @@
                     return;
                 }
                 const imageType = input.dataset.artworkInput;
-                const chosen = card.querySelector(`[data-artwork-option][data-type="${imageType}"][data-position="${position}"]`);
-                const previous = card.querySelector(`[data-artwork-option][data-type="${imageType}"][data-position="1"]`);
+                const chosen = options.find(option => option.dataset.type === imageType && option.dataset.position === position);
+                const previous = options.find(option => option.dataset.type === imageType && option.dataset.position === "1");
                 if (chosen) chosen.dataset.position = "1";
                 if (previous) previous.dataset.position = position;
                 input.value = "1";
@@ -156,7 +161,12 @@
 
         async function save() {
             try {
-                const response = await fetch(form.action, { method: "POST", body: new FormData(form) });
+                // Titles can have posters but no logos or backdrops. Only submit edits.
+                const body = new FormData(form);
+                form.querySelectorAll("[data-artwork-input]").forEach(input => {
+                    if (input.value === "1") body.delete(input.name);
+                });
+                const response = await fetch(form.action, { method: "POST", body });
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}`);
                 }

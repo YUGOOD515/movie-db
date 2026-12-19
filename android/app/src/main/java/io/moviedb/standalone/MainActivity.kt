@@ -129,6 +129,54 @@ object Backend {
 
 class MainActivity : Activity() {
     private var browser: WebView? = null
+    private var pendingArtwork: File? = null
+
+    private fun exportArtwork(origin: Uri, url: Uri) {
+        if (url.scheme != origin.scheme || url.authority != origin.authority) return
+        val path = url.path ?: return
+        if (!path.startsWith("/static/images/")) return
+        val root = File(filesDir, "library/static/images").canonicalFile
+        val file = File(root, path.removePrefix("/static/images/")).canonicalFile
+        if (!file.startsWith(root) || !file.isFile) return
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: return
+        if (mime !in setOf("image/jpeg", "image/png", "image/webp")) return
+        val target = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mime
+            putExtra(Intent.EXTRA_TITLE, file.relativeTo(root).path.replace('/', '-'))
+        }
+        try {
+            pendingArtwork = file
+            startActivityForResult(target, EXPORT_ARTWORK)
+        } catch (_: ActivityNotFoundException) {
+            pendingArtwork = null
+            Toast.makeText(this, "无法打开系统文件选择器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != EXPORT_ARTWORK) return
+        val file = pendingArtwork ?: return
+        pendingArtwork = null
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        Thread {
+            val message = try {
+                checkNotNull(contentResolver.openOutputStream(uri)).use { output ->
+                    file.inputStream().use { it.copyTo(output) }
+                }
+                "原图已保存"
+            } catch (_: Exception) {
+                "原图保存失败"
+            }
+            runOnUiThread { Toast.makeText(this, message, Toast.LENGTH_SHORT).show() }
+        }.start()
+    }
+
+    private companion object {
+        const val EXPORT_ARTWORK = 1
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -159,6 +207,7 @@ class MainActivity : Activity() {
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            setDownloadListener { url, _, _, _, _ -> exportArtwork(origin, Uri.parse(url)) }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
                     val url = req.url
