@@ -1,11 +1,18 @@
 # MovieDB Android 独立模式验证
 
-两个 APK 均为开发签名，面向 Android 9 及以上的 arm64-v8a 和 x86_64 设备，包名和数据目录互相独立。实际验证使用 Android 15 x86_64 模拟器。普通调试包仅适合受信任的测试设备。
+三个 APK 均为开发签名，面向 Android 9 及以上的 arm64-v8a 和 x86_64 设备，包名和数据目录互相独立。实际验证使用 Android 15 x86_64 模拟器。普通调试包仅适合受信任的测试设备。
 
 | 构建 | 包名 | 启动行为 |
 | --- | --- | --- |
 | smoke | `io.moviedb.standalone.smoke` | 自动校验后显示两段可播放的测试片。不需要电脑服务、网盘账号或 TMDB 密钥 |
 | debug | `io.moviedb.standalone` | 正常首次使用向导。需要自行添加网盘并配置 TMDB 凭据 |
+| nativePreview | `io.moviedb.standalone.preview` | MovieDB 原生。首次启动为空库，点「添加片源」进入向导。与 debug 可以并存，两个版本不共享登录信息、媒体库和播放进度 |
+
+## 原生界面预览
+
+在 `android/` 下用 `./gradlew :app:assembleNativePreview` 构建，安装 `app/build/outputs/apk/nativePreview/app-nativePreview.apk`。此版本关闭调试，仍使用本地开发签名。更新时用同一签名和包名覆盖安装。
+
+nativePreview 和 smoke 复用原生首页、导航和播放器。首页通过 Chaquopy 在后台调用 `native_library.py`，与网页共用查询、展示数据和续播选择规则。源数据、个性化、分类、收藏和详情仍由应用内的 WebView 显示。常用栏目在首次访问后保留页面状态，进程退出后重新加载。原有 debug 版继续使用网页首页和网页底栏。
 
 ## 网盘登录
 

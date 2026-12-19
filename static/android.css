@@ -2,6 +2,7 @@
    for system bars, cutouts and the IME. */
 @view-transition { navigation: none; }
 html { touch-action: manipulation; }
+body[data-native-navigation] { --phone-nav-space: 0px; }
 
 :root {
     --phone-nav-height: 4rem;

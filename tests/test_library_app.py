@@ -431,6 +431,31 @@ class LibraryIntegrationTest(unittest.TestCase):
             ["马修·麦康纳", "安妮·海瑟薇"],
         )
 
+    def test_native_home_and_resume_share_library_and_player(self):
+        from android.app.src.main.python import native_library
+
+        with patch.object(movie_app, "_library_ready", return_value=False):
+            self.assertTrue(json.loads(native_library.home())["setup"])
+        with patch.object(movie_app, "render_template", side_effect=AssertionError("no HTML")):
+            home = json.loads(native_library.home())
+            self.assertTrue(home["recent_watch"])
+            self.assertTrue(home["recent_added"])
+            self.assertTrue(all(row["detail_url"].startswith("/title/") for row in home["featured"]))
+            with patch.object(movie_app, "play_media_file", return_value=("", 204)) as play:
+                self.assertFalse(native_library.play("/settings/clear"))
+                play.assert_not_called()
+                self.assertTrue(native_library.play("/play/3"))
+                play.assert_called_once_with(3)
+                self.assertTrue(native_library.play("/title/tt6226232/resume"))
+                play.assert_called_with(14)
+        with patch.dict(movie_app.app.config, ANDROID_APP=True), patch.dict(
+            movie_app.app.jinja_env.globals, native_navigation=True
+        ):
+            manager = self.client.get("/media").get_data(as_text=True)
+            self.assertIn("data-native-navigation", manager)
+            self.assertNotIn('class="phone-nav"', manager)
+            self.assertIn("data-phone-back", self.client.get("/title/tt6226232").get_data(as_text=True))
+
     def test_android_navigation_and_filters_are_runtime_only(self):
         url = "/catalog?type=movie&genre=Sci-Fi&rating=8&language=en&sort=rating"
         with closing(self.connect()) as db:

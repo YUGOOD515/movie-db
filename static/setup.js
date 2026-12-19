@@ -524,6 +524,10 @@
     }));
     root.querySelector("[data-setup-back]")?.addEventListener("click", () => {
         if (busy) return;
+        if (at === "drive" && document.body.hasAttribute("data-native-navigation") && location.hash === "#drive") {
+            location.replace("/");
+            return;
+        }
         if (at === "drive" && qrKind) {
             kindSelect.dispatchEvent(new Event("change"));
             qrKind = "";
@@ -549,5 +553,6 @@
         afterDrive();
     });
 
+    if (document.body.hasAttribute("data-native-navigation") && location.hash === "#drive") go("drive");
     load().catch(() => window.showAppToast?.("无法读取当前状态，请刷新页面。", "danger"));
 })();

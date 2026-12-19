@@ -3,6 +3,7 @@
     <a class="phone-back icon-btn" href="{{ url_for('index') }}" aria-label="返回" data-phone-back>{{ ui_icon('arrow-left') }}</a>
 {% endif %}
 
+{% if not native_navigation %}
 {% set tablet_links = [
     ('media', '个性化', 'palette', []),
     ('catalog', '分类', 'layout-grid', []),
@@ -38,3 +39,4 @@
         </div>
     </div>
 </nav>
+{% endif %}

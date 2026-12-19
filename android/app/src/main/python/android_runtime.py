@@ -37,7 +37,7 @@ def play(url, start_ms, callback, subtitles):
     _bridge.openMedia(url, int(start_ms), callback, json.dumps(subtitles))
 
 
-def start(bridge, files, bundle, token, smoke):
+def start(bridge, files, bundle, token, smoke, native=False):
     global _lib, _origin, _bridge
     _bridge = bridge
     _lib = ctypes.CDLL("libmovieprobe.so")
@@ -57,6 +57,7 @@ def start(bridge, files, bundle, token, smoke):
 
     from app import app, _setup_guard
     app.config["ANDROID_APP"] = True
+    app.jinja_env.globals["native_navigation"] = native
     # Process uses a fresh random loopback port per launch; cache static assets in WebView memory.
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
     from android_posters import register_posters

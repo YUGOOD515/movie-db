@@ -48,7 +48,7 @@
 
         <title>Media{% block title %}{% endblock %}</title>
     </head>
-    <body data-icon-url="{{ url_for('static', filename='vendor/lucide/sprite.svg') }}"{% if read_only %} data-read-only{% endif %}>
+    <body data-icon-url="{{ url_for('static', filename='vendor/lucide/sprite.svg') }}"{% if read_only %} data-read-only{% endif %}{% if native_navigation %} data-native-navigation{% endif %}>
         {# 导航分组：(标题, [(端点, 名称, 图标, 同样高亮该项的其他端点)]) #}
         {% set nav_groups = [
             ("浏览", [
