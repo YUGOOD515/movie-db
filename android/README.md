@@ -5,7 +5,7 @@
 | 构建 | 包名 | 启动行为 |
 | --- | --- | --- |
 | smoke | `io.moviedb.standalone.smoke` | 自动校验后显示两段可播放的测试片。不需要电脑服务、网盘账号或 TMDB 密钥 |
-| debug | `io.moviedb.standalone` | 正常首次使用向导。需要自行添加网盘并配置 TMDB 凭据 |
+| debug | `io.moviedb.standalone` | 正常首次使用向导。自行添加网盘，未内置 TMDB 密钥时需自行填写 |
 | nativePreview | `io.moviedb.standalone.preview` | MovieDB 原生。首次启动为空库，点「添加片源」进入向导。与 debug 可以并存，两个版本不共享登录信息、媒体库和播放进度 |
 
 ## 原生界面预览
@@ -43,6 +43,10 @@ adb logcat -s MovieDB python.stdout python.stderr
 
 ## 构建
 
+与 Windows 和 macOS 一样，在构建环境中设置 `TMDB_BUILTIN_TOKEN` 可为 debug、nativePreview 和 release 提供内置 TMDB 密钥。手动填写的 TMDB 密钥优先。未提供内置值时，向导会提示用户填写。smoke 使用测试凭据，不包含分发密钥。
+
+若本地已有桌面安装包，可在未纳入 Git 的 `android/local.properties` 中设置 `moviedb.tmdbBuiltinModule`，值为安装目录里 `app/connectors/tmdb_builtin.py` 的绝对路径。仅在构建环境未设置分发密钥时读取该文件中的 TOKEN 字符串。请勿把密钥写到属性文件里，也不要用个人 .env 作为构建输入。内置密钥随 APK 分发，可被持有安装包的人读取。
+
 使用 JDK 21、Android SDK Platform 37.0、Build Tools 36.0.0、NDK 28.2.13676358。设置 `ANDROID_HOME`，将 `python3.13` 和 Android platform-tools 放入 PATH。生成 smoke 还要有 ffmpeg（含 libx265、E-AC-3 编码器）和 ffprobe。首次构建需联网下载依赖及经 SHA-256 校验的 FFmpeg 头文件源码包。
 
 在本目录运行（macOS 使用 `./gradlew`）。
@@ -64,7 +68,7 @@ adb logcat -s MovieDB python.stdout
 
 ## 实现边界
 
-- [Chaquopy](https://chaquo.com/chaquopy/doc/current/android.html) 嵌入 Python 3.13。Gradle 只打包列出的后端和前端资源，排除桌面密钥模块与本地数据。库和配置位于应用私有的 `files/library`。IMDb 大数据集默认手动更新。Android 的 Pillow 暂用 11.0.0，桌面依赖保持原样。
+- [Chaquopy](https://chaquo.com/chaquopy/doc/current/android.html) 嵌入 Python 3.13。Gradle 只打包列出的后端和前端资源以及构建时生成的 TMDB 模块，排除本地数据。库和配置位于应用私有的 `files/library`。IMDb 大数据集默认手动更新。Android 的 Pillow 暂用 11.0.0，桌面依赖保持原样。
 - WebView 只打开本进程的随机回环端口。页面请求需要进程内随机生成的 HttpOnly Cookie，播放器和探测器访问签名的 `/stream`。Kotlin 通过 Python 回调接收播放请求和报告进度。
 - [libmpv Android](https://github.com/jarnedemeulemeester/libmpv-android/tree/v1.1.0) 提供 libmpv 和 FFmpeg 9.0.2。探测绑定由 NDK 构建，Python 用 ctypes 调用 libavformat，沿用桌面解析和写库逻辑。升级 AAR 时应同步检查头文件版本、下载校验值与运行时版本。发布前需核对第三方许可、对应源码和依赖版本。
 - 未测试 ARM64 真机硬解、HDR 显示、扬声器输出及厂商长期省电限制。Android 本机目录授权和发行签名仍待实现。

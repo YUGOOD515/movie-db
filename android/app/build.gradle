@@ -35,7 +35,10 @@ android {
             applicationIdSuffix '.smoke'
         }
     }
-    sourceSets.main.assets.srcDir 'build/generated/backend'
+    ['debug', 'release', 'nativePreview'].each { name ->
+        sourceSets.getByName(name).assets.srcDir 'build/generated/backend'
+    }
+    sourceSets.smoke.assets.srcDir 'build/generated/smokeBackend'
     sourceSets.main.jniLibs.srcDir 'build/generated/native'
     sourceSets.smoke.assets.srcDir 'build/generated/samples'
 }
@@ -65,7 +68,14 @@ dependencies {
     mpvArchive "${mpv}@aar"
 }
 
-def backend = tasks.register('backend', Zip) {
+def builtin = tasks.register('builtinTmdb', Exec) {
+    // Never put a token in task arguments, Gradle properties or the source tree.
+    def target = layout.buildDirectory.dir('generated/builtin')
+    outputs.file(target.map { it.file('connectors/tmdb_builtin.py') })
+    outputs.upToDateWhen { false }
+    commandLine python, '../build_builtin.py', target.get().asFile
+}
+def backendSources = copySpec {
     from(rootProject.file('..')) {
         include 'app.py', 'models/**/*.py', 'connectors/**/*.py', 'services/**/*.py',
                 'queries/**/*.py', 'viewmodels/**/*.py', 'templates/**/*.html',
@@ -74,8 +84,17 @@ def backend = tasks.register('backend', Zip) {
                 'migrations/library_schema.sql', '.env.example'
         exclude 'connectors/tmdb_builtin.py'
     }
+}
+def backend = tasks.register('backend', Zip) {
+    with backendSources
+    from(builtin) { into 'connectors' }
     archiveFileName = 'backend.zip'
     destinationDirectory = layout.buildDirectory.dir('generated/backend')
+}
+def smokeBackend = tasks.register('smokeBackend', Zip) {
+    with backendSources
+    archiveFileName = 'backend.zip'
+    destinationDirectory = layout.buildDirectory.dir('generated/smokeBackend')
 }
 def nativeProbe = tasks.register('nativeProbe', Exec) {
     inputs.files '../build_probe.py', '../probe.c', configurations.mpvArchive
@@ -85,10 +104,13 @@ def nativeProbe = tasks.register('nativeProbe', Exec) {
                 androidComponents.sdkComponents.ndkDirectory.get().asFile, configurations.mpvArchive.singleFile
     }
 }
-tasks.named('preBuild') { dependsOn backend, nativeProbe }
+tasks.named('preBuild') { dependsOn nativeProbe }
+tasks.matching { it.name in ['preDebugBuild', 'preReleaseBuild', 'preNativePreviewBuild'] }.configureEach {
+    dependsOn backend
+}
 def samples = tasks.register('samples', Exec) {
     inputs.file '../samples.py'
     outputs.dir layout.buildDirectory.dir('generated/samples')
     commandLine python, '../samples.py', layout.buildDirectory.dir('generated/samples').get().asFile
 }
-tasks.matching { it.name == 'preSmokeBuild' }.configureEach { dependsOn samples }
+tasks.matching { it.name == 'preSmokeBuild' }.configureEach { dependsOn samples, smokeBackend }
