@@ -39,6 +39,14 @@ def play(target):
         return current_app.make_response(play_media_file(file_id)).status_code == 204
 
 
+def consume_poster_update():
+    from services.media_import import poster_published
+    if not poster_published.is_set():
+        return False
+    poster_published.clear()
+    return True
+
+
 def task_count():
     from app import app
     from services.task_status import snapshot

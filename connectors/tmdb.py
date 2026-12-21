@@ -828,6 +828,25 @@ def _target_path(image_root: Path, row: dict) -> Path:
     return image_root / relative
 
 
+_image_sessions = local()
+
+
+def _image_session():
+    # Reuse CDN connections across titles on each worker, without API credentials.
+    proxy = os.environ.get("TMDB_PROXY", "").strip()
+    current = getattr(_image_sessions, "session", None)
+    if current is None or _image_sessions.proxy != proxy:
+        if current is not None:
+            current.close()
+        current = requests.Session()
+        if proxy:
+            current.proxies.update(http=proxy, https=proxy)
+        _image_sessions.proxy = proxy
+        _image_sessions.session = current
+    current.cookies.clear()
+    return current
+
+
 def download_metadata_images(
     metadata: dict,
     image_root: str | Path = DEFAULT_IMAGE_ROOT,
@@ -861,24 +880,13 @@ def download_metadata_images(
             queued.add(target_path)
             pending.append((row, target_path))
 
-    # 图片来自 CDN，可适度并行；共享 session 时沿用调用方的，否则每个线程各自一个。
-    own_sessions, sessions = [], local()
-
-    def current_session() -> requests.Session:
-        if session is not None:
-            return session
-        if not hasattr(sessions, "value"):
-            sessions.value = _session()
-            own_sessions.append(sessions.value)
-        return sessions.value
-
     def download(job) -> None:
         row, target_path = job
         try:
             from connectors import events
             label = {"poster": "海报", "still": "剧照", "backdrop": "背景", "logo": "标志"}.get(row.get("artwork_type"), "图片")
             with events.activity("image", row["local_path"], label):
-                _download_image(current_session(), _download_url(row), target_path)
+                _download_image(session or _image_session(), _download_url(row), target_path)
                 outcome = "downloaded"
                 if on_download:
                     on_download(row, target_path)
@@ -888,19 +896,15 @@ def download_metadata_images(
         with stats_lock:
             stats[outcome] += 1
 
-    try:
-        if len(pending) > 1:
-            from services.import_runtime import pool
-            futures = [pool("image").submit(str(image_root), download, job) for job in pending]
-            from concurrent.futures import wait
-            wait(futures)
-            for future in futures:
-                future.result()
-        else:
-            for job in pending:
-                download(job)
-    finally:
-        for own in own_sessions:
-            own.close()
+    if len(pending) > 1:
+        from services.import_runtime import pool
+        futures = [pool("image").submit(str(image_root), download, job) for job in pending]
+        from concurrent.futures import wait
+        wait(futures)
+        for future in futures:
+            future.result()
+    else:
+        for job in pending:
+            download(job)
 
     return stats

@@ -204,7 +204,15 @@ internal fun NativeApp(host: MainActivity, origin: Uri, start: String) {
                 if (tasks != count || count > 0) refreshing++
                 tasks = count
             }
-            delay(if (tasks > 0) 3500 else 12000)
+            if (tasks == 0) {
+                delay(12000)
+            } else {
+                // Coalesce bursts without querying the entire library on every tick.
+                repeat(7) {
+                    delay(500)
+                    if (nativeCall("consume_poster_update").toBoolean()) refreshing++
+                }
+            }
         }
     }
     val play: (String) -> Unit = { target ->
