@@ -38,6 +38,9 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var panel: LinearLayout
     private lateinit var header: LinearLayout
     private lateinit var speedButton: Button
+    private lateinit var stage: FrameLayout
+    private lateinit var playIcon: ImageButton
+    private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     private val hide = Runnable { controls(false) }
     private val clearHint = Runnable { hint.visibility = View.GONE }
     private val canPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
@@ -77,20 +80,50 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             setPadding(dp(16), dp(10), dp(16), dp(10))
             text = "正在加载…"
         }
-        header = row().apply {
+        stage = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(surface, FrameLayout.LayoutParams(-1, -1))
+            addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        }
+        buildControls()
+        showContent(stage)
+        PlayerGestures(this, surface, { position }, ::seekTo, ::message,
+            { controls(panel.visibility != View.VISIBLE) }, ::togglePause) {
+            volume = it.toDouble()
+            player?.setPropertyDouble("volume", volume)
+        }
+        controls(true)
+    }
+
+    override fun onConfigurationChanged(config: Configuration) {
+        super.onConfigurationChanged(config)
+        if (!::panel.isInitialized) return
+        val visible = panel.visibility == View.VISIBLE
+        stage.removeView(header)
+        stage.removeView(panel)
+        dragging = false
+        buildControls()
+        controls(visible)
+    }
+
+    private fun rotate() {
+        requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+
+    private fun buildControls() {
+        val title = Uri.parse(media.url).lastPathSegment.orEmpty()
+        header = if (landscape) landscapeHeader(title) else row().apply {
             background = shade(true)
             addView(button("返回") { finish() })
             addView(TextView(context).apply {
-                text = Uri.parse(media.url).lastPathSegment
+                text = title
                 setSingleLine()
                 ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
                 setTextColor(Color.WHITE)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (canPip) addView(button("小窗") { smallWindow() })
-            addView(button("旋转") {
-                requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            })
+            addView(button("旋转", ::rotate))
         }
         pause = button("暂停") { togglePause() }
         clock = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12f }
@@ -112,8 +145,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
                 }
             })
         }
-        speedButton = button("1×") { speeds() }
-        panel = LinearLayout(this).apply {
+        speedButton = button(speed.toString().removeSuffix(".0") + "×") { speeds() }
+        panel = if (landscape) landscapePanel() else LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = shade(false)
             addView(row().apply {
@@ -128,19 +161,103 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
                 }
             })
         }
-        showContent(FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-            addView(surface, FrameLayout.LayoutParams(-1, -1))
-            addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
-            addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-            addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        })
-        PlayerGestures(this, surface, { position }, ::seekTo, ::message,
-            { controls(panel.visibility != View.VISIBLE) }, ::togglePause) {
-            volume = it.toDouble()
-            player?.setPropertyDouble("volume", volume)
+        updatePlayButton()
+        stage.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        stage.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        panel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeSubtitles() }
+    }
+
+    private val spacious get() = resources.configuration.screenWidthDp >= 840 &&
+        resources.configuration.screenHeightDp >= 480
+
+    private fun icon(label: String, image: Int, size: Int = 24, action: () -> Unit) =
+        ImageButton(this, null, android.R.attr.borderlessButtonStyle).apply {
+            contentDescription = label
+            setImageResource(image)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val box = if (spacious) 56 else 48
+            val inset = dp((box - size) / 2)
+            setPadding(inset, inset, inset, inset)
+            layoutParams = LinearLayout.LayoutParams(dp(box), dp(box))
+            setOnClickListener { controls(true); action() }
         }
-        controls(true)
+
+    private fun fade(top: Boolean) = GradientDrawable(
+        if (top) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
+        intArrayOf(0xdb000000.toInt(), 0x80000000.toInt(), Color.TRANSPARENT)
+    )
+
+    private fun landscapeHeader(title: String) = row().apply {
+        background = fade(true)
+        val edge = dp(if (spacious) 24 else 8)
+        setPadding(edge, edge / 2, edge, edge)
+        addView(icon("返回", R.drawable.player_back) { finish() })
+        addView(TextView(context).apply {
+            text = title
+            textSize = if (spacious) 20f else 16f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", 0)
+            setTextColor(Color.WHITE)
+            setSingleLine()
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (canPip) addView(icon("小窗", R.drawable.player_pip, action = ::smallWindow))
+        addView(icon("旋转", R.drawable.player_rotate, action = ::rotate))
+    }
+
+    private fun landscapePanel() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = fade(false)
+        val edge = dp(if (spacious) 40 else 16)
+        setPadding(edge, edge / 2, edge, if (spacious) dp(28) else dp(8))
+        seek.setPadding(dp(6), 0, dp(6), 0)
+        seek.thumb = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.WHITE)
+            setSize(dp(12), dp(12))
+        }
+        seek.thumbOffset = dp(6)
+        addView(seek, LinearLayout.LayoutParams(-1, dp(44)))
+        addView(row().apply {
+            setPadding(0, 0, 0, 0)
+            playIcon = icon("暂停", R.drawable.player_pause, 26, ::togglePause).apply {
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x44000000),
+                    GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }, null)
+            }
+            addView(playIcon)
+            if (resources.configuration.screenWidthDp >= 540) {
+                addView(icon("后退 10 秒", R.drawable.player_rewind, 28) { seekTo(position - 10000) }.apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginStart = dp(if (spacious) 16 else 4)
+                })
+                addView(icon("前进 10 秒", R.drawable.player_forward, 28) { seekTo(position + 10000) })
+            }
+            clock.textSize = if (spacious) 16f else 13f
+            clock.fontFeatureSettings = "tnum"
+            clock.setPadding(dp(if (spacious) 16 else 6), 0, 0, 0)
+            clock.setSingleLine()
+            addView(clock, LinearLayout.LayoutParams(0, -2, 1f))
+            speedButton.textSize = if (spacious) 18f else 15f
+            speedButton.contentDescription = "播放速度"
+            addView(speedButton, LinearLayout.LayoutParams(-2, dp(48)))
+            fun track(label: String, image: Int, type: String) {
+                if (spacious) addView(button(label) { selectTrack(type) }.apply {
+                    setCompoundDrawablesWithIntrinsicBounds(image, 0, 0, 0)
+                    compoundDrawablePadding = dp(8)
+                    textSize = 16f
+                    setPadding(dp(16), 0, dp(16), 0)
+                }) else addView(icon(label, image) { selectTrack(type) })
+            }
+            track("音轨", R.drawable.player_audio, "audio")
+            track("字幕", R.drawable.player_subs, "sub")
+        })
+    }
+
+    private fun updatePlayButton(replay: Boolean = player?.getPropertyBoolean("eof-reached") == true) {
+        val label = if (replay) "重播" else if (paused) "继续" else "暂停"
+        if (landscape) {
+            playIcon.contentDescription = label
+            playIcon.setImageResource(if (paused || replay) R.drawable.player_play else R.drawable.player_pause)
+        } else pause.text = label
     }
 
     private fun controls(visible: Boolean) {
@@ -153,14 +270,21 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         if (Build.VERSION.SDK_INT >= 30 && !isInPictureInPictureMode) {
             window.insetsController?.apply {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (show) show(WindowInsets.Type.systemBars()) else hide(WindowInsets.Type.systemBars())
+                if (show && !landscape) show(WindowInsets.Type.systemBars()) else hide(WindowInsets.Type.systemBars())
             }
+        } else if (Build.VERSION.SDK_INT < 30) {
+            window.decorView.systemUiVisibility = if (landscape) View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
         }
     }
 
     private fun placeSubtitles() {
-        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val offset = if (panel.visibility != View.VISIBLE) 100 else if (landscape) 69 else 84
+        val offset = when {
+            panel.visibility != View.VISIBLE -> 100
+            !landscape -> 84
+            stage.height == 0 -> 80
+            else -> (100 - panel.height * 100 / stage.height).coerceIn(45, 100)
+        }
         player?.setPropertyInt("sub-pos", offset)
     }
 
@@ -191,7 +315,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     private fun setPaused(value: Boolean) {
         paused = value
         player?.setPropertyBoolean("pause", value)
-        pause.text = if (value) "继续" else "暂停"
+        updatePlayButton(value && player?.getPropertyBoolean("eof-reached") == true)
         if (value) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             save()
@@ -319,7 +443,6 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
                 }
                 if (mpv.getPropertyBoolean("eof-reached") == true && !paused) {
                     setPaused(true)
-                    pause.text = "重播"
                     controls(true)
                 }
                 if (abs(position - lastSave) >= 3000) {
