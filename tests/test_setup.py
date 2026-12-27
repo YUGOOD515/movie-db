@@ -332,6 +332,29 @@ def test_builtin_token_written_only_when_secret_present(tmp_path, monkeypatch):
     assert namespace["TOKEN"] == "abc'\"def"
 
 
+def test_android_builtin_priority_and_reset(tmp_path, monkeypatch):
+    from android import build_builtin
+
+    monkeypatch.setattr(build_builtin, "SETTINGS", tmp_path / "local.properties")
+    monkeypatch.setenv("TMDB_TOKEN", "personal")
+    output = tmp_path / "build"
+    module = output / "connectors/tmdb_builtin.py"
+    desktop = tmp_path / "tmdb_builtin.py"
+    desktop.write_text('TOKEN = "desktop"\nraise RuntimeError()\n', encoding="utf-8")
+    properties = tmp_path / "local.properties"
+    properties.write_text(f"moviedb.tmdbBuiltinModule={desktop}\n", encoding="utf-8")
+    monkeypatch.setenv("TMDB_BUILTIN_TOKEN", "distribution")
+    build_builtin.main(output)
+    assert "distribution" in module.read_text(encoding="utf-8")
+    monkeypatch.delenv("TMDB_BUILTIN_TOKEN")
+    build_builtin.main(output)
+    assert "desktop" in module.read_text(encoding="utf-8")
+    monkeypatch.delenv("TMDB_BUILTIN_TOKEN")
+    properties.write_text("", encoding="utf-8")
+    build_builtin.main(output)
+    assert module.read_text(encoding="utf-8").strip() == 'TOKEN = ""'
+
+
 def test_zhipu_disables_thinking(monkeypatch):
     from connectors import llm
     for name in ("LLM_THINKING", "LLM_API"):

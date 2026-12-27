@@ -18,7 +18,7 @@ window.appIcon = (name, classes = '') => {
                 fallback?.classList.add("d-flex");
             };
             image.addEventListener("error", failed);
-            if (image.complete && !image.naturalWidth) failed();
+            if (image.complete && !image.naturalWidth && !image.hasAttribute("data-phone-src")) failed();
         });
         root.querySelectorAll("[data-media-logo]:not([data-fallback-bound])").forEach((logo) => {
             logo.setAttribute("data-fallback-bound", "");
@@ -27,7 +27,7 @@ window.appIcon = (name, classes = '') => {
                 logo.parentElement?.querySelector("[data-logo-fallback]")?.classList.remove("visually-hidden");
             };
             logo.addEventListener("error", failed);
-            if (logo.complete && !logo.naturalWidth) failed();
+            if (logo.complete && !logo.naturalWidth && !logo.hasAttribute("data-phone-src")) failed();
         });
     }
 

@@ -13,7 +13,7 @@ import requests
 
 from connectors import imdb_episodes
 from models import imdb_episodes as store
-from services import paths
+from services import background, paths
 
 logger = logging.getLogger(__name__)
 _lock = RLock()
@@ -118,7 +118,9 @@ def _refresh(path, database):
         logger.exception("IMDb 数据更新失败")
         _progress(path, phase="failed", error="无法建立 IMDb 本地库，旧版本仍可使用。", finished_at=time.time())
     finally:
-        _progress(path, running=False)
+        with _lock:
+            _progress(path, running=False)
+            background.finish(database, "imdb")
 
 
 def _apply(database):
@@ -139,6 +141,7 @@ def start_update(database=None):
     with _lock:
         if _jobs.get(str(path), {}).get("running"):
             return False
+        background.begin(database, "imdb")
         _jobs[str(path)] = {"running": True, "phase": "download", "message": "正在检查并下载",
                            "started_at": time.time(), "downloaded": 0, "download_total": 0}
     Thread(target=_refresh, args=(path, database), name="imdb-update", daemon=True).start()

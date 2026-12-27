@@ -19,6 +19,7 @@ from models import import_store as job_store
 from models.database import connect_database
 from queries.association import get_file_targets
 from services import import_runtime as runtime
+from services import background
 
 logger = logging.getLogger(__name__)
 _lock = threading.RLock()
@@ -274,6 +275,8 @@ def _run(database, stop):
 
 
 def start(database, *, wake=False):
+    if wake and background.schedule:
+        background.schedule()
     key = str(Path(database).resolve())
     with _lock:
         if key in _runners and _runners[key][0].is_alive():

@@ -24,6 +24,21 @@ from models import drive_store
 from services import drives, setup_wizard
 
 
+def test_android_qr_only_resolves_a_live_login(monkeypatch):
+    from connectors.login_image import encoded_image
+
+    monkeypatch.setattr(drives, "_qr_logins", {"id": {"at": 5, "qr": "data:image/png;base64,YQ=="}})
+    monkeypatch.setattr(drives.time, "monotonic", lambda: 6)
+    assert encoded_image(drives.active_qr("id")) == "YQ=="
+    with pytest.raises(ValueError):
+        drives.active_qr("https://example.org/request")
+    with pytest.raises(ValueError):
+        encoded_image("file:///private")
+    monkeypatch.setattr(drives.time, "monotonic", lambda: 6 + drives.QR_TTL)
+    with pytest.raises(ValueError):
+        drives.active_qr("id")
+
+
 def response(payload, status=200, headers=None):
     item = Mock(status_code=status, headers=headers or {})
     item.json.return_value = payload

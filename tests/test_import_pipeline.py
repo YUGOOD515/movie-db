@@ -165,6 +165,39 @@ class ImportJobsTest(unittest.TestCase):
         finally:
             release.set()
 
+    def test_home_gets_poster_before_slow_gallery_and_ratings(self):
+        from queries.home import query_home
+        path = "/share/movie.mkv"
+        self.seed([path])
+        release = threading.Event()
+        images = tmdb.build_title_artwork("tt9000001", {"posters": [
+            {"file_path": f"/{n}.jpg", "iso_639_1": "zh"} for n in (1, 2)]})
+
+        def download(session, url, target):
+            if url.endswith("/2.jpg"):
+                assert release.wait(8)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            from PIL import Image
+            Image.new("RGB", (20, 30)).save(target)
+
+        def visible():
+            with closing(self.connect()) as db:
+                return any(row["title_id"] == "tt9000001" and row["poster_path"] == images[0]["local_path"]
+                           for row in query_home(db, portrait=True)["recent_added"])
+
+        with patch.object(tmdb, "build_media_metadata", side_effect=fixtures.fake_metadata_with(images)), \
+             patch.object(tmdb, "_download_image", side_effect=download), \
+             patch.object(media_import, "fetch_title_rating", side_effect=lambda *_: release.wait(8) and {"status": "no_key"}):
+            job = self.submit([self.selection([path])])[0]
+            try:
+                eventually(visible)
+                self.assertTrue((Path(self.temporary_directory.name) / images[0]["local_path"]).is_file())
+                self.assertEqual(import_jobs.status(self.database_path, [job["id"]])["jobs"][0]["state"], "running")
+            finally:
+                release.set()
+            self.assertEqual(self.finished([job["id"]])[0]["state"], "complete")
+            self.assertTrue(visible())
+
     def test_multiple_titles_overlap_but_share_one_probe_limit(self):
         movies = [f"/share/movie{i}.mkv" for i in range(3)]
         episodes = [f"/share/S01E0{i}.mkv" for i in (1, 2)]

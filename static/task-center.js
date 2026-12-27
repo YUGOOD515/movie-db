@@ -20,6 +20,7 @@
     const orb = $('[data-task-orb]'), stack = $('[data-orb-stack]'), orbRing = $('[data-orb-ring]'), orbMore = $('[data-orb-more]');
     const orbTitle = $('[data-orb-title]'), orbCaption = $('[data-orb-caption]');
     const list = $('[data-task-list]');
+    const summary = $('[data-orb-summary]'); // Android 顶部任务岛，桌面仍使用独立圆钮。
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
     const SPRING = 'cubic-bezier(0.32, 0.72, 0, 1)';
     const STACK = 3;
@@ -210,7 +211,7 @@
             if (node.dataset.key !== key) { node.dataset.key = key; node.replaceChildren(thumb(task, artClass(task))); }
             if (stack.children[index] !== node) stack.insertBefore(node, stack.children[index] || null);
         });
-        stack.lastElementChild.append(orbRing);
+        if (!summary) stack.lastElementChild.append(orbRing);
         ring(shown[0]);
         orbMore.textContent = tasks.length > STACK ? `+${tasks.length - STACK}` : '';
         if (!ready || reduced() || orb.hidden) return;
@@ -243,12 +244,27 @@
         liveTimer = setTimeout(() => { orb.classList.remove('is-live'); delete orb.dataset.moment; liveTimer = null; render(); }, 2800);
     }
 
+    function compactLabel(tasks) {
+        if (open) return tasks.length ? `后台任务 · ${tasks.length}` : '后台任务';
+        if (stale) return '正在重连';
+        if (!tasks.length) return '等待恢复';
+        if (tasks.length > 1) return `${tasks.length} 项任务`;
+        const task = tasks[0];
+        if (task.state === 'queued') return '排队中';
+        if (task.state !== 'running' || !active(task)) return caption(task);
+        const value = ratio(task);
+        const label = {scan: '扫描', rating: '评分', import: '关联', imdb: '更新'}[task.kind];
+        if (value === null) return label ? label + '中' : '进行中';
+        return [label, Math.round(value * 100) + '%'].filter(Boolean).join(' ');
+    }
+
     function renderHosts(tasks) {
         const showing = tasks.length > 0 || state.services.length > 0;
         const alert = stale ? 'warning' : tasks.some(task => task.state === 'failed' && !leaving.has(task.id)) ? 'danger' : tasks.some(task => problem(task) && !leaving.has(task.id)) ? 'warning' : '';
         let [title, text] = headline(tasks);
         if (stale) text = '连接中断，正在重试';
         orb.dataset.alert = alert;
+        if (summary) summary.textContent = compactLabel(tasks);
         if (!liveTimer) { orbTitle.textContent = title; orbCaption.textContent = text; }
         orb.setAttribute('aria-label', `后台任务：${title}，${text}。点击${open ? '收起' : '查看'}`);
         orb.title = tasks.map(task => `${task.name} · ${caption(task)}`).join('\n');
@@ -257,14 +273,15 @@
             root.hidden = false;
             if (orb.hidden) {
                 orb.hidden = false;
-                if (ready && !reduced()) orb.animate([{opacity: 0, transform: 'scale(0.4)'}, {opacity: 1, transform: 'scale(1)'}], {duration: 420, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)'});
+                if (summary && ready) moment(title, text);
+                if (ready && !reduced()) (summary ? root : orb).animate([{opacity: 0, transform: 'scale(0.4)'}, {opacity: 1, transform: 'scale(1)'}], {duration: 420, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)'});
             }
             renderStack(tasks);
         } else if (!orb.hidden && !hiding) {
-            if (open) setOpen(false, {focus: false});
+            if (open) return setOpen(false, {focus: false});
             const done = () => { hiding = null; orb.hidden = true; root.hidden = true; stack.replaceChildren(); stackNodes.clear(); };
             if (!ready || reduced()) return done();
-            hiding = orb.animate([{opacity: 1, transform: 'scale(1)'}, {opacity: 0, transform: 'scale(0.6)'}], {duration: 240, easing: 'ease-in', fill: 'forwards'});
+            hiding = (summary ? root : orb).animate([{opacity: 1, transform: 'scale(1)'}, {opacity: 0, transform: 'scale(0.6)'}], {duration: 240, easing: 'ease-in', fill: 'forwards'});
             hiding.finished.then(() => { hiding?.cancel(); done(); }, () => {});
         }
     }
@@ -391,6 +408,10 @@
             items.forEach(([file, index]) => {
                 // 不进 Tab 顺序（一部剧可能有上百格）；屏幕阅读器仍能逐格读到
                 const cell = el('button', 'island-file'); cell.type = 'button'; cell.tabIndex = -1;
+                if (summary) {
+                    const episode = /^S\d+E(\d+)$/.exec(file.position);
+                    if (episode) cell.textContent = String(Number(episode[1]));
+                }
                 cell.dataset.state = file.state; cell.dataset.index = index;
                 cell.setAttribute('aria-label', `${fileLabel(file)}（${FILE_STATE[file.state] || ''}）`);
                 cell.setAttribute('aria-pressed', String(picked.get(task.id) === index));
@@ -645,7 +666,10 @@
             clearTimeout(liveTimer); liveTimer = null; orb.classList.remove('is-live'); delete orb.dataset.moment;
             list.hidden = false;
             render();
-            if (!reduced()) [...list.children].forEach((node, index) => node.animate([
+            if (summary && !reduced()) {
+                list.animate([{height: '0px', opacity: 0}, {height: list.offsetHeight + 'px', opacity: 1}],
+                    {duration: 300, easing: SPRING});
+            } else if (!reduced()) [...list.children].forEach((node, index) => node.animate([
                 {opacity: 0, transform: 'translateY(-0.75rem) scale(0.94)', filter: 'blur(4px)'},
                 {opacity: 1, transform: 'none', filter: 'blur(0px)'},
             ], {duration: 380, delay: Math.min(index, 6) * 40, easing: SPRING, fill: 'backwards'}));
@@ -661,7 +685,10 @@
             render();
         };
         if (reduced()) done();
-        else {
+        else if (summary) {
+            list.animate([{height: list.offsetHeight + 'px', opacity: 1}, {height: '0px', opacity: 0}],
+                {duration: 220, easing: SPRING}).finished.then(done, done);
+        } else {
             const nodes = [...list.children];
             const animations = nodes.map((node, index) => node.animate([
                 {opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translateY(-0.5rem) scale(0.96)'},
@@ -673,7 +700,9 @@
     }
 
     orb.addEventListener('click', () => setOpen(!open));
-    document.addEventListener('pointerdown', event => {
+    // Keep the Android scrim in place until the tap finishes. Removing it on
+    // pointerdown lets WebView retarget the click to a play button underneath.
+    document.addEventListener(summary ? 'click' : 'pointerdown', event => {
         if (open && !list.contains(event.target) && !orb.contains(event.target)) setOpen(false, {focus: false});
     }, true);
     document.addEventListener('keydown', event => { if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false); } });
@@ -691,7 +720,7 @@
         const flights = sources.slice(0, 6).filter(({rect}) => rect.width && rect.bottom > 0 && rect.top < innerHeight);
         const hidden = new Set();
         const settle = () => { incoming = new Set(); hidden.forEach(node => { node.style.opacity = ''; }); };
-        if (reduced() || root.hidden || orb.hidden || !flights.length || !stack.firstElementChild) return settle();
+        if (summary || reduced() || root.hidden || orb.hidden || !flights.length || !stack.firstElementChild) return settle();
         let landed = 0;
         flights.forEach((source, index) => {
             const {rect} = source;

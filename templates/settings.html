@@ -88,6 +88,7 @@
         {% for section in sections %}
             <section class="settings-section ui-stack" id="section-{{ section.id }}" role="tabpanel" aria-labelledby="tab-{{ section.id }}" data-section="{{ section.id }}" data-hue="{{ section.hue }}" hidden>
                 {% for group in section.groups %}
+                    {% if not android_app or group.id != "app" %}
                     <section class="ui-group" data-group="{{ group.id }}" aria-labelledby="group-{{ group.id }}">
                         {% call group_head(group.id, group.title, group.description, group.icon) %}
                             {% if group.id == "imdb" %}
@@ -103,6 +104,9 @@
                             {% endif %}
                         {% endcall %}
 
+                        {% if android_app and group.id == "player" %}
+                        <p class="ui-row-hint mb-0">使用内置 mpv 播放，音轨、字幕和倍速可在播放时切换。</p>
+                        {% else %}
                         <div class="ui-card"{% if group.id == "llm" %} data-ai-body{% endif %}>
                             {%- if group.id == "llm" -%}
                                 <div class="ui-row">
@@ -113,10 +117,12 @@
                                     <div class="ui-row-control"><select class="form-select" id="set-preset" data-preset data-ui-select></select></div>
                                 </div>
                             {%- endif -%}
-                            {%- for item in group.basic %}{{ row(item) }}{% endfor -%}
+                            {%- for item in group.basic if not android_app or item.name != "FFPROBE_PATH" %}{{ row(item) }}{% endfor -%}
                             {%- if group.advanced %}{{ disclosure(group.advanced) }}{% endif -%}
                         </div>
+                        {% endif %}
                     </section>
+                    {% endif %}
                 {% endfor %}
                 {% if section.id == "metadata" %}
                     {% include "_tmdb_credit.html" %}

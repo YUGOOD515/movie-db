@@ -531,7 +531,7 @@ def update_title_ratings(
         return _update_title_ratings(db, title_id, ratings)
 
 
-def enrich_media_bundle(db, root_title_id, *, artwork, cast, ratings, imdb):
+def attach_artwork(db, root_title_id, artwork):
     """Attach optional data to an existing work; never recreate deleted titles."""
     if db.execute("SELECT 1 FROM title_basic WHERE title_id = ?", (root_title_id,)).fetchone() is None:
         return False
@@ -540,6 +540,12 @@ def enrich_media_bundle(db, root_title_id, *, artwork, cast, ratings, imdb):
             (title_id, artwork_type, position, remote_path, local_path)
             SELECT :title_id, :artwork_type, :position, :remote_path, :local_path
             WHERE EXISTS (SELECT 1 FROM title_basic WHERE title_id = :title_id)""", image)
+    return True
+
+
+def enrich_media_bundle(db, root_title_id, *, artwork, cast, ratings, imdb):
+    if not attach_artwork(db, root_title_id, artwork):
+        return False
     _replace_title_cast(db, root_title_id, cast)
     if ratings:
         _update_title_ratings(db, root_title_id, ratings)

@@ -63,14 +63,16 @@
 
 {% macro episode_panel(episode, genres) %}
 <section class="episode-hero-panel" data-episode-hero="{{ episode.episode_id }}" data-season-number="{{ episode.season_number }}" data-episode-number="{{ episode.episode_number }}" data-hero-backdrop-url="{% if episode.image %}{{ url_for('static', filename=episode.image) }}{% endif %}">
-    <span class="detail-episode-index d-block small fw-bold mb-2">S{{ episode.season_number }} · E{{ episode.episode_number }}</span>
+    <span class="detail-episode-index d-block small fw-bold mb-2">{% if android_app %}{% if episode.season_number %}第 {{ episode.season_number }} 季{% else %}特别篇{% endif %} · 第 {{ episode.episode_number }} 集{% else %}S{{ episode.season_number }} · E{{ episode.episode_number }}{% endif %}</span>
     <h2 class="h3 fw-bold mb-3">{{ episode.episode_name or "未命名单集" }}</h2>
 
     <div class="detail-meta d-flex flex-wrap align-items-center column-gap-3 row-gap-2 small text-body-secondary fw-semibold mb-3">
         {% if episode.runtime_label %}<span>{{ episode.runtime_label }}</span>{% endif %}
         {% if episode.air_date %}<span>{{ episode.air_date }}</span>{% endif %}
+        {% if not android_app %}
         {{ media_badges(episode.badges) }}
         {% if genres %}<span>{{ genres|join(" / ") }}</span>{% endif %}
+        {% endif %}
     </div>
 
     {{ overview_block(episode.overview or "暂无本集简介。") }}

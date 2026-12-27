@@ -7,6 +7,18 @@ from services import stream_buffer
 from services.stream_buffer import ReadAhead
 
 
+@pytest.mark.parametrize(("android", "part", "window"), [(True, 2, 32), (False, 4, 128)])
+def test_android_limits_drive_read_ahead_only(monkeypatch, android, part, window):
+    monkeypatch.setattr(stream_buffer, "IS_ANDROID", android)
+    mib = 1024 * 1024
+    buffer = ReadAhead(1024 * mib, 4 * mib, 128 * mib, 3, None)
+    try:
+        assert buffer.part_size == part * mib
+        assert buffer.part_count * buffer.part_size == window * mib
+    finally:
+        buffer.close()
+
+
 def test_prefetch_fills_bounded_window_without_waiting_for_consumer():
     calls = []
     full = threading.Event()

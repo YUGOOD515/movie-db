@@ -1,0 +1,26 @@
+{# 剧集切换仍复用 detail.js 的单集片段、播放来源和剧照。 #}
+<section class="container-xl phone-story" aria-label="剧情介绍">
+    {% if media.media_type == "tv" %}
+    <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+        <h2 class="h4 mb-0 fw-bold">剧情介绍</h2>
+        {% if media.selected_episode %}
+            <button class="btn phone-story-toggle px-2" type="button" data-series-toggle aria-pressed="true">
+                <span>查看本集</span><span>查看全剧</span>{{ ui_icon('arrow-left-right') }}
+            </button>
+        {% endif %}
+    </div>
+    <div class="hero-info-stack" aria-live="polite">
+        <div data-series-hero-panel aria-hidden="false" data-hero-backdrop-url="{% if media.backdrop_path %}{{ url_for('static', filename=media.backdrop_path) }}{% endif %}">
+            {{ overview_block(media.overview) }}
+            <div class="detail-ratings-row mt-3">{{ rating_items(media.ratings, media.imdb_rating, "全剧 IMDb 评分") }}</div>
+        </div>
+        <div class="episode-hero-panels hero-pane-hidden" data-episode-hero-panels aria-hidden="true">
+            {% if media.selected_episode %}{{ episode_panel(media.selected_episode, media.genres) }}{% endif %}
+        </div>
+    </div>
+    {% else %}
+        <h2 class="h4 fw-bold mb-3">剧情介绍</h2>
+        {{ overview_block(media.overview) }}
+        <div class="detail-ratings-row mt-3">{{ rating_items(media.ratings, media.imdb_rating) }}</div>
+    {% endif %}
+</section>

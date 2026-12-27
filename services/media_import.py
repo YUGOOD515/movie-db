@@ -15,7 +15,7 @@ import requests
 
 from connectors import events, media_probe, throttle, tmdb
 from models.database import connect_database, connect_writable
-from models.library import import_media_bundle, enrich_media_bundle
+from models.library import attach_artwork, import_media_bundle, enrich_media_bundle
 from queries.association import get_douban_id, get_existing_artwork_slots, get_file_targets, get_series_episodes
 from services.rating_sync import fetch_douban_rating, fetch_title_rating
 from services.image_tones import ensure_tones, compute_tone, merge_tones, wants_tone
@@ -195,6 +195,7 @@ class ImportContext:
     douban_future: object = None
     tone_data: dict = field(default_factory=dict)
     image_future: object = None
+    poster_future: object = None
     enrichment_failed: bool = False
 
 
@@ -517,6 +518,15 @@ def _prepare_items(
                 probe_future = submit("probe", root_id, probe, index, title_id, alist_url, alist_path, _resource=(source, limit))
                 probe_futures[probe_future] = (index, title_id)
             artwork = [row for row in artwork if row["title_id"] == root_id or row["title_id"] in targets]
+            if defer_enrichment:
+                primary = next((row for row in artwork if row["title_id"] == root_id
+                                and row["artwork_type"] == "poster" and row["position"] == 1), None)
+                if primary:
+                    artwork.remove(primary)
+                    events.emit("plan", stage="image", total=1)
+                    # One image runs inline in the bounded image pool, ahead of the gallery.
+                    context.poster_future = submit("image", root_id, _stage_new_artwork,
+                                                   [primary], image_root, staging_root)
             image_future = submit("artwork", root_id, _stage_context_images, context, artwork, image_root, staging_root)
             context.image_future = image_future
             image_futures[image_future] = (first[0], first[1])
@@ -688,12 +698,13 @@ def _persist_prepared_imports(
     return results
 
 
-def _finish_derivatives(image_root, prepared_items):
+def _finish_derivatives(image_root, prepared_items, posters=()):
     thumbnail_paths = {
         image["local_path"]
         for prepared in prepared_items
         for image in prepared.bundle.artwork
     }
+    thumbnail_paths.update(posters)
     def build_thumbnail(local_path: str) -> None:
         try:
             with events.activity("derive", local_path, "生成预览"):
@@ -711,12 +722,47 @@ def _finish_derivatives(image_root, prepared_items):
         logger.warning("Failed to build image tones: %s", error)
 
 
+poster_published = threading.Event()
+
+
+def _publish_poster(database_path, bundle, commit_guard):
+    artwork, files = bundle.poster_future.result()
+    if not artwork:
+        return False
+    published = []
+    with runtime.write_lock:
+        if commit_guard:
+            commit_guard()
+        try:
+            with closing(connect_writable(database_path)) as db, db:
+                _publish_staged_files(files, published)
+                if not attach_artwork(db, bundle.root["title_id"], artwork):
+                    _remove_moved_files(published)
+                    return False
+            poster_published.set()
+        except Exception:
+            _remove_moved_files(published)
+            raise
+    return artwork[0]["local_path"]
+
+
 def _enrich_prepared(database_path, image_root, prepared_items, commit_guard=None):
     bundles = {id(item.bundle): item.bundle for item in prepared_items}.values()
     # Start the local rating lookup while remote images and scores are running.
     events.emit("plan", stage="rating", total=1)
     imdb_future = runtime.pool("imdb").submit(str(database_path), _observed_rating, "IMDb", _apply_imdb_ratings, prepared_items)
     retry, warning = 0, False
+    posters = {bundle.poster_future: bundle for bundle in bundles if bundle.poster_future}
+    published_posters = []
+    for future in as_completed(posters):
+        try:
+            path = _publish_poster(database_path, posters[future], commit_guard)
+            if path:
+                published_posters.append(path)
+                continue
+        except Exception as error:
+            logger.warning("Primary poster failed: %s", type(error).__name__)
+        warning, retry = True, max(retry, 5)
     for bundle in bundles:
         try:
             bundle.image_future.result()
@@ -746,7 +792,7 @@ def _enrich_prepared(database_path, image_root, prepared_items, commit_guard=Non
             logger.warning("Optional import data failed for %s: %s", bundle.root["title_id"], type(error).__name__)
             retry = max(retry, 5)
             warning = True
-    _finish_derivatives(image_root, prepared_items)
+    _finish_derivatives(image_root, prepared_items, published_posters)
     return retry, warning
 
 

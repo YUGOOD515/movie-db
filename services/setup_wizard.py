@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlparse
@@ -125,6 +126,10 @@ def ensure_library(database: Path) -> bool:
 
 def ffprobe_status() -> dict:
     from connectors import media_probe
+
+    if hasattr(sys, "getandroidapilevel"):
+        from android_runtime import probe_version
+        return {"ok": True, "path": "libavformat", "bundled": True, "version": probe_version()}
 
     for candidate in media_probe.candidates():
         try:

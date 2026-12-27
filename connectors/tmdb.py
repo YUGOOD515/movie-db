@@ -189,6 +189,24 @@ def fetch_title_summary(media_type: str, tmdb_id: int) -> dict:
     }
 
 
+def download_textless_poster(media_type: str, tmdb_id: int, destination: Path) -> bool:
+    """只接受 TMDB 明确标为无语言的竖图，避免在带片名的海报上再叠标志。"""
+    with _session() as session:
+        images = _get(session, f"/{media_type}/{tmdb_id}/images", {"include_image_language": "null"})
+        candidates = [
+            image for image in (images.get("posters") or [])
+            if image.get("iso_639_1", "") is None
+            and image.get("file_path")
+            and (image.get("height") or 0) > (image.get("width") or 0)
+        ]
+        if not candidates:
+            return False
+        candidates.sort(key=lambda image: (-(image.get("vote_average") or 0), -(image.get("vote_count") or 0)))
+        url = f"{image_origin()}/w780/{candidates[0]['file_path'].lstrip('/')}"
+        _fetch_image(session, url, destination, attempts=1, timeout=(4, 8))
+        return True
+
+
 def chinese_search_poster(media_type: str, tmdb_id: int) -> str | None:
     def fetch():
         with _session() as session:
@@ -749,14 +767,21 @@ def clear_image_cache():
             _image_directory = None
 
 
-def _fetch_image(session: requests.Session, image_url: str, target_path: Path):
+def _fetch_image(
+    session: requests.Session,
+    image_url: str,
+    target_path: Path,
+    *,
+    attempts: int = DOWNLOAD_ATTEMPTS,
+    timeout: int | float | tuple[float, float] = REQUEST_TIMEOUT,
+):
     """下载单张图片到临时文件后原子替换，带重试。"""
     from uuid import uuid4
     temporary_path = target_path.with_name(f".{target_path.name}.{uuid4().hex}.part")
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     last_error = None
-    for _ in range(DOWNLOAD_ATTEMPTS):
+    for _ in range(max(1, attempts)):
         try:
             def consume(response):
                 response.raise_for_status()
@@ -768,9 +793,15 @@ def _fetch_image(session: requests.Session, image_url: str, target_path: Path):
                         if chunk:
                             image_file.write(chunk)
             # 第三方图片 CDN 不接收 TMDB 密钥；在响应体读完前一直占用下载并发槽。
-            throttle.call("tmdb-image", lambda: session.get(
-                image_url, timeout=REQUEST_TIMEOUT, stream=True,
-                headers={"Authorization": None}, params={"api_key": None}), consume=consume)
+            throttle.call(
+                "tmdb-image",
+                lambda: session.get(
+                    image_url, timeout=timeout, stream=True,
+                    headers={"Authorization": None}, params={"api_key": None},
+                ),
+                consume=consume,
+                attempts=1 if attempts <= 1 else None,
+            )
             temporary_path.replace(target_path)
             return
         except throttle.RateLimitError:
@@ -795,6 +826,25 @@ def _target_path(image_root: Path, row: dict) -> Path:
     """local_path 去掉 images/ 前缀，映射到 image_root 下的实际位置。"""
     relative = Path(*Path(row["local_path"]).parts[1:])
     return image_root / relative
+
+
+_image_sessions = local()
+
+
+def _image_session():
+    # Reuse CDN connections across titles on each worker, without API credentials.
+    proxy = os.environ.get("TMDB_PROXY", "").strip()
+    current = getattr(_image_sessions, "session", None)
+    if current is None or _image_sessions.proxy != proxy:
+        if current is not None:
+            current.close()
+        current = requests.Session()
+        if proxy:
+            current.proxies.update(http=proxy, https=proxy)
+        _image_sessions.proxy = proxy
+        _image_sessions.session = current
+    current.cookies.clear()
+    return current
 
 
 def download_metadata_images(
@@ -830,24 +880,13 @@ def download_metadata_images(
             queued.add(target_path)
             pending.append((row, target_path))
 
-    # 图片来自 CDN，可适度并行；共享 session 时沿用调用方的，否则每个线程各自一个。
-    own_sessions, sessions = [], local()
-
-    def current_session() -> requests.Session:
-        if session is not None:
-            return session
-        if not hasattr(sessions, "value"):
-            sessions.value = _session()
-            own_sessions.append(sessions.value)
-        return sessions.value
-
     def download(job) -> None:
         row, target_path = job
         try:
             from connectors import events
             label = {"poster": "海报", "still": "剧照", "backdrop": "背景", "logo": "标志"}.get(row.get("artwork_type"), "图片")
             with events.activity("image", row["local_path"], label):
-                _download_image(current_session(), _download_url(row), target_path)
+                _download_image(session or _image_session(), _download_url(row), target_path)
                 outcome = "downloaded"
                 if on_download:
                     on_download(row, target_path)
@@ -857,19 +896,15 @@ def download_metadata_images(
         with stats_lock:
             stats[outcome] += 1
 
-    try:
-        if len(pending) > 1:
-            from services.import_runtime import pool
-            futures = [pool("image").submit(str(image_root), download, job) for job in pending]
-            from concurrent.futures import wait
-            wait(futures)
-            for future in futures:
-                future.result()
-        else:
-            for job in pending:
-                download(job)
-    finally:
-        for own in own_sessions:
-            own.close()
+    if len(pending) > 1:
+        from services.import_runtime import pool
+        futures = [pool("image").submit(str(image_root), download, job) for job in pending]
+        from concurrent.futures import wait
+        wait(futures)
+        for future in futures:
+            future.result()
+    else:
+        for job in pending:
+            download(job)
 
     return stats

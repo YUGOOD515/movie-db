@@ -6,12 +6,14 @@ discards the old window; at most one part per worker may still be finishing.
 
 from __future__ import annotations
 
+import sys
 import threading
 from collections import OrderedDict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 
 MAX_BUFFERS = 2
 IDLE_SECONDS = 60
+IS_ANDROID = hasattr(sys, "getandroidapilevel")
 
 
 class RangeUnsupported(OSError):
@@ -20,6 +22,10 @@ class RangeUnsupported(OSError):
 
 class ReadAhead:
     def __init__(self, size, part_size, capacity, concurrency, fetch):
+        if IS_ANDROID:
+            # 与 WebView、libmpv 和解码帧共享进程内存，拖动后也尽量少下载旧位置的数据。
+            part_size = min(part_size, 2 * 1024 * 1024)
+            capacity = min(capacity, 32 * 1024 * 1024)
         self.size = size
         self.part_size = part_size
         self.part_count = max(concurrency, capacity // part_size)

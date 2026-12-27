@@ -4,6 +4,8 @@
 
 ## 约定
 
+Android 独立进程额外提供 `GET /android/portrait/<title_id>`，只接受带应用本机认证 Cookie 的请求。按片库内的电影或剧集记录查找 TMDB 无语言竖图，结果保存在应用缓存目录。缺图或网络异常返回 204，页面继续显示本地图片；无效作品返回 404。此接口不在桌面和云端快照注册。
+
 ### 页面与接口
 
 - 页面（GET，返回 HTML）：查询 → viewmodel → `render_template`。
@@ -90,6 +92,8 @@
 关联任务允许部分文件成功；状态中的 `result.rows` 按文件返回 `index`、`path`、`written` 和 `error`。重试默认处理未关联文件；`action=retry` 携带单个任务的 `ids` 和可选 `indexes`（从 1 开始的失败文件序号列表）可只重试指定文件。任务详情中的文件提供 `job_id` / `index`，不需要向前端增加签名地址。`/manager/import/batch` 继续整批原子。
 
 ### 网盘（本机限定）
+
+Android 入口另外注册 `POST /android/login/qr`。仅允许应用自身的同源请求，参数 `login_id` 必须对应尚未过期的服务端扫码会话。用户主动保存时，应用将二维码写入相册。接口不接收客户端提供的图片地址或登录令牌。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

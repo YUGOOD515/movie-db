@@ -54,6 +54,8 @@
 
 ## 外部服务
 
+Android 使用单进程和系统 JobScheduler。启动时先绑定随机回环端口，再恢复工作。关联任务沿用 `import_job` 的文件版本、探测检查点和预留记录，进程重建时才归还中断的执行权。等待导入完成后再恢复扫描，避免新扫描覆盖导入校验需要的发现快照。扫描、全库评分、IMDb 更新的恢复标记与分服务评分检查点由 `models/recovery_store.py` 写入 `local.db`。取消的扫描不再恢复，IMDb 临时索引从头重建。桌面端保留原来的启动和租约逻辑。
+
 - 所有外部请求经 `connectors/throttle.py` 的 `throttle.call(服务名, ...)`：令牌桶限速、自适应并发，遇到 429/503 自动退避或熔断。调用方不另加 sleep 或重试，否则会和 throttle 的退避叠加。
 - 熔断时抛出 `RateLimitError`，调用方负责降级（例如 AI 识别退回规则识别）。
 - ffprobe 的 HTTP 5XX（含 `/stream` 的 502）视为网盘暂时不可用，标记可重试并沿用关联任务的退避和三轮尝试上限，不另加重试循环。
@@ -64,6 +66,9 @@
 
 ## 媒体来源与播放
 
+Android 独立模式的验证工程位于 [android/](../../android/README.md)。它在应用进程里运行 Python，沿用本机签名流、数据库和进度回调。下文关于外部播放器进程与 ffprobe 可执行文件的约定适用于桌面端。Android 通过原生 Surface 播放 libmpv 画面，媒体探测与播放器共用同一份 FFmpeg 动态库。为给解码帧留出内存，Android 上的网盘预读按每路最多 32 MiB、每块最多 2 MiB 设置，探测仍单独使用小分块。
+
+- Android 播放器在媒体加载完成后添加外挂字幕，音轨和字幕均使用 libmpv 的轨道编号。亮度手势只调整当前窗口，音量手势只调整播放器。画中画继续播放，离开播放窗口时暂停并保存进度。
 - 播放器和 ffprobe 只访问 MovieDB 自己的 `/stream` 地址，由 `services/media_stream.py` 转发；不把网盘直链交给外部程序，因为直链会过期且可能带令牌。同目录及 `Subs`/`字幕` 等子目录下的外挂字幕在启动播放器前由 MovieDB 缓存到本机临时目录（本机挂载直接用原路径），再以本地文件路径传给播放器（避免 MPC-HC、IINA、VLC 对远程 HTTP 字幕地址的兼容问题），查找或下载失败不阻塞视频播放。
 - 播放器默认用安装包自带的官方 mpv（`paths.BUNDLED_MPV`），作为独立进程启动，通过 JSON IPC 读取进度：macOS / Linux 用 Unix 套接字，Windows 用命名管道。不嵌入 libmpv，因为界面是系统 WebView，嵌入画面要另做原生窗口，浏览器模式也用不了。只有内置 mpv 加 `--config-dir` 使用 `packaging/mpv/mpv.conf`，用户自己的播放器不改动配置。官方 macOS 包要求 macOS 15，更低版本不使用内置 mpv（`player.BUNDLED_MPV_MIN_MACOS`）。
 - `/stream` 的 502 与上游 5XX 记录失败阶段、异常类型及已知上游 HTTP 状态（不可得时为 unknown）。驱动可随 `DriveError` 保留状态码；不记录异常原文、堆栈、Cookie、直链或本机播放签名。
@@ -72,6 +77,7 @@
 - 凭据保活由 `services/drive_keepalive.py` 调度：启动后执行一次，之后按驱动的 `keepalive_interval` 执行，使用 `media_source.drive_for` 里与播放共用的实例，续期结果直接对播放生效。新驱动有会过期的会话或令牌时，要实现 `keepalive()` 并设置间隔；没有凭据的驱动把间隔设为 0。夸克只在请求不带 `__puus` 时下发新值，续期见 `QuarkDrive.keepalive`。
 - 从 AList 导入：`connectors/drives/alist_config.py` 只读解析 `data.db` / 备份 JSON，`services/alist_import.py` 把 AList 驱动名和字段映射到内置驱动（字段名以 AList 源码 `drivers/<驱动>/meta.go` 的 json 标签为准）。新增内置驱动时，在 `MAPPERS` 里补上对应关系。
 - 登录方式由驱动声明：扫码实现 `start_login()`（返回二维码、内部状态和可选提示）/ `finish_login(state)` 并设置 `qr_app`；网页授权设置 `oauth_txt`（OpenList 授权页的驱动标识）和 `oauth_embedded`（桌面版能否在内嵌窗口完成，Google 不能）。有这类登录方式时，令牌字段标 `manual=True`，收进“手动填写凭据”。登录会话保存在 `services/drives.py` 的服务端字典里（5 分钟有效），令牌不经过页面。
+- Android 扫码登录可由用户主动保存二维码至相册，返回应用后继续轮询。网页授权仅向系统浏览器移交 OpenList 授权页，由用户粘贴结果，不自动读取剪贴板。
 - 一次性的 refresh_token（如 115）：续期后立即写回，并发请求只续期一次（比较发起时的 access_token），否则会把刚换到的新令牌作废。驱动返回的时间统一转为 UTC（`base.utc_iso`），比较版本时用 `same_instant` 按时刻比较，因为不同网盘的时区和格式不同。
 - `/stream` 地址跟随实际监听端口（`media_source.remember_local_port`），不要写死端口。
 

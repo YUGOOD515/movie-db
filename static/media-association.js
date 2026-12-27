@@ -713,7 +713,7 @@
         let text, mark;
         if (summary.active) {
             const parts = [summary.running ? `${summary.running} 部正在关联` : "", summary.queued ? `${summary.queued} 部排队中` : ""].filter(Boolean).join("，");
-            text = `已提交 ${summary.total} 部：${parts}。进度在左上角的圆钮里，完成后可在首页观看。`;
+            text = `已提交 ${summary.total} 部：${parts}。点顶部的任务入口查看进度，完成后可在首页观看。`;
             mark = "busy";
         } else {
             const names = summary.done.slice(0, 2).map(name => `《${name}》`).join("") + (summary.done.length > 2 ? ` 等 ${summary.done.length} 部` : "");
@@ -782,7 +782,7 @@
         if (summary.total) {
             step = "watch";
             if (summary.active) {
-                text = "正在后台关联：进度在这个圆钮里，可以点开查看或停止。完成后就能在首页看到。"; actions = [progressButton()];
+                text = "正在后台关联。点这里查看进度或停止任务，完成后可在首页观看。"; actions = [progressButton()];
                 target = firstVisible("[data-task-orb]"); placement = "bottom-start";
             } else if (summary.done.length) {
                 text = "关联完成！去首页看看你的影视库吧。以后添加了新视频，回到这里重新扫描即可。"; actions = [homeLink("去首页观看", true)];
@@ -2093,8 +2093,30 @@
     const pageUrl = new URL(location.href), wantsRoot = pageUrl.searchParams.has("add_root");
     if (wantsRoot) { pageUrl.searchParams.delete("add_root"); history.replaceState(history.state, "", pageUrl); }
     // 打开页面先显示已有结果（启动时的后台扫描或上次快照），没有结果时才开始扫描。
-    syncSource(); renderList(); loadLinked();
-    discover().then(data => {
+    // Android switches documents for each tab. Restore list UI only, never cached
+    // discovery results, editor state, credentials or selections for import.
+    let restoreScroll = 0;
+    if (document.querySelector('.phone-nav') && !wantsRoot && !pageUrl.search) {
+        const filter = $("[data-discovery-filter]");
+        try {
+            const saved = JSON.parse(sessionStorage.getItem('source-list'));
+            if (saved && TABS.some(([key]) => key === saved.tab)) {
+                tab = saved.tab;
+                filter.value = saved.filter;
+                restoreScroll = saved.scroll;
+            }
+        } catch {}
+        window.addEventListener('pagehide', () => {
+            const scroll = currentView() === 'list' ? scrollY : listScroll;
+            try {
+                sessionStorage.setItem('source-list', JSON.stringify({tab, filter: filter.value, scroll}));
+            } catch {}
+        });
+        window.addEventListener('pointerdown', () => { restoreScroll = 0; }, {once: true});
+    }
+    syncSource(); renderList();
+    const linkedReady = loadLinked();
+    const scanReady = discover().then(data => {
         pollJobs(true);
         // 引导页过来的新用户：选定目录后 updateRoot 才开始扫描，不在弹窗选目录的同时抢跑一次空扫
         if (wantsRoot) { addRoot(); return; }
@@ -2102,5 +2124,8 @@
         // 首次使用还没选目录时同样不盲扫，顶部指引会让用户先选目录
         if (firstRun && !roots.length) return;
         if (data && (data.status === "idle" || data.restored) && !noDrives()) discover(true);
+    });
+    if (restoreScroll) Promise.all([linkedReady, scanReady]).then(() => {
+        if (restoreScroll && !scrollY) window.scrollTo({top: restoreScroll, behavior: 'instant'});
     });
 })();

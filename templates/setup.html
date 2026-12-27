@@ -39,6 +39,7 @@
 
     <div class="onboard-stage">
         <header class="onboard-top">
+            {% if android_app %}<button class="icon-btn" type="button" data-setup-back aria-label="返回上一步">{{ ui_icon('arrow-left') }}</button>{% endif %}
             <span class="onboard-brand">MovieDB</span>
             <ol class="onboard-progress" aria-label="设置进度" data-progress hidden>
                 <li data-progress-step="drive">片源</li>
