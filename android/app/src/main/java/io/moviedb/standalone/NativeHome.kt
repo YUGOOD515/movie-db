@@ -41,6 +41,34 @@ private fun Artwork(path: String, modifier: Modifier, logo: Boolean = false) {
 }
 
 @Composable
+private fun Landscape(modifier: Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        drawRect(Brush.verticalGradient(listOf(Color(0xff1c2a54), Color(0xff935d7e), Color(0xffffb977))))
+        drawCircle(Color(0xffffd8a0), h * .205f, Offset(w * .73f, h * .45f))
+        repeat(3) { layer ->
+            val ridge = Path().apply {
+                moveTo(0f, h)
+                for (x in 0..140) {
+                    val v = x / 140f
+                    val y = .55 + .13 * layer + .104 * kotlin.math.sin(v * 6.2 + layer * 2.2 - 1.2) +
+                        .035 * kotlin.math.sin(v * 18 + layer.toDouble()) + .009 * kotlin.math.sin(v * 90.0)
+                    lineTo(w * v, h * y.toFloat())
+                }
+                lineTo(w, h)
+                close()
+            }
+            drawPath(ridge, listOf(Color(0xff6a516c), Color(0xff363558), Color(0xff161e35))[layer])
+        }
+        repeat(20) {
+            drawCircle(Color.White.copy(.64f), .85.dp.toPx(),
+                Offset(w * ((it * 37 + 7) % 101) / 101, h * ((it * 13 + 2) % 33) / 100))
+        }
+    }
+}
+
+@Composable
 internal fun Welcome(ready: Boolean, short: Boolean, start: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     val background = MaterialTheme.colorScheme.background
@@ -49,35 +77,11 @@ internal fun Welcome(ready: Boolean, short: Boolean, start: () -> Unit) {
             drawRect(Brush.radialGradient(listOf(Color(0xff819acc).copy(.20f), Color.Transparent),
                 Offset(size.width * .5f, size.height * .37f), size.minDimension * .76f))
         }
-        Column(Modifier.padding(bottom = if (ready) 76.dp else 0.dp).verticalScroll(rememberScrollState())
+        Column(Modifier.verticalScroll(rememberScrollState())
             .padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (!short) {
-                // A quiet, wordless cinema frame, drawn at device resolution even when offline.
-                Canvas(Modifier.widthIn(max = 360.dp).fillMaxWidth(.84f).aspectRatio(1.62f)
-                    .clip(RoundedCornerShape(26.dp))) {
-                    val w = size.width
-                    val h = size.height
-                    drawRect(Brush.verticalGradient(listOf(Color(0xff1c2a54), Color(0xff935d7e), Color(0xffffb977))))
-                    drawCircle(Color(0xffffd8a0), h * .205f, Offset(w * .62f, h * .49f))
-                    repeat(3) { layer ->
-                        val ridge = Path().apply {
-                            moveTo(0f, h)
-                            for (x in 0..140) {
-                                val v = x / 140f
-                                val y = .55 + .13 * layer + .104 * kotlin.math.sin(v * 6.2 + layer * 2.2 - 1.2) +
-                                    .035 * kotlin.math.sin(v * 18 + layer.toDouble()) + .009 * kotlin.math.sin(v * 90.0)
-                                lineTo(w * v, h * y.toFloat())
-                            }
-                            lineTo(w, h)
-                            close()
-                        }
-                        drawPath(ridge, listOf(Color(0xff6a516c), Color(0xff363558), Color(0xff161e35))[layer])
-                    }
-                    repeat(20) {
-                        drawCircle(Color.White.copy(.64f), .85.dp.toPx(),
-                            Offset(w * ((it * 37 + 7) % 101) / 101, h * ((it * 13 + 2) % 33) / 100))
-                    }
-                }
+                Landscape(Modifier.widthIn(max = 360.dp).fillMaxWidth(.84f).aspectRatio(1.62f)
+                    .clip(RoundedCornerShape(26.dp)))
                 Spacer(Modifier.height(32.dp))
             }
             Text(if (ready) "媒体库还是空的" else "MovieDB", fontSize = if (ready) 30.sp else 43.sp,
@@ -102,10 +106,14 @@ internal fun LibraryHome(
     open: (String) -> Unit, play: (String) -> Unit
 ) {
     val featured = remember(home) { home.rows("featured") }
-    val wide = width >= 700.dp
+    val wide = width >= 600.dp
     val margin = if (wide) 26.dp else 16.dp
     val gap = if (wide) 18.dp else 12.dp
     val recent = remember(home) { home.rows("recent_watch") }
+    val spotlight = featured.ifEmpty { recent.take(1) }
+    val continueWatching = if (featured.isEmpty()) recent.drop(1) else recent
+    val posters = ((width + gap - margin * 2) / 185.dp).toInt().coerceAtLeast(3)
+    val posterWidth = if (wide) (width - margin * 2 - gap * (posters - 1)) / posters else width * .34f
     val watchWidth = (width * .61f).coerceIn(186.dp, 296.dp)
     val roomAboveWatch = height - bottom - watchWidth * (9f / 16f) - 130.dp
     val heroHeight = when {
@@ -118,15 +126,20 @@ internal fun LibraryHome(
     val ink = MaterialTheme.colorScheme.onSurface
     LazyColumn(state = scroll, modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottom + 28.dp)) {
-        if (featured.isNotEmpty()) item("hero") { Hero(featured, heroHeight, open, play) }
+        if (spotlight.isNotEmpty()) item("hero") {
+            Box(Modifier.padding(horizontal = margin, vertical = if (wide) 16.dp else 10.dp)
+                .clip(RoundedCornerShape(if (wide) 25.dp else 19.dp))) {
+                Hero(spotlight, if (wide && height >= 480.dp) (height * .50f).coerceIn(250.dp, 480.dp) else heroHeight, open, play)
+            }
+        }
         else item("heading") {
             Text("媒体库", Modifier.padding(start = margin, top = 30.dp), color = ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         }
-        if (recent.isNotEmpty()) item("watch") {
+        if (continueWatching.isNotEmpty()) item("watch") {
             Heading("继续观看", margin)
-            key(recent.first().text("play_url")) {
+            key(continueWatching.first().text("play_url")) {
                 LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    items(recent) { entry ->
+                    items(continueWatching) { entry ->
                         WatchCard(entry, watchWidth, open, play)
                     }
                 }
@@ -151,11 +164,20 @@ internal fun LibraryHome(
                 Heading(name, margin) { open(route) }
                 LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     items(entries) { entry ->
-                        Column(Modifier.width((width * .34f).coerceIn(108.dp, 166.dp))
+                        Column(Modifier.width(posterWidth)
                             .clickable { open(entry.text("detail_url")) }) {
                             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(RoundedCornerShape(16.dp))
                                 .background(ink.copy(.08f)), Alignment.Center) {
-                                if (entry.text("poster").isEmpty()) Glyph(HOME, ink.copy(.36f), Modifier.size(32.dp))
+                                if (entry.text("poster").isEmpty()) {
+                                    val hue = 205 + ((entry.text("detail_url").hashCode() and 0xffff) % 65)
+                                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
+                                        Color.hsl(hue.toFloat(), .36f, .45f), Color(0xff161927)
+                                    ))).padding(14.dp), Alignment.BottomStart) {
+                                        Text(entry.text("title").replace(" · ", "\n"), color = Color.White, fontSize = 19.sp,
+                                            lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 4,
+                                            overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
                                 Artwork(entry.text("poster"), Modifier.fillMaxSize())
                             }
                             Text(entry.text("title"), Modifier.padding(top = 9.dp), color = ink,
@@ -186,9 +208,10 @@ private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play
     val progress = entry.optJSONObject("progress")
     Column(Modifier.width(width).clickable { open(entry.text("detail_url")) }) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(17.dp)).background(Color(0xff313742))) {
-            Artwork(entry.text("backdrop"), Modifier.fillMaxSize())
+            if (entry.text("backdrop").isEmpty()) Landscape(Modifier.fillMaxSize())
+            else Artwork(entry.text("backdrop"), Modifier.fillMaxSize())
             Box(Modifier.align(Alignment.Center).size(50.dp).clip(CircleShape).background(Color.White.copy(.93f))
-                .semantics { contentDescription = "继续播放" + entry.text("title") }
+                .semantics { contentDescription = "播放" + entry.text("title") }
                 .clickable { play(entry.text("play_url")) }, Alignment.Center) {
                 Glyph("play", Color.Black, Modifier.size(24.dp))
             }
@@ -213,33 +236,46 @@ private fun Hero(items: List<JSONObject>, height: Dp, open: (String) -> Unit, pl
             val title = item.text("title")
             val local = item.text("backdrop").ifEmpty { item.text("poster") }
             Box(Modifier.fillMaxSize().background(Color.Black).clickable { open(item.text("detail_url")) }) {
-                Artwork(local, Modifier.fillMaxSize())
+                if (local.isEmpty()) Landscape(Modifier.fillMaxSize())
+                else Artwork(local, Modifier.fillMaxSize())
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0f to Color.Black.copy(.03f), .33f to Color.Transparent, .78f to Color.Black.copy(.72f),
+                    0f to Color.Black.copy(.03f), .33f to Color.Transparent, .78f to Color.Black.copy(.67f),
                     1f to Color(0xff111418))))
-                Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 18.dp).padding(bottom = 34.dp)
-                    .widthIn(max = 560.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                val progress = item.optJSONObject("progress")
+                if (progress != null) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Color.White.copy(.23f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(progress.optDouble("ratio", 0.0).toFloat().coerceIn(0f, 1f)).background(Color.White))
+                    }
+                }
+                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (compact) 20.dp else 32.dp)
+                    .padding(bottom = if (items.size > 1) 38.dp else 24.dp)
+                    .widthIn(max = 560.dp), horizontalAlignment = Alignment.Start) {
                     if (item.text("logo").isNotBlank() && item.text("backdrop").isNotBlank()) {
                         Artwork(item.text("logo"), Modifier.fillMaxWidth(.67f).height((height * .2f).coerceAtMost(116.dp))
                             .semantics { contentDescription = title }, logo = true)
-                    } else Text(title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    val facts = listOf(item.text("year"), item.text("type_label"), item.text("runtime").takeIf { !compact && height > 450.dp },
+                    } else Text(title, color = Color.White, fontSize = if (compact) 23.sp else 32.sp, lineHeight = if (compact) 28.sp else 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val facts = listOf(item.text("subtitle"), progress?.text("position_label")?.let { "已观看 $it" }, item.text("year"), item.text("type_label"), item.text("runtime").takeIf { !compact && height > 450.dp },
                         item.text("rating").takeIf { it.isNotEmpty() }?.let { "IMDb $it" },
                         item.text("douban_rating").takeIf { it.isNotEmpty() }?.let { "豆瓣 $it" })
                         .filterNotNull().filter(String::isNotBlank).joinToString("  ·  ")
                     Text(facts, Modifier.padding(top = 9.dp), color = Color.White, fontSize = 13.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!compact && item.text("overview").isNotBlank()) Text(item.text("overview"),
+                    if (height > 410.dp && item.text("overview").isNotBlank()) Text(item.text("overview"),
                         Modifier.padding(top = 7.dp), color = Color.White.copy(.85f), fontSize = 14.sp,
                         lineHeight = 21.sp, maxLines = if (height > 500.dp) 3 else 2,
-                        textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                        textAlign = TextAlign.Start, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val target = item.text("play_url")
                         if (target.isNotEmpty()) Button({ play(target) }, Modifier.height(46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
                             Glyph("play", Color.Black, Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (item.text("play_label") == "继续播放") "继续观看" else "播放", fontWeight = FontWeight.Bold)
+                            val label = when {
+                                progress?.optBoolean("completed") == true -> "播放"
+                                progress != null || item.text("play_label") == "继续播放" -> "继续观看"
+                                else -> "播放"
+                            }
+                            Text(label, fontWeight = FontWeight.Bold)
                         }
                         Button({ open(item.text("detail_url")) }, Modifier.height(46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(.19f), contentColor = Color.White)) {

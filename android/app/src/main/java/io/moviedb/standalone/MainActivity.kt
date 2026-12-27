@@ -18,7 +18,6 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.ComposeView
 import com.chaquo.python.PyObject
@@ -29,7 +28,6 @@ import java.lang.ref.WeakReference
 import java.util.UUID
 import java.util.concurrent.Executors
 
-internal val nativeShell = BuildConfig.BUILD_TYPE in setOf("nativePreview", "smoke")
 
 internal fun Activity.showContent(child: View) {
     val root = FrameLayout(this)
@@ -80,7 +78,7 @@ object Backend {
                     }
                 }
             }
-            page = runtime.callAttr("start", this, app.filesDir.path, bundle.path, token, smoke, nativeShell).toString()
+            page = runtime.callAttr("start", this, app.filesDir.path, bundle.path, token, smoke, true).toString()
         }
         val online = app.getSystemService(ConnectivityManager::class.java).activeNetwork != null
         return runtime.callAttr("resume", online, foreground, smoke).toBoolean()
@@ -138,7 +136,6 @@ object Backend {
 
 class MainActivity : ComponentActivity() {
     internal val playbackRevision = mutableIntStateOf(0)
-    private var browser: WebView? = null
     private var pendingArtwork: File? = null
 
     private fun exportArtwork(origin: Uri, url: Uri) {
@@ -191,9 +188,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
-        if (!nativeShell) onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = navigateBack()
-        })
         status(if (BuildConfig.BUILD_TYPE == "smoke") "正在验证网盘读取与视频入库…" else "正在打开 MovieDB…")
         Backend.start(this)
     }
@@ -209,19 +203,12 @@ class MainActivity : ComponentActivity() {
         val origin = Uri.parse(page)
         CookieManager.getInstance().setCookie(page, "moviedb=$token; Path=/; HttpOnly; SameSite=Strict") {
             if (isDestroyed || isFinishing) return@setCookie
-            if (nativeShell) {
-                val sample = intent.getIntExtra("sample", 0)
-                val start = if (BuildConfig.BUILD_TYPE == "smoke" && sample in listOf(1080, 2160))
-                    "/title/tt900$sample" else "/"
-                showContent(ComposeView(this).apply {
-                    setContent { NativeApp(this@MainActivity, origin, start) }
-                })
-            } else {
-                val view = createBrowser(origin)
-                browser = view
-                showContent(view)
-                view.loadUrl(page)
-            }
+            val sample = intent.getIntExtra("sample", 0)
+            val start = if (BuildConfig.BUILD_TYPE == "smoke" && sample in listOf(1080, 2160))
+                "/title/tt900$sample" else "/"
+            showContent(ComposeView(this).apply {
+                setContent { NativeApp(this@MainActivity, origin, start) }
+            })
         }
     }
 
@@ -270,19 +257,5 @@ class MainActivity : ComponentActivity() {
             }
         }
         return view
-    }
-
-    private fun navigateBack() {
-        val view = browser ?: return finish()
-        view.evaluateJavascript("window.dismissMovieDBOverlay?.()") { handled ->
-            if (handled != "true" && !isDestroyed && !isFinishing) {
-                if (view.canGoBack()) view.goBack() else finish()
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        browser?.destroy()
-        super.onDestroy()
     }
 }

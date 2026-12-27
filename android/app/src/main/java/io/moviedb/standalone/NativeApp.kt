@@ -7,13 +7,15 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
@@ -42,7 +44,12 @@ private class WebPages(private val host: MainActivity, private val origin: Uri) 
 
     fun open(path: String) {
         if (path == current) {
-            tabs[path]?.scrollTo(0, 0)
+            tabs[path]?.let { view ->
+                val history = view.copyBackForwardList()
+                if (history.currentIndex > 0 && Uri.parse(view.url.orEmpty()).path != Uri.parse(path).path) {
+                    view.goBackOrForward(-history.currentIndex)
+                } else view.scrollTo(0, 0)
+            }
             return
         }
         val old = current
@@ -89,7 +96,7 @@ private class WebPages(private val host: MainActivity, private val origin: Uri) 
                     taskList(view)
                 }
             }).apply {
-                setBackgroundColor(if (theme == "dark") 0xff212529.toInt() else 0xffffffff.toInt())
+                setBackgroundColor(if (theme == "dark") 0xff101113.toInt() else 0xfffafafa.toInt())
                 holder.addView(this)
                 val query = if (path == SOURCES) sourceQuery else ""
                 loadUrl("${origin.scheme}://${origin.authority}$path$query")
@@ -152,7 +159,7 @@ internal fun NativeApp(host: MainActivity, origin: Uri, start: String) {
     var refreshing by remember { mutableIntStateOf(0) }
     var light by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
+    var collapsed by rememberSaveable { mutableStateOf(false) }
     var foreground by remember { mutableStateOf(true) }
     val path = pages.current
     val setup = path == SETUP
@@ -228,7 +235,7 @@ internal fun NativeApp(host: MainActivity, origin: Uri, start: String) {
         }
     }
     BackHandler(enabled = path != HOME) { pages.back() }
-    val background = if (light) Color.White else Color(0xff191c20)
+    val background = if (light) Color(0xfffafafa) else Color(0xff101113)
     val foregroundColor = if (light) Color(0xff181b20) else Color.White
     val colors = if (light) lightColorScheme(primary = foregroundColor, background = background,
         surface = background, onSurface = foregroundColor, onPrimary = Color.White)
@@ -236,59 +243,82 @@ internal fun NativeApp(host: MainActivity, origin: Uri, start: String) {
             onSurface = Color.White, onPrimary = Color.Black)
     MaterialTheme(colorScheme = colors) {
         BoxWithConstraints(Modifier.fillMaxSize().background(background)) {
-            val wide = maxWidth >= 700.dp && maxHeight >= 520.dp
+            val wide = maxWidth >= 760.dp && maxHeight >= 500.dp
             val short = maxHeight < 480.dp
-            val showDock = !setup && ready
-            val dockSpace = if (!showDock) 0.dp else if (short) 60.dp else 84.dp
+            val navigation = !setup && ready
+            val pinned = navigation && wide && !collapsed
+            var drawer by remember(wide, navigation) { mutableStateOf(false) }
+            val side = if (pinned) (maxWidth * .235f).coerceIn(222.dp, 282.dp) else 0.dp
+            val bar = if (!navigation || pinned) 0.dp else if (short) 62.dp else 80.dp
+            val top = if (wide) bar else 0.dp
+            val bottom = if (wide) 0.dp else bar
             val open: (String) -> Unit = { route ->
+                drawer = false
                 if (route == HOME && path == HOME) scope.launch { scroll.animateScrollToItem(0) }
                 else pages.open(route)
             }
-            AndroidView(
-                modifier = Modifier.fillMaxSize().padding(bottom = dockSpace),
-                factory = { ctx -> FrameLayout(ctx) },
-                onRelease = { pages.close() },
-                update = { holder -> pages.display(holder, path) }
-            )
-            // Retain the measured home, including pager, rail positions and decoded artwork.
-            // Unplaced children are neither drawn nor touch targets on the other tabs.
-            val library = home
-            if (ready && library != null && !library.optBoolean("empty_library") && !error) {
-                Box(Modifier.layout { measurable, constraints ->
-                    val child = measurable.measure(constraints)
-                    layout(child.width, child.height) {
-                        if (pages.current == HOME) child.placeRelative(0, 0)
+            BackHandler(enabled = drawer) { drawer = false }
+            BoxWithConstraints(Modifier.fillMaxSize().padding(start = side, top = top, bottom = bottom)) {
+                val contentWidth = maxWidth
+                val contentHeight = maxHeight
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx -> FrameLayout(ctx) },
+                    onRelease = { pages.close() },
+                    update = { holder -> pages.display(holder, path) }
+                )
+                // Retain the measured home, including pager, rail positions and decoded artwork.
+                // Unplaced children are neither drawn nor touch targets on the other tabs.
+                val library = home
+                if (ready && library != null && !library.optBoolean("empty_library") && !error) {
+                    Box(Modifier.layout { measurable, constraints ->
+                        val child = measurable.measure(constraints)
+                        layout(child.width, child.height) {
+                            if (pages.current == HOME) child.placeRelative(0, 0)
+                        }
+                    }) {
+                        LibraryHome(library, scroll, contentWidth,
+                            contentHeight, 0.dp, open, play)
                     }
-                }) {
-                    LibraryHome(library, scroll, this@BoxWithConstraints.maxWidth,
-                        this@BoxWithConstraints.maxHeight, dockSpace, open, play)
                 }
-            }
-            if (path == HOME) {
-                when {
-                    error -> Button({ refreshing++ }, Modifier.align(Alignment.Center)) { Text("读取失败，重试") }
-                    home == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    !ready || home!!.optBoolean("empty_library") -> Welcome(ready, short) {
-                        pages.open(if (ready) SOURCES else SETUP)
-                    }
-                    else -> Unit
-                }
-                if (tasks > 0 && ready) {
-                    Button({ pages.openTasks = true; pages.open(SOURCES) },
-                        Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White)
-                    ) { Text("$tasks 项任务  ›") }
-                }
-                if (playing) CircularProgressIndicator(Modifier.align(Alignment.Center))
-            } else if (pages.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (showDock) {
                 if (path == HOME) {
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(dockSpace + 14.dp)
-                        .background(Brush.verticalGradient(0f to Color.Transparent,
-                            .28f to background.copy(.94f), 1f to background)))
+                    when {
+                        error -> Button({ refreshing++ }, Modifier.align(Alignment.Center)) { Text("读取失败，重试") }
+                        home == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                        !ready || home!!.optBoolean("empty_library") -> Welcome(ready, short) {
+                            pages.open(if (ready) SOURCES else SETUP)
+                        }
+                        else -> Unit
+                    }
+                    if (tasks > 0 && ready) {
+                        Button({ pages.openTasks = true; pages.open(SOURCES) },
+                            Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White)
+                        ) { Text("$tasks 项任务  ›") }
+                    }
+                    if (playing) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                } else if (pages.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            if (navigation && !pinned) {
+                NativeDock(Modifier.align(if (wide) Alignment.TopCenter else Alignment.BottomCenter),
+                    path, short, light, { if (wide) collapsed = false else drawer = true }, open)
+            }
+            if (drawer) {
+                Box(Modifier.matchParentSize().background(Color.Black.copy(.46f))
+                    .clickable(remember { MutableInteractionSource() }, null) { drawer = false })
+            }
+            if (pinned || drawer) {
+                val collections = remember(home) {
+                    home?.optJSONArray("collections")?.let { items ->
+                        List(items.length()) { index ->
+                            val item = items.getJSONObject(index)
+                            item.optString("detail_url") to item.optString("name")
+                        }
+                    }.orEmpty()
                 }
-                NativeDock(Modifier.align(Alignment.BottomCenter), path, wide, short, light, menu,
-                    { menu = it }, open) {
+                LibrarySidebar(Modifier.width(if (pinned) side else minOf(306.dp, maxWidth * .86f))
+                    .fillMaxHeight().padding(start = 10.dp, top = 10.dp, bottom = 10.dp),
+                    path, light, collections, { if (wide) collapsed = true else drawer = false }, open) {
                     light = !light
                     val value = light
                     pages.changeTheme(if (value) "light" else "dark")
