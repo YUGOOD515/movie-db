@@ -129,7 +129,7 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
         val edge = 20.dp
         val gap = 12.dp
         val columns = if (listView) GridCells.Fixed(1) else if (phone) GridCells.Fixed(if (maxWidth < 324.dp) 2 else 3) else GridCells.Adaptive(110.dp)
-        val secondary = LocalOpenMenu.current == null
+        val secondary = !isTab(path)
         LazyVerticalGrid(columns, Modifier.fillMaxSize(), state = grid,
             contentPadding = PaddingValues(edge, 8.dp, edge, LocalListBottom.current + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (listView) 10.dp else 16.dp)) {
@@ -150,7 +150,9 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             MenuButton(Modifier.align(Alignment.CenterEnd), actions = actions)
                         }
-                    } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val leading = (LocalTopLeadingSpace.current - edge).coerceAtLeast(0.dp)
+                        if (leading > 0.dp) Spacer(Modifier.width(leading))
                         Text(page.text("title"), Modifier.weight(1f), fontSize = 20.sp,
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${results.size} 部作品", color = ink.copy(.62f), fontSize = 13.sp)

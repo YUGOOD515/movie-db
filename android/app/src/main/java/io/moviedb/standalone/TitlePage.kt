@@ -82,10 +82,10 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
         }
         @Composable fun controls() {
             val target = playable.text("play_url")
-            Row(Modifier.widthIn(max = if (wide) 268.dp else 310.dp).fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button({ play(target) }, enabled = target.isNotBlank(),
-                    modifier = Modifier.widthIn(max = 246.dp).weight(1f).height(48.dp),
+                    modifier = Modifier.widthIn(min = 128.dp, max = 210.dp).height(46.dp),
+                    contentPadding = PaddingValues(horizontal = 24.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
                         contentColor = Color.Black,
@@ -93,7 +93,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                         disabledContentColor = Color.White.copy(.65f)
                     )) {
                     Glyph("play", if (target.isBlank()) Color.White.copy(.65f) else Color.Black, Modifier.size(18.dp))
-                    Spacer(Modifier.width(9.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(if (target.isBlank()) "暂无片源" else playable.text("play_label").ifBlank { "播放" },
                         fontSize = if (wide) 14.sp else 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -266,7 +266,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             }
             item {
                 Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle(media.text("name"))
+                    SectionTitle("作品信息")
                     if (media.text("tagline").isNotBlank()) Muted(media.text("tagline"))
                     Text(listOf(media.text("original_name"),media.text("date_label"),media.text("media_id"))
                         .filter { it.isNotBlank() }.joinToString("  ·  "), color = ink.copy(.72f))

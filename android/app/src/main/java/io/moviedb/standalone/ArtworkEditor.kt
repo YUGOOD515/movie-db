@@ -75,8 +75,11 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
                         } }, shape = RoundedCornerShape(17.dp))
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("个性化", fontSize = if (wide) 26.sp else 21.sp, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val leading = (LocalTopLeadingSpace.current - margin).coerceAtLeast(0.dp)
+                        if (leading > 0.dp) Spacer(Modifier.width(leading))
+                        Text("个性化", fontSize = if (wide) 22.sp else 21.sp, fontWeight = FontWeight.Bold)
                         if (showCount) Muted("${results.size} 部作品")
                         Spacer(Modifier.weight(1f))
                         if (wide) search(Modifier.width(330.dp))

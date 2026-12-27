@@ -63,9 +63,8 @@ def start(bridge, files, bundle, token, smoke, native=False):
     register_posters(app, root.parent / "cache" / "portraits")
     # Keep the selected theme across process restarts and application upgrades.
     theme_file = root / "theme"
-    app.jinja_env.globals["android_theme"] = (
-        "light" if theme_file.is_file() and theme_file.read_bytes() == b"light" else "dark"
-    )
+    saved_theme = theme_file.read_text(encoding="utf-8").strip() if theme_file.is_file() else "system"
+    app.jinja_env.globals["android_theme"] = saved_theme if saved_theme in ("system", "light", "dark") else "system"
     if not smoke:
         os.environ.pop("MOVIEDB_AUTOSCAN_DISABLED", None)
     os.environ.pop("MOVIEDB_IMPORTS_DISABLED", None)
@@ -91,7 +90,7 @@ def start(bridge, files, bundle, token, smoke, native=False):
         if denied is not None:
             return denied
         theme = request.form.get("theme")
-        if theme not in ("light", "dark"):
+        if theme not in ("system", "light", "dark"):
             abort(400)
         theme_file.write_text(theme, encoding="utf-8")
         app.jinja_env.globals["android_theme"] = theme

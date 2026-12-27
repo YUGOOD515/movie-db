@@ -44,7 +44,9 @@ internal class Actions(val api: LocalService, private val scope: CoroutineScope,
 
 @Composable
 internal fun Management(path: String, service: LocalService, host: MainActivity,
-                        open: (String) -> Unit, back: () -> Unit, toast: (String) -> Unit, changed: () -> Unit) {
+                        open: (String) -> Unit, back: () -> Unit, toast: (String) -> Unit,
+                        themeMode: String = "system", onThemeChange: (String) -> Unit = {},
+                        changed: () -> Unit) {
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var data by remember { mutableStateOf<JSONObject?>(null) }
@@ -74,7 +76,7 @@ internal fun Management(path: String, service: LocalService, host: MainActivity,
             failure -> Button({ revision++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
             page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             path == "/media" -> ArtworkEditor(page, actions, host)
-            path == "/settings" -> Preferences(page, actions)
+            path == "/settings" -> Preferences(page, actions, themeMode, onThemeChange)
             path == "/tasks" -> TaskList(page, actions)
             else -> Sources(page, actions, path == SETUP)
         }
@@ -84,20 +86,28 @@ internal fun Management(path: String, service: LocalService, host: MainActivity,
 
 @Composable
 internal fun Pane(title: String, back: (() -> Unit)? = null, menu: List<MenuAction> = emptyList(),
+                  leadingReserve: Boolean = back == null,
                   content: LazyListScope.() -> Unit) {
     if (back != null) BackHandler { back() }
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.widthIn(max = 890.dp).fillMaxWidth().padding(16.dp, 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (back != null) IconButton(back, Modifier.semantics { contentDescription = "返回" }) {
-                Glyph("back", MaterialTheme.colorScheme.onSurface)
+    val targetLeading = LocalTopLeadingSpace.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val sideInset = ((maxWidth - 890.dp) / 2).coerceAtLeast(0.dp)
+        val leading = if (leadingReserve) (targetLeading - sideInset - 16.dp).coerceAtLeast(0.dp) else 0.dp
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.widthIn(max = 890.dp).fillMaxWidth().padding(16.dp, 8.dp).heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (back != null) IconButton(back, Modifier.semantics { contentDescription = "返回" }) {
+                    Glyph("back", MaterialTheme.colorScheme.onSurface)
+                } else if (leading > 0.dp) {
+                    Spacer(Modifier.width(leading))
+                }
+                Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, maxLines = 2)
+                if (back == null) MenuButton(actions = menu)
             }
-            Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, maxLines = 2)
-            if (back == null) MenuButton(actions = menu)
-        }
-        key(title) {
-            LazyColumn(Modifier.widthIn(max = 890.dp).fillMaxWidth(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, LocalListBottom.current + 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+            key(title) {
+                LazyColumn(Modifier.widthIn(max = 890.dp).fillMaxWidth(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, LocalListBottom.current + 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+            }
         }
     }
 }
@@ -183,10 +193,13 @@ internal fun Confirm(title: String, message: String, cancel: () -> Unit, confirm
 }
 
 @Composable
-private fun Preferences(page: JSONObject, actions: Actions) {
+private fun Preferences(page: JSONObject, actions: Actions, themeMode: String, onThemeChange: (String) -> Unit) {
     val state = page.getJSONObject("state")
     var section by rememberSaveable { mutableStateOf("") }
-    val sections = remember(page) { page.rows("sections") }
+    val appearance = remember {
+        json("id" to "appearance", "title" to "外观", "description" to "深浅色主题", "icon" to "theme")
+    }
+    val sections = remember(page) { listOf(appearance) + page.rows("sections") }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val wide = maxWidth >= 760.dp && maxHeight >= 410.dp
         val active = section.ifEmpty { if (wide) sections.first().text("id") else "" }
@@ -194,21 +207,18 @@ private fun Preferences(page: JSONObject, actions: Actions) {
         Row(Modifier.widthIn(max = 1160.dp).fillMaxSize()) {
             if (wide || selected == null) {
                 Column(if (wide) Modifier.width(284.dp) else Modifier.fillMaxWidth()) {
-                    Pane("设置", actions.back) {
+                    Pane("设置") {
                         items(sections) { group ->
                             val id = group.text("id")
                             val ink = MaterialTheme.colorScheme.onSurface
                             val chosen = id == active
                             val tint = if (id == "reset") MaterialTheme.colorScheme.error else ink
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                                .background(ink.copy(if (chosen) .14f else .055f))
-                                .clickable { section = id }.padding(14.dp),
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                .background(if (chosen) ink.copy(.12f) else androidx.compose.ui.graphics.Color.Transparent)
+                                .clickable { section = id }.padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Box(Modifier.size(40.dp).background(tint.copy(.09f), RoundedCornerShape(12.dp)),
-                                    contentAlignment = Alignment.Center) {
-                                    Glyph(group.text("icon"), tint, Modifier.size(22.dp))
-                                }
+                                Glyph(group.text("icon"), tint, Modifier.size(21.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(group.text("title"), color = tint, fontWeight = FontWeight.SemiBold)
                                     if (!wide) Muted(group.text("description"))
@@ -221,7 +231,57 @@ private fun Preferences(page: JSONObject, actions: Actions) {
             }
             if (wide) VerticalDivider(color = MaterialTheme.colorScheme.onSurface.copy(.08f))
             if (selected != null) key(active) {
-                SettingsSection(state, selected, actions, if (wide) null else ({ section = "" }))
+                if (active == "appearance") {
+                    AppearanceSection(themeMode, onThemeChange, if (wide) null else ({ section = "" }))
+                } else {
+                    SettingsSection(state, selected, actions, if (wide) null else ({ section = "" }))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSection(themeMode: String, onThemeChange: (String) -> Unit, back: (() -> Unit)?) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val options = listOf(
+        "system" to "跟随系统",
+        "light" to "浅色",
+        "dark" to "深色"
+    )
+    Pane("外观", back, leadingReserve = false) {
+        item {
+            Block("主题模式", "theme") {
+                Muted("默认跟随设备系统外观自动切换。")
+                Row(
+                    Modifier
+                        .widthIn(max = 360.dp)
+                        .fillMaxWidth()
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(ink.copy(.07f))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    options.forEach { (key, label) ->
+                        val active = themeMode == key
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(if (active) ink else androidx.compose.ui.graphics.Color.Transparent)
+                                .clickable { onThemeChange(key) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                color = if (active) MaterialTheme.colorScheme.background else ink,
+                                fontSize = 14.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -244,7 +304,7 @@ private fun SettingsSection(state: JSONObject, selected: JSONObject, actions: Ac
             put(name, changes[name] ?: values.text(name))
         }
     }
-    Pane(selected.text("title"), back) {
+    Pane(selected.text("title"), back, leadingReserve = false) {
         if (section == "reset") item {
             val info = state.getJSONObject("data")
             var confirm by remember { mutableStateOf("") }

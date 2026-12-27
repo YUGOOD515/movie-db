@@ -582,6 +582,51 @@ class LibraryIntegrationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             browse("/shelves/unknown")
 
+    def test_native_theme_modes_and_search_index(self):
+        from pathlib import Path
+        from services import paths
+        from android.app.src.main.python import native_library
+
+        theme_path = paths.DATA_DIR.parent / "theme"
+        previous = theme_path.read_text(encoding="utf-8") if theme_path.is_file() else None
+        previous_global = movie_app.app.jinja_env.globals.get("android_theme")
+        try:
+            movie_app.app.jinja_env.globals.pop("android_theme", None)
+            self.assertEqual(json.loads(native_library.home())["theme"], "system")
+            native_library.set_theme("light")
+            home_light = json.loads(native_library.home())
+            self.assertEqual(home_light["theme"], "light")
+            self.assertTrue(home_light["light"])
+            native_library.set_theme("dark")
+            home_dark = json.loads(native_library.home())
+            self.assertEqual(home_dark["theme"], "dark")
+            self.assertFalse(home_dark["light"])
+            native_library.set_theme(True)
+            self.assertEqual(json.loads(native_library.home())["theme"], "light")
+            native_library.set_theme(False)
+            self.assertEqual(json.loads(native_library.home())["theme"], "dark")
+            native_library.set_theme("invalid")
+            self.assertEqual(json.loads(native_library.home())["theme"], "system")
+            self.assertEqual(theme_path.read_text(encoding="utf-8"), "system")
+        finally:
+            if previous is None:
+                theme_path.unlink(missing_ok=True)
+            else:
+                theme_path.write_text(previous, encoding="utf-8")
+            if previous_global is None:
+                movie_app.app.jinja_env.globals.pop("android_theme", None)
+            else:
+                movie_app.app.jinja_env.globals["android_theme"] = previous_global
+
+        search = json.loads(native_library.browse("/search"))
+        self.assertTrue(search["items"])
+        interstellar = next(item for item in search["items"] if item["title_id"] == "tt0816692")
+        self.assertEqual(interstellar["title"], "星际穿越")
+        self.assertIn("original_title", interstellar)
+        self.assertIsInstance(interstellar["genres"], list)
+        self.assertTrue(interstellar["detail_url"].startswith("/title/"))
+        self.assertEqual(interstellar["type_label"], "电影")
+
     def test_native_android_filename_rules(self):
         from android.app.src.main.python.native_library import match_filenames
 

@@ -247,7 +247,9 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
                         Button({ actions.post(DISCOVERY) { scan = it } }, enabled = enabled.isNotEmpty()) { Text("扫描全部") }
                         TextButton({ actions.post("$DISCOVERY?refresh=1") { scan = it } }, enabled = enabled.isNotEmpty()) { Text("全量重扫") }
                     }
-                    TextButton({ actions.refresh() }) { Text("刷新列表") }
+                    TextButton({ actions.refresh() }) {
+                        Text("刷新列表", color = MaterialTheme.colorScheme.onSurface.copy(.72f))
+                    }
                 }
                 if (pending.isNotEmpty() || running) Link("查看任务") { actions.open("/tasks") }
             } }

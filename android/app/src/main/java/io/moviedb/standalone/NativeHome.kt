@@ -139,8 +139,33 @@ internal fun Welcome(ready: Boolean, short: Boolean, start: () -> Unit) {
 @Composable
 internal fun LibraryHome(
     home: JSONObject, scroll: LazyListState, width: Dp, height: Dp, bottom: Dp, autoPlay: Boolean,
-    open: (String) -> Unit, play: (String) -> Unit
+    service: LocalService, open: (String) -> Unit, play: (String) -> Unit,
+    onSearch: () -> Unit, onRefresh: () -> Unit, onOpenIsland: () -> Unit
 ) {
+    val homeScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val homeMenu = remember(service, homeScope, onSearch, onRefresh, onOpenIsland) {
+        listOf(
+            MenuAction("搜索影片", "search", run = onSearch),
+            MenuAction("刷新媒体库", "refresh", run = onRefresh),
+            MenuAction("刷新评分", "star") {
+                homeScope.launch {
+                    try {
+                        service.request("/manager/ratings/refresh", JSONObject())
+                        onOpenIsland()
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        android.widget.Toast.makeText(
+                            context,
+                            if (e is ServiceError) e.message.orEmpty() else "刷新评分失败",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            },
+            MenuAction("任务中心", "/tasks", run = onOpenIsland)
+        )
+    }
     val featured = remember(home) { home.rows("featured") }
     val wide = width >= 600.dp
     val margin = if (wide) 20.dp else 16.dp
@@ -167,16 +192,44 @@ internal fun LibraryHome(
             key(spotlight.size) {
                 Box {
                     Hero(spotlight, heroHeight, wide, autoPlay && atTop, open, play)
-                    MenuButton(Modifier.align(Alignment.TopEnd).statusBarsPadding()
-                        .padding(end = margin - 2.dp, top = 8.dp), overImage = true)
+                    Row(
+                        Modifier.align(Alignment.TopEnd).statusBarsPadding()
+                            .padding(end = margin - 2.dp, top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (!wide) {
+                            Surface(
+                                onClick = onSearch,
+                                shape = CircleShape,
+                                color = Color.Black.copy(.44f),
+                                modifier = Modifier.size(44.dp).border(.7.dp, Color.White.copy(.16f), CircleShape)
+                                    .semantics { contentDescription = "搜索" }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) { Glyph("search", Color.White, Modifier.size(19.dp)) }
+                            }
+                        }
+                        MenuButton(overImage = true, actions = homeMenu)
+                    }
                 }
             }
         }
         else item("heading") {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = margin, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("媒体库", Modifier.weight(1f), color = ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                MenuButton()
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = margin, vertical = 8.dp)
+                .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                if (!wide) {
+                    Surface(
+                        onClick = onSearch,
+                        shape = CircleShape,
+                        color = ink.copy(.08f),
+                        modifier = Modifier.padding(end = 6.dp).size(44.dp).border(.7.dp, ink.copy(.12f), CircleShape)
+                            .semantics { contentDescription = "搜索" }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) { Glyph("search", ink, Modifier.size(19.dp)) }
+                    }
+                }
+                MenuButton(actions = homeMenu)
             }
         }
         if (continueWatching.isNotEmpty()) item("watch") {
@@ -269,13 +322,21 @@ private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(Color(0xff313742))) {
             if (entry.text("backdrop").isEmpty()) Landscape(Modifier.fillMaxSize())
             else Artwork(entry.text("backdrop"), Modifier.fillMaxSize())
-            Box(Modifier.align(Alignment.Center).size(38.dp).clip(CircleShape).background(Color.White.copy(.93f))
+            Box(Modifier.align(Alignment.Center).size(34.dp).clip(CircleShape)
+                .background(Color.Black.copy(.52f))
+                .border(.8.dp, Color.White.copy(.32f), CircleShape)
                 .semantics { contentDescription = "播放" + entry.text("title") }
                 .clickable { play(entry.text("play_url")) }, Alignment.Center) {
-                Glyph("play", Color.Black, Modifier.size(24.dp))
+                Glyph("play", Color.White, Modifier.size(16.dp).offset(x = 1.dp))
             }
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Color.Black.copy(.45f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress?.optDouble("ratio", 0.0)?.toFloat() ?: 0f).background(Color.White))
+            val ratio = (progress?.optDouble("ratio", 0.0)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+            if (ratio > 0f) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp).height(3.dp)
+                    .clip(CircleShape).background(Color.Black.copy(.42f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(ratio.coerceAtLeast(.03f))
+                        .background(Color.White, CircleShape))
+                }
             }
         }
         Text(entry.text("title"), Modifier.padding(top = 7.dp), color = ink, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,

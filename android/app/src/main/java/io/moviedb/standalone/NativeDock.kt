@@ -1,40 +1,37 @@
 package io.moviedb.standalone
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.border
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
 
 private val labels = linkedMapOf(
     HOME to "媒体库", SOURCES to "元数据", "/media" to "个性化", "/catalog" to "分类",
@@ -44,15 +41,19 @@ private val labels = linkedMapOf(
 private val symbols = mapOf(
     HOME to "M5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19V5Q3 3 5 3ZM7 3V21M17 3V21M3 8H7M3 16H7M17 8H21M17 16H21M7 12H17",
     SOURCES to "M3 6C3 1 21 1 21 6C21 11 3 11 3 6V18C3 23 21 23 21 18V6M3 12C3 17 21 17 21 12",
+    "database" to "M3 6C3 1 21 1 21 6C21 11 3 11 3 6V18C3 23 21 23 21 18V6M3 12C3 17 21 17 21 12",
     "/media" to "M13 21C8 22 2 18 2 12C2 6 7 2 12 2C18 2 22 6 22 11C22 15 19 16 16 16H14Q12 16 13 18Q15 21 13 21ZM7 12H7.5M9 7.8H9.5M14 7H14.5M17 11H17.5",
     "/catalog" to "M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z",
     "/favorites" to "M5 21V5Q5 3 7 3H17Q19 3 19 5V21L12 16Z",
     "back" to "M15 4L7 12L15 20",
+    "chevron-up" to "M6 15L12 9L18 15",
+    "chevron-down" to "M6 9L12 15L18 9",
     "list" to "M4 5H5M9 5H21M4 12H5M9 12H21M4 19H5M9 19H21",
     "refresh" to "M20 10A8 8 0 1 0 19 17M20 4V10H14",
     "external" to "M14 3H21V10M21 3L11 13M9 5H4V20H19V15",
     "menu" to "M4 12h.2M12 12h.2M20 12h.2",
     "close" to "M6 6L18 18M6 18L18 6",
+    "x" to "M6 6L18 18M6 18L18 6",
     "check" to "M4 12L10 18L20 6",
     "search" to "M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5ZM16 16L21 21",
     "pencil" to "M4 16L16 4Q18 2 20 4Q22 6 20 8L8 20L3 21ZM14 6L18 10",
@@ -68,6 +69,7 @@ private val symbols = mapOf(
     "/top" to "M12 2L15 8L22 9L17 14L18 21L12 18L6 21L7 14L2 9L9 8Z",
     "/settings" to "M3 7H6M12 7H21M3 17H12M18 17H21M12 7A3 3 0 1 1 6 7A3 3 0 1 1 12 7M18 17A3 3 0 1 1 12 17A3 3 0 1 1 18 17",
     "/tasks" to "M4 6L6 8L10 4M13 6H21M4 14L6 16L10 12M13 14H21M4 21H21",
+    "hourglass" to "M6 3H18M6 21H18M7 3V6C7 9 12 10 12 12C12 14 7 15 7 18V21M17 3V6C17 9 12 10 12 12C12 14 17 15 17 18V21",
     "theme" to "M22 12A10 10 0 1 1 12 2Q8 16 22 12Z",
     "folder" to "M2 6Q2 4 4 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18Z",
     "play" to "M6 3L21 12L6 21Z",
@@ -92,18 +94,62 @@ internal fun Glyph(name: String, tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
-internal val mainTabs = listOf(HOME, SOURCES, "/media", "/catalog", "/favorites")
+internal val mainTabs = listOf(HOME, SOURCES, "/media", "/favorites", "/settings")
 internal val LocalListBottom = compositionLocalOf { 0.dp }
-internal val LocalOpenMenu = compositionLocalOf<(() -> Unit)?> { null }
+internal val LocalTopLeadingSpace = compositionLocalOf { 0.dp }
+internal val LocalRootPosition = compositionLocalOf { Offset.Zero }
+internal val LocalOpenIsland = compositionLocalOf<(() -> Unit)?> { null }
 
 internal data class MenuAction(val label: String, val icon: String, val section: String = "", val run: () -> Unit)
 
 @Composable
+internal fun FrostedSurface(
+    light: Boolean,
+    backdrop: GraphicsLayer?,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    elevation: Dp = 9.dp,
+    borderAlpha: Float = if (light) .14f else .18f,
+    blurRadius: Dp = 24.dp,
+    surfaceAlpha: Float = if (backdrop == null) .95f else if (light) .76f else .82f,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val ink = if (light) Color(0xff181b20) else Color.White
+    val tint = if (light) Color(0xfffafafc) else Color(0xff202126)
+    val borderColor = if (light && backdrop != null) Color.White.copy(.65f) else ink.copy(borderAlpha)
+    val rootPos = LocalRootPosition.current
+    var position by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        modifier
+            .onGloballyPositioned { coords -> position = coords.positionInRoot() }
+            .shadow(elevation, shape)
+            .clip(shape)
+    ) {
+        if (backdrop != null && backdrop.size.width > 0 && backdrop.size.height > 0) {
+            val dx = position.x - rootPos.x
+            val dy = position.y - rootPos.y
+            Box(Modifier.matchParentSize().graphicsLayer {
+                val radius = blurRadius.toPx()
+                renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+            }.drawBehind {
+                translate(-dx, -dy) { drawLayer(backdrop) }
+            })
+        }
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(tint.copy(surfaceAlpha))
+                .border(.8.dp, borderColor, shape)
+        )
+        Box(content = content)
+    }
+}
+
+@Composable
 internal fun MenuButton(modifier: Modifier = Modifier, overImage: Boolean = false, actions: List<MenuAction> = emptyList()) {
-    val library = LocalOpenMenu.current
-    if (library == null && actions.isEmpty()) return
+    if (actions.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }
-    val show: () -> Unit = { if (actions.isEmpty()) library?.invoke() else expanded = true }
+    val show: () -> Unit = { expanded = true }
     val ink = if (overImage) Color.White else MaterialTheme.colorScheme.onSurface
     val surface = if (overImage) Color.Black.copy(.44f) else ink.copy(.08f)
     Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
@@ -126,47 +172,35 @@ internal fun MenuButton(modifier: Modifier = Modifier, overImage: Boolean = fals
                     leadingIcon = { Glyph(action.icon, color, Modifier.size(18.dp)) },
                     onClick = { expanded = false; action.run() })
             }
-            if (library != null) {
-                HorizontalDivider(color = color.copy(.12f))
-                DropdownMenuItem(text = { Text("媒体库菜单", fontSize = 14.sp) },
-                    leadingIcon = { Glyph(HOME, color, Modifier.size(18.dp)) },
-                    onClick = { expanded = false; library() })
-            }
         }
     }
 }
 
 @Composable
 internal fun NativeDock(
-    path: String, wide: Boolean, light: Boolean, height: Dp, bottom: Dp,
-    backdrop: GraphicsLayer?, open: (String) -> Unit
+    path: String, wide: Boolean, maxWidth: Dp, light: Boolean, height: Dp, bottom: Dp,
+    backdrop: GraphicsLayer?, hasSearchFab: Boolean, open: (String) -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val tint = if (light) Color(0xfff6f6f7) else Color(0xff28282b)
     val active = if (path.startsWith("/collection/")) "/favorites" else path
     val fontScale = LocalDensity.current.fontScale
     val stacked = !wide || fontScale > 1.15f
-    val surface = Modifier.padding(bottom = bottom).padding(horizontal = if (wide) 24.dp else 20.dp)
-        .widthIn(max = if (wide) 498.dp else 420.dp).fillMaxWidth().height(height)
-        .shadow(9.dp, CircleShape).clip(CircleShape)
-    Box(surface) {
-        // Reuse the page display list. Only the area inside the capsule is blurred.
-        if (backdrop != null) {
-            Box(Modifier.matchParentSize().graphicsLayer {
-                val radius = 14.dp.toPx()
-                renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-            }.drawBehind {
-                translate((size.width - backdrop.size.width) / 2f,
-                    size.height + bottom.toPx() - backdrop.size.height) { drawLayer(backdrop) }
-            })
-        }
-        Row(Modifier.fillMaxSize().background(tint.copy(if (backdrop == null) .94f else .70f))
-            .border(.8.dp, ink.copy(.17f), CircleShape).padding(4.dp).selectableGroup()) {
+    val dockMax = if (wide && hasSearchFab) {
+        minOf(498.dp, (maxWidth - (height + 20.dp + 12.dp) * 2).coerceAtLeast(280.dp))
+    } else if (wide) 498.dp else 420.dp
+    val surfaceModifier = Modifier
+        .padding(bottom = bottom)
+        .padding(horizontal = if (wide) 20.dp else 20.dp)
+        .widthIn(max = dockMax)
+        .fillMaxWidth()
+        .height(height)
+    FrostedSurface(light, backdrop, CircleShape, surfaceModifier) {
+        Row(Modifier.fillMaxSize().padding(4.dp).selectableGroup()) {
             mainTabs.forEach { tab ->
                 val selected = active == tab
                 val color = ink.copy(if (selected) 1f else .87f)
                 val label = labels.getValue(tab)
-                val fill = if (selected) ink.copy(if (light) .10f else .16f) else Color.Transparent
+                val fill = if (selected) ink.copy(if (light) .13f else .22f) else Color.Transparent
                 Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(fill)
                     .selectable(selected, role = Role.Tab) { open(tab) }
                     .semantics { if (fontScale > 1.6f) contentDescription = label },
@@ -193,54 +227,25 @@ internal fun NativeDock(
 }
 
 @Composable
-internal fun LibraryMenu(
-    path: String, light: Boolean, collections: List<Pair<String, String>>,
-    close: () -> Unit, open: (String) -> Unit, toggleTheme: () -> Unit
+internal fun SearchFab(
+    light: Boolean, height: Dp, bottom: Dp, backdrop: GraphicsLayer?, onClick: () -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val routes = listOf("/recent", "/unwatched", "/top", "/tasks", "/settings", "theme")
-    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.padding(16.dp).widthIn(max = 508.dp).fillMaxWidth().heightIn(max = 576.dp),
-            shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("MovieDB", Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp, letterSpacing = (-.8).sp)
-                    IconButton(close, Modifier.semantics { contentDescription = "关闭菜单" }) { Glyph("close", ink) }
-                }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    routes.chunked(3).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            row.forEach { route ->
-                                val theme = route == "theme"
-                                val label = if (theme) (if (light) "切换深色" else "切换浅色") else labels.getValue(route)
-                                Column(Modifier.weight(1f).clip(RoundedCornerShape(17.dp))
-                                    .background(ink.copy(if (path == route) .17f else .055f))
-                                    .clickable { if (theme) toggleTheme() else open(route) }
-                                    .padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Glyph(route, ink, Modifier.size(23.dp))
-                                    Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                }
-                            }
-                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                    if (collections.isNotEmpty()) {
-                        Text("收藏夹", Modifier.padding(start = 8.dp, top = 10.dp), color = ink.copy(.62f), fontSize = 14.sp)
-                        collections.forEach { (route, name) ->
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                .clickable { open(route) }.heightIn(min = 48.dp).padding(horizontal = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Glyph("folder", ink)
-                                Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Glyph("next", ink.copy(.55f), Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-            }
+    FrostedSurface(
+        light = light,
+        backdrop = backdrop,
+        shape = CircleShape,
+        modifier = Modifier
+            .padding(end = 20.dp, bottom = bottom)
+            .size(height)
+    ) {
+        Box(
+            Modifier.size(height)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = "搜索" },
+            contentAlignment = Alignment.Center
+        ) {
+            Glyph("search", ink, Modifier.size(22.dp))
         }
     }
 }

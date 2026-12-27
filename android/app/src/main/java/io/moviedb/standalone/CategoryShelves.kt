@@ -47,7 +47,7 @@ internal fun ShelfGrid(page: JSONObject, open: (String) -> Unit, back: () -> Uni
     val cards = remember(page) { page.rows("shelves").firstOrNull()?.rows("cards").orEmpty() }
     val ink = MaterialTheme.colorScheme.onSurface
     Column {
-        Box(Modifier.fillMaxWidth().padding(14.dp, 8.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().padding(16.dp, 8.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
             IconButton(back, Modifier.align(Alignment.CenterStart).semantics { contentDescription = "返回" },
                 colors = IconButtonDefaults.iconButtonColors(containerColor = ink.copy(.09f))) { Glyph("back", ink) }
             Text(page.text("title"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)

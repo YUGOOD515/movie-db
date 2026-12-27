@@ -43,6 +43,27 @@ def browse(target):
             if section not in ("", "genre", "score", "decade"):
                 raise ValueError("未知分类")
             result = catalog_shelves(query_catalog(db, parse_catalog_filters({})), section, request.args.get("value"))
+        elif path == "/search":
+            rows = query_catalog(db, parse_catalog_filters({}))
+            items = []
+            for row in rows:
+                title_type = row.get("title_type") or ""
+                genres = [GENRE_NAMES.get(part.strip(), part.strip())
+                          for part in (row.get("genres") or "").split(",") if part.strip()]
+                rating = row.get("average_rating")
+                items.append({
+                    "title_id": row["title_id"],
+                    "title": row.get("display_title") or row.get("primary_title") or "",
+                    "original_title": row.get("original_title") or row.get("primary_title") or "",
+                    "type": title_type,
+                    "type_label": "剧集" if title_type == "series" else "电影",
+                    "year": str(row["start_year"]) if row.get("start_year") else "",
+                    "rating": f"{rating:.1f}" if rating is not None else "",
+                    "genres": list(dict.fromkeys(genres)),
+                    "poster": row.get("poster_path") or "",
+                    "detail_url": f"/title/{row['title_id']}",
+                })
+            result = {"items": items}
         elif path == "/catalog":
             filters = parse_catalog_filters(request.args)
             rows = query_catalog(db, filters)
@@ -183,7 +204,11 @@ def home():
     with app.test_request_context("/"):
         page = (build_home_viewmodel(query_home(get_db(), portrait=True))
                 if _library_ready() else {"setup": True})
-        page["light"] = app.jinja_env.globals.get("android_theme") == "light"
+        theme = app.jinja_env.globals.get("android_theme", "system")
+        if theme not in ("system", "light", "dark"):
+            theme = "system"
+        page["theme"] = theme
+        page["light"] = theme == "light"
         return json.dumps(page, ensure_ascii=False)
 
 
@@ -225,10 +250,15 @@ def task_count():
                    for task in state["tasks"])
 
 
-def set_theme(light):
+def set_theme(mode):
     from app import app
     from services import paths
 
-    name = "light" if light else "dark"
+    if isinstance(mode, bool):
+        name = "light" if mode else "dark"
+    elif mode in ("system", "light", "dark"):
+        name = mode
+    else:
+        name = "system"
     (paths.DATA_DIR.parent / "theme").write_text(name, encoding="utf-8")
     app.jinja_env.globals["android_theme"] = name

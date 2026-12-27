@@ -4,24 +4,28 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
-import androidx.core.view.WindowCompat
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.chaquo.python.Python
@@ -31,7 +35,7 @@ import org.json.JSONObject
 internal const val HOME = "/"
 internal const val SOURCES = "/media/sources"
 internal const val SETUP = "/setup"
-private fun isTab(path: String) = path in mainTabs || path.startsWith("/collection/")
+internal fun isTab(path: String) = path in mainTabs || path.startsWith("/collection/")
 private fun isLibrary(path: String) = path.startsWith("/collection/") || path.startsWith("/shelves/") ||
     path in listOf("/catalog", "/favorites", "/recent", "/unwatched", "/top")
 
@@ -60,15 +64,34 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
     var lastPayload by remember { mutableStateOf("") }
     var home by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf(false) }
-    var tasks by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableIntStateOf(0) }
-    var light by remember { mutableStateOf(false) }
+    var themeMode by remember { mutableStateOf("system") }
+    var themeLoaded by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     val libraryState = rememberSaveableStateHolder()
     var foreground by remember { mutableStateOf(true) }
     val path = pages.current
-    val setup = path == SETUP
     val toast = { text: String -> Toast.makeText(host, text, Toast.LENGTH_SHORT).show() }
+    val island = remember(service, scope) {
+        TaskIslandController(service, scope, toast) { refreshing++ }
+    }
+
+    val systemDark = isSystemInDarkTheme()
+    val light = when (themeMode) {
+        "light" -> true
+        "dark" -> false
+        else -> !systemDark
+    }
+
+    val updateTheme: (String) -> Unit = { mode ->
+        val normalized = if (mode in setOf("system", "light", "dark")) mode else "system"
+        themeMode = normalized
+        scope.launch {
+            runCatching { nativeCall("set_theme", normalized) }
+                .onFailure { toast("外观未能保存") }
+        }
+    }
 
     DisposableEffect(host) {
         val observer = LifecycleEventObserver { _, event ->
@@ -79,10 +102,9 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             }
         }
         host.lifecycle.addObserver(observer)
-        onDispose {
-            host.lifecycle.removeObserver(observer)
-        }
+        onDispose { host.lifecycle.removeObserver(observer) }
     }
+
     // The player may finish writing its final position after the Activity resumes.
     LaunchedEffect(refreshing, path == HOME, foreground, host.playbackRevision.intValue) {
         if (!foreground || (path != HOME && home != null && !home!!.optBoolean("setup"))) return@LaunchedEffect
@@ -93,8 +115,10 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 return@LaunchedEffect
             }
             val data = withContext(Dispatchers.Default) { JSONObject(payload) }
-            if (home == null) {
-                light = data.optBoolean("light")
+            if (!themeLoaded) {
+                val saved = data.text("theme")
+                themeMode = if (saved in setOf("system", "light", "dark")) saved else "system"
+                themeLoaded = true
             }
             home = data
             lastPayload = payload
@@ -105,26 +129,27 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             android.util.Log.e("MovieDB", "读取原生媒体库失败", e)
         }
     }
+
     val ready = home?.optBoolean("setup") == false
-    LaunchedEffect(ready, path, foreground) {
-        if (!ready || path != HOME || !foreground) return@LaunchedEffect
+    LaunchedEffect(ready, foreground) {
+        if (!ready || !foreground) return@LaunchedEffect
         while (isActive) {
-            val count = runCatching { nativeCall("task_count").toInt() }.getOrNull()
-            if (count != null) {
-                if (tasks != count || count > 0) refreshing++
-                tasks = count
-            }
-            if (tasks == 0) {
+            island.pollOnce()
+            val fast = island.active || island.expanded || island.hasActivity()
+            if (!fast) {
                 delay(12000)
             } else {
                 // Coalesce bursts without querying the entire library on every tick.
-                repeat(7) {
+                repeat(5) {
                     delay(500)
-                    if (nativeCall("consume_poster_update").toBoolean()) refreshing++
+                    if (runCatching { nativeCall("consume_poster_update").toBoolean() }.getOrDefault(false)) {
+                        refreshing++
+                    }
                 }
             }
         }
     }
+
     val play: (String) -> Unit = { target ->
         if (!playing) {
             playing = true
@@ -137,7 +162,9 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             }
         }
     }
-    BackHandler(enabled = path != HOME) { pages.back() }
+
+    BackHandler(enabled = path != HOME && !island.expanded && !searchOpen) { pages.back() }
+
     val background = if (light) Color(0xfffafafa) else Color(0xff101113)
     val foregroundColor = if (light) Color(0xff181b20) else Color.White
     val colors = if (light) lightColorScheme(primary = foregroundColor, background = background,
@@ -145,6 +172,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
         else darkColorScheme(primary = Color.White, background = background, surface = background,
             onSurface = Color.White, onPrimary = Color.Black)
     val imageHeader = path.startsWith("/title/") || (path == HOME && ready && home?.optBoolean("empty_library") == false)
+
     LaunchedEffect(light, imageHeader) {
         val window = host.window
         window.decorView.setBackgroundColor(background.toArgb())
@@ -158,6 +186,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             isAppearanceLightNavigationBars = light
         }
     }
+
     val panel = if (light) Color(0xffefeff0) else Color(0xff222326)
     MaterialTheme(colorScheme = colors.copy(
         primaryContainer = panel, onPrimaryContainer = foregroundColor,
@@ -173,26 +202,51 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             val keyboard = WindowInsets.ime.getBottom(density) > 0
             val systemBottom = safe.calculateBottomPadding()
             val top = safe.calculateTopPadding()
-            BoxWithConstraints(Modifier.fillMaxSize().background(background)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+            var rootPos by remember { mutableStateOf(Offset.Zero) }
+
+            BoxWithConstraints(
+                Modifier.fillMaxSize()
+                    .background(background)
+                    .onGloballyPositioned { rootPos = it.positionInRoot() }
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            ) {
                 val wide = maxWidth >= 600.dp
                 val short = maxHeight < 480.dp
-                val navigation = ready && isTab(path)
-                var menu by remember(navigation) { mutableStateOf(false) }
+                val isPrimaryTab = ready && isTab(path)
+                val navigation = isPrimaryTab
+                val hasSearchFab = navigation && wide
                 val dockHeight = if (wide || short) 56.dp else 62.dp
                 val dockBottom = maxOf(systemBottom, if (short) 6.dp else 20.dp)
                 val bottom = if (navigation && !keyboard) dockBottom + dockHeight else systemBottom
-                val layer = if (android.os.Build.VERSION.SDK_INT >= 31 && navigation && !keyboard)
+                val layer = if (ready && android.os.Build.VERSION.SDK_INT >= 31)
                     rememberGraphicsLayer() else null
-                val showMenu: (() -> Unit)? = if (navigation) ({ menu = true }) else null
+                val openIsland: (() -> Unit)? = if (ready) ({ island.openPanel() }) else null
+                val topLeadingSpace = if (isPrimaryTab && path != HOME) 72.dp else 0.dp
+
                 val open: (String) -> Unit = { route ->
-                    menu = false
-                    if (route == HOME && path == HOME) scope.launch { scroll.animateScrollToItem(0) }
-                    else pages.open(route)
+                    if (route == "/tasks") {
+                        island.openPanel()
+                    } else {
+                        island.closePanel()
+                        searchOpen = false
+                        if (route == HOME && path == HOME) scope.launch { scroll.animateScrollToItem(0) }
+                        else pages.open(route)
+                    }
+                }
+                val openSearch: () -> Unit = {
+                    island.closePanel()
+                    searchOpen = true
                 }
                 val contentWidth = maxWidth
                 val contentHeight = maxHeight
-                CompositionLocalProvider(LocalListBottom provides bottom, LocalOpenMenu provides showMenu) {
+                val islandEdge = if (path == HOME && wide) 20.dp else 16.dp
+
+                CompositionLocalProvider(
+                    LocalListBottom provides bottom,
+                    LocalTopLeadingSpace provides topLeadingSpace,
+                    LocalRootPosition provides rootPos,
+                    LocalOpenIsland provides openIsland
+                ) {
                     Box(Modifier.fillMaxSize().drawWithContent {
                         if (layer == null) drawContent() else {
                             layer.record { this@drawWithContent.drawContent() }
@@ -209,8 +263,20 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                                     if (pages.current == HOME) child.placeRelative(0, 0)
                                 }
                             }) {
-                                LibraryHome(library, scroll, contentWidth,
-                                    contentHeight, bottom, foreground && path == HOME && !menu && !playing, open, play)
+                                LibraryHome(
+                                    home = library,
+                                    scroll = scroll,
+                                    width = contentWidth,
+                                    height = contentHeight,
+                                    bottom = bottom,
+                                    autoPlay = foreground && path == HOME && !island.expanded && !searchOpen && !playing,
+                                    service = service,
+                                    open = open,
+                                    play = play,
+                                    onSearch = openSearch,
+                                    onRefresh = { refreshing++ },
+                                    onOpenIsland = { island.openPanel() }
+                                )
                             }
                         }
                         if (path == HOME) {
@@ -221,12 +287,6 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                                     pages.open(if (ready) SOURCES else SETUP)
                                 }
                                 else -> Unit
-                            }
-                            if (tasks > 0 && ready) {
-                                Button({ pages.open("/tasks") },
-                                    Modifier.align(Alignment.TopCenter).padding(top = top + 8.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White)
-                                ) { Text("$tasks 项任务  ›") }
                             }
                         } else if (path.startsWith("/title/")) {
                             // Reopening a title must resolve the latest watched episode, not a stale selection.
@@ -249,41 +309,88 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                             }
                         } else Box(Modifier.fillMaxSize().padding(top = top)) {
                             libraryState.SaveableStateProvider(path) {
-                                if (isLibrary(path)) LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast)
-                                else Management(path, service, host, open, pages::back, toast) { refreshing++ }
+                                if (isLibrary(path)) {
+                                    LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast)
+                                } else {
+                                    Management(
+                                        path = path,
+                                        service = service,
+                                        host = host,
+                                        open = open,
+                                        back = pages::back,
+                                        toast = toast,
+                                        themeMode = themeMode,
+                                        onThemeChange = updateTheme,
+                                        changed = { refreshing++ }
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                // System icons stay readable over artwork even while the list scrolls.
-                if (imageHeader) {
-                    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(top + 28.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(.48f), Color.Transparent))))
-                }
-                if (systemBottom > 0.dp && !keyboard) {
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(systemBottom + 8.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, background.copy(.8f)))))
-                }
-                if (playing) CircularProgressIndicator(Modifier.align(Alignment.Center))
-                AnimatedVisibility(navigation && !menu && !keyboard,
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                    enter = fadeIn(tween(180)), exit = fadeOut(tween(100))) {
-                    NativeDock(path, wide, light, dockHeight, dockBottom, layer, open)
-                }
-                if (menu) {
-                    val collections = remember(home) {
-                        home?.optJSONArray("collections")?.let { items ->
-                            List(items.length()) { index ->
-                                val item = items.getJSONObject(index)
-                                item.optString("detail_url") to item.optString("name")
-                            }
-                        }.orEmpty()
+
+                    // System icons stay readable over artwork even while the list scrolls.
+                    if (imageHeader) {
+                        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(top + 28.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Black.copy(.48f), Color.Transparent))))
                     }
-                    LibraryMenu(path, light, collections, { menu = false }, open) {
-                        light = !light
-                        val value = light
-                        scope.launch { runCatching { nativeCall("set_theme", value) }.onFailure { toast("外观未能保存") } }
+                    if (systemBottom > 0.dp && !keyboard) {
+                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(systemBottom + 8.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, background.copy(.8f)))))
                     }
+                    if (playing) CircularProgressIndicator(Modifier.align(Alignment.Center))
+
+                    // Bottom floating dock + tablet bottom-right search button
+                    AnimatedVisibility(
+                        visible = navigation && !island.expanded && !searchOpen && !keyboard,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        enter = fadeIn(tween(180)),
+                        exit = fadeOut(tween(100))
+                    ) {
+                        NativeDock(path, wide, contentWidth, light, dockHeight, dockBottom, layer, hasSearchFab, open)
+                    }
+                    AnimatedVisibility(
+                        visible = hasSearchFab && !island.expanded && !searchOpen && !keyboard,
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                        enter = fadeIn(tween(180)),
+                        exit = fadeOut(tween(100))
+                    ) {
+                        SearchFab(light, dockHeight, dockBottom, layer, openSearch)
+                    }
+
+                    // Top-left frosted Dynamic Island pill
+                    if (ready && !island.expanded && !searchOpen) {
+                        val pillStart = if (isPrimaryTab) islandEdge else 16.dp + 44.dp + 10.dp
+                        DynamicIslandPill(
+                            controller = island,
+                            isHome = path == HOME,
+                            isPrimaryTab = isPrimaryTab,
+                            light = light,
+                            backdrop = layer,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .statusBarsPadding()
+                                .padding(start = pillStart, top = 8.dp)
+                        )
+                    }
+
+                    // Expanded Dynamic Island panel
+                    DynamicIslandOverlay(
+                        controller = island,
+                        currentPath = path,
+                        light = light,
+                        edge = islandEdge,
+                        backdrop = layer,
+                        open = open
+                    )
+
+                    // In-place global search overlay
+                    GlobalSearchOverlay(
+                        visible = searchOpen,
+                        light = light,
+                        backdrop = layer,
+                        open = open,
+                        close = { searchOpen = false }
+                    )
                 }
             }
         }
