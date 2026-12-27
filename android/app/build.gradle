@@ -5,6 +5,9 @@ plugins {
 }
 
 def python = System.getProperty("os.name").startsWith("Windows") ? 'python3.13.exe' : 'python3.13'
+def projectVersion = (rootProject.file('../pyproject.toml').getText('UTF-8') =~ /(?m)^version = "(\d+\.\d+\.\d+)"/)[0][1]
+def (major, minor, patch) = projectVersion.tokenize('.').collect { it.toInteger() }
+assert minor < 1000 && patch < 1000
 android {
     namespace 'io.moviedb.standalone'
     compileSdk 37
@@ -13,8 +16,8 @@ android {
         applicationId 'io.moviedb.standalone'
         minSdk 28
         targetSdk 35
-        versionCode 1
-        versionName '0.1-dev'
+        versionCode major * 1000000 + minor * 1000 + patch
+        versionName projectVersion
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
     compileOptions {
@@ -26,7 +29,7 @@ android {
         nativePreview {
             initWith debug
             debuggable false
-            signingConfig signingConfigs.debug
+            signingConfig = providers.gradleProperty('unsignedPreview').isPresent() ? null : signingConfigs.debug
             applicationIdSuffix '.preview'
             matchingFallbacks = ['debug']
         }

@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A self-hosted movie & TV library for videos stored on cloud drives. MovieDB's built-in read-only drive layer lists files and streams playback directly, fills in posters, cast and ratings from TMDB, recognizes messy release names (with optional AI help), and plays everything in your local player with resume support. It runs on Windows and macOS as a desktop app with a web UI.
+A self-hosted movie & TV library for videos stored on cloud drives. MovieDB's built-in read-only drive layer lists files and streams playback directly, fills in posters, cast and ratings from TMDB, recognizes messy release names (with optional AI help), and plays everything in your local player with resume support. It runs on Windows and macOS as a desktop app with a web UI and independently on Android.
 
 > The user interface is in Simplified Chinese.
 
@@ -38,6 +38,10 @@ A self-hosted movie & TV library for videos stored on cloud drives. MovieDB's bu
 ## Install
 
 Download the latest version from [Releases](https://github.com/YUGOOD515/movie-db/releases).
+
+### Android
+
+Requires Android 9 or newer on arm64-v8a or x86_64. Open `MovieDB-<version>-Android.apk` on your phone or tablet to install it. The `-NativePreview` APK has a native home screen and navigation. Both apps can coexist with separate data. Install updates over the same variant. If an older test build has a conflicting signature, keep it installed to avoid losing its data.
 
 ### Windows
 

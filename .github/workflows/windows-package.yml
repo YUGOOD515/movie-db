@@ -38,9 +38,11 @@ jobs:
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -51,21 +53,76 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "ndk;28.2.13676358"
       - name: 构建普通版与原生预览版
+        id: build
         working-directory: android
         env:
           TMDB_BUILTIN_TOKEN: ${{ secrets.TMDB_BUILTIN_TOKEN }}
         run: |
-          ./gradlew --no-daemon :app:assembleDebug :app:assembleNativePreview
-          for variant in debug nativePreview; do
-            apk="app/build/outputs/apk/$variant/app-$variant.apk"
-            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
-            cp "$apk" "MovieDB-$variant.apk"
+          ./gradlew --no-daemon -PunsignedPreview :app:assembleRelease :app:assembleNativePreview
+          version=$(python -c "import tomllib; print(tomllib.load(open('../pyproject.toml', 'rb'))['project']['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir unsigned
+          for variant in release nativePreview; do
+            apk="app/build/outputs/apk/$variant/app-$variant-unsigned.apk"
+            id=io.moviedb.standalone
+            if [[ $variant == nativePreview ]]; then id+=.preview; fi
+            info=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")
+            grep -F "package: name='$id'" <<< "$info" | grep -F "versionName='$version'"
+            if grep -q '^application-debuggable' <<< "$info"; then exit 1; fi
+            cp "$apk" "unsigned/$variant.apk"
           done
-      # 开发签名包只供测试，避开 Release 下载的 MovieDB-* 产物。
       - uses: actions/upload-artifact@v4
         with:
-          name: Android-APK
-          path: android/MovieDB-*.apk
+          name: unsigned-android
+          path: android/unsigned/*.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  sign-android:
+    needs: android
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/main' && 'android-signing' || 'android-test' }}
+    steps:
+      - name: 确认 APK 签名工具可用
+        run: test -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-android
+          path: unsigned
+      - name: 签名并核验证书
+        env:
+          VERSION: ${{ needs.android.outputs.version }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ks="$RUNNER_TEMP/signing.p12"
+          trap 'rm -f "$ks"' EXIT
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            expected=cf1ba80f1b84c79674480b7ad171fc4c871f411689912406a4aedebefa3368ca
+            printf '%s' "${KEYSTORE:?}" | base64 --decode > "$ks"
+            : "${STORE_PASS:?}"
+          else
+            STORE_PASS=$(openssl rand -hex 32)
+            export STORE_PASS
+            keytool -genkeypair -alias moviedb -keyalg RSA -keystore "$ks" -storepass:env STORE_PASS -dname CN=Test
+            expected=$(keytool -exportcert -alias moviedb -keystore "$ks" -storepass:env STORE_PASS | sha256sum | cut -d' ' -f1)
+          fi
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          mkdir signed
+          for variant in release nativePreview; do
+            name="MovieDB-$VERSION-Android"
+            if [[ $variant == nativePreview ]]; then name+=-NativePreview; fi
+            apk="signed/$name.apk"
+            "$signer" sign --ks "$ks" --ks-key-alias moviedb --ks-pass env:STORE_PASS --out "$apk" "unsigned/$variant.apk"
+            "$signer" verify --print-certs "$apk" | grep -Fx "Signer #1 certificate SHA-256 digest: $expected"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.ref == 'refs/heads/main' && 'MovieDB-Android' || 'Android-test' }}
+          path: signed/*.apk
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
@@ -527,7 +584,7 @@ jobs:
 
   release:
     # 主干上 pyproject.toml 的版本号还没有对应的 Release 时，自动打标签 v<版本> 并上传安装包。
-    needs: [build, macos]
+    needs: [build, macos, sign-android]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
