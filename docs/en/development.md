@@ -139,7 +139,9 @@ To upgrade mpv, change the version and the three SHA-256 values, then let the CI
 
 `.github/workflows/tests.yml` runs Python tests, frontend rules and association-script syntax checks on Linux, Windows and macOS for pull requests, without contacting live media or rating services. Packaging reuses this test matrix and waits for it before building installers. Model, query, migration and environment-configuration changes also trigger packaging.
 
-`.github/workflows/windows-package.yml` (“安装包（Windows / macOS）”) runs on pushes to `main`, `release/**`, `feat/**` and `perf/**` that touch program files. It builds and verifies the slim ffprobe, builds the Windows installer and portable zip and the macOS `.dmg` for both architectures, plays every test clip with the bundled mpv, and tests installation, the portable data location, migration of old data and the `.dmg` signature. Build artifacts of any branch can be downloaded at the bottom of the run page (GitHub sign-in required).
+`.github/workflows/windows-package.yml` (“安装包（Windows / macOS / Android）”) runs on pushes to `main`, `release/**`, `feat/**` and `perf/**` that touch program files. It builds and verifies the slim ffprobe, builds the Windows installer and portable zip and the macOS `.dmg` for both architectures, plays every test clip with the bundled mpv, and tests installation, the portable data location, migration of old data and the `.dmg` signature. Build artifacts of any branch can be downloaded at the bottom of the run page (GitHub sign-in required).
+
+Android builds use JDK 21 and Python 3.13. Gradle installs the SDK platform specified by the project. The workflow verifies the signatures and stores the debug and native preview APKs in `Android-APK` for 14 days. Each run uses a temporary development key, so these APKs generally cannot update locally signed builds or builds from another run. Neither APK is published to Releases. See the [Android build notes](../../android/README.md).
 
 On `main`, if no release `v<version from pyproject.toml>` exists yet, one is created with the installers attached; its notes are the `## v<version>` section of [CHANGELOG.md](../../CHANGELOG.md).
 
