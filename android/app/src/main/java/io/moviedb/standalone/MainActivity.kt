@@ -205,7 +205,8 @@ class MainActivity : ComponentActivity() {
         val start = if (BuildConfig.BUILD_TYPE == "smoke" && sample in listOf(1080, 2160))
             "/title/tt900$sample" else "/"
         val service = LocalService(page, token)
-        showContent(ComposeView(this).apply {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        setContentView(ComposeView(this).apply {
             setContent { NativeApp(this@MainActivity, service, start) }
         })
     }

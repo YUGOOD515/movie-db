@@ -109,7 +109,8 @@ internal fun Welcome(ready: Boolean, short: Boolean, start: () -> Unit) {
             drawRect(Brush.radialGradient(listOf(Color(0xff819acc).copy(.20f), Color.Transparent),
                 Offset(size.width * .5f, size.height * .37f), size.minDimension * .76f))
         }
-        Column(Modifier.verticalScroll(rememberScrollState())
+        MenuButton(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = LocalListBottom.current)
             .padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (!short) {
                 Landscape(Modifier.widthIn(max = 360.dp).fillMaxWidth(.84f).aspectRatio(1.62f)
@@ -145,13 +146,16 @@ internal fun LibraryHome(
     val spotlight = featured.ifEmpty { recent.take(1) }
     val continueWatching = if (featured.isEmpty()) recent.drop(1) else recent
     val posters = ((width + gap - margin * 2) / 185.dp).toInt().coerceAtLeast(3)
-    val posterWidth = if (wide) (width - margin * 2 - gap * (posters - 1)) / posters else width * .34f
-    val watchWidth = (width * .61f).coerceIn(186.dp, 296.dp)
+    val posterWidth = if (wide) (width - margin * 2 - gap * (posters - 1)) / posters else width * .28f
+    val watchWidth = (width * .53f).coerceIn(176.dp, 296.dp)
     val heroHeight = when {
         height < 480.dp -> height.coerceAtLeast(232.dp)
-        wide && width > height -> (height * .55f).coerceIn(300.dp, 510.dp)
+        wide && width > height -> (height * .49f).coerceIn(300.dp, 510.dp)
         wide -> (width * .66f).coerceAtMost(height * .58f)
-        else -> (height * .60f).coerceIn(300.dp, 520.dp)
+        continueWatching.isEmpty() -> (height * .67f).coerceIn(320.dp, 600.dp)
+        // Leave the first row's title and progress above the floating navigation on launch.
+        else -> minOf(height * .655f, height - bottom - watchWidth * (9f / 16f) - 110.dp)
+            .coerceIn(320.dp, 600.dp)
     }
     val atTop by remember(scroll) { derivedStateOf { scroll.firstVisibleItemIndex == 0 && !scroll.isScrollInProgress } }
     val ink = MaterialTheme.colorScheme.onSurface
@@ -159,11 +163,19 @@ internal fun LibraryHome(
         contentPadding = PaddingValues(bottom = bottom + 28.dp)) {
         if (spotlight.isNotEmpty()) item("hero") {
             key(spotlight.size) {
-                Hero(spotlight, heroHeight, wide, autoPlay && atTop, open, play)
+                Box {
+                    Hero(spotlight, heroHeight, wide, autoPlay && atTop, open, play)
+                    MenuButton(Modifier.align(Alignment.TopEnd).statusBarsPadding()
+                        .padding(end = margin - 2.dp, top = 8.dp), overImage = true)
+                }
             }
         }
         else item("heading") {
-            Text("媒体库", Modifier.padding(start = margin, top = 30.dp), color = ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = margin, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("媒体库", Modifier.weight(1f), color = ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                MenuButton()
+            }
         }
         if (continueWatching.isNotEmpty()) item("watch") {
             Heading("继续观看", margin)
@@ -196,7 +208,7 @@ internal fun LibraryHome(
                     items(entries) { entry ->
                         Column(Modifier.width(posterWidth)
                             .clickable { open(entry.text("detail_url")) }) {
-                            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(RoundedCornerShape(16.dp))
+                            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(RoundedCornerShape(if (wide) 16.dp else 12.dp))
                                 .background(ink.copy(.08f)), Alignment.Center) {
                                 if (entry.text("poster").isEmpty()) {
                                     val hue = 205 + ((entry.text("detail_url").hashCode() and 0xffff) % 65)
@@ -210,10 +222,10 @@ internal fun LibraryHome(
                                 }
                                 Artwork(entry.text("poster"), Modifier.fillMaxSize())
                             }
-                            Text(entry.text("title"), Modifier.padding(top = 9.dp), color = ink,
+                            Text(entry.text("title"), Modifier.padding(top = 7.dp), color = ink, fontSize = 14.sp, lineHeight = 19.sp,
                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(listOf(entry.text("year"), entry.text("rating")).filter(String::isNotEmpty).joinToString(" · "),
-                                color = ink.copy(.65f), fontSize = 13.sp)
+                                color = ink.copy(.65f), fontSize = 12.sp, lineHeight = 17.sp)
                         }
                     }
                 }
@@ -225,9 +237,9 @@ internal fun LibraryHome(
 @Composable
 private fun Heading(title: String, margin: Dp, open: (() -> Unit)? = null) {
     val ink = MaterialTheme.colorScheme.onSurface
-    Row(Modifier.fillMaxWidth().padding(horizontal = margin).padding(top = 17.dp, bottom = 6.dp)
+    Row(Modifier.fillMaxWidth().padding(horizontal = margin).padding(top = 7.dp, bottom = 2.dp)
         .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), color = ink, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        Text(title, Modifier.weight(1f), color = ink, fontSize = if (margin > 18.dp) 20.sp else 17.sp, fontWeight = FontWeight.Bold)
         if (open != null) TextButton(open) { Text("查看全部", color = ink.copy(.75f)); Glyph("next", ink, Modifier.size(14.dp)) }
     }
 }
@@ -240,7 +252,7 @@ private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(17.dp)).background(Color(0xff313742))) {
             if (entry.text("backdrop").isEmpty()) Landscape(Modifier.fillMaxSize())
             else Artwork(entry.text("backdrop"), Modifier.fillMaxSize())
-            Box(Modifier.align(Alignment.Center).size(50.dp).clip(CircleShape).background(Color.White.copy(.93f))
+            Box(Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).background(Color.White.copy(.93f))
                 .semantics { contentDescription = "播放" + entry.text("title") }
                 .clickable { play(entry.text("play_url")) }, Alignment.Center) {
                 Glyph("play", Color.Black, Modifier.size(24.dp))
@@ -249,10 +261,10 @@ private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress?.optDouble("ratio", 0.0)?.toFloat() ?: 0f).background(Color.White))
             }
         }
-        Text(entry.text("title"), Modifier.padding(top = 9.dp), color = ink, fontWeight = FontWeight.SemiBold,
+        Text(entry.text("title"), Modifier.padding(top = 7.dp), color = ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(listOf(entry.text("subtitle"), progress?.text("position_label").orEmpty()).filter(String::isNotBlank).joinToString(" · "),
-            color = ink.copy(.66f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            color = ink.copy(.66f), fontSize = 12.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -297,21 +309,21 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                     }
                 }
                 Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (wide) 30.dp else 20.dp)
-                    .padding(bottom = if (items.size > 1) 52.dp else 32.dp)
-                    .widthIn(max = 560.dp), horizontalAlignment = Alignment.Start) {
+                    .padding(bottom = if (items.size > 1) 42.dp else 28.dp)
+                    .widthIn(max = 560.dp).fillMaxWidth(), horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally) {
                     if (item.text("logo").isNotBlank() && item.text("backdrop").isNotBlank()) {
-                        Artwork(item.text("logo"), Modifier.fillMaxWidth(.67f).height((height * .2f).coerceAtMost(116.dp))
-                            .semantics { contentDescription = title }, logo = true, align = Alignment.CenterStart)
+                        Artwork(item.text("logo"), Modifier.fillMaxWidth(if (wide) .67f else .72f).height((height * .17f).coerceAtMost(112.dp))
+                            .semantics { contentDescription = title }, logo = true, align = if (wide) Alignment.CenterStart else Alignment.Center)
                     } else Text(title, color = Color.White, fontSize = if (compact) 23.sp else 32.sp, lineHeight = if (compact) 28.sp else 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val facts = listOf(item.text("subtitle"), progress?.text("position_label")?.let { "已观看 $it" }, item.text("year"), item.text("type_label"), item.text("runtime").takeIf { !compact && height > 450.dp },
                         item.text("rating").takeIf { it.isNotEmpty() }?.let { "IMDb $it" },
                         item.text("douban_rating").takeIf { it.isNotEmpty() }?.let { "豆瓣 $it" })
                         .filterNotNull().filter(String::isNotBlank).joinToString("  ·  ")
-                    Text(facts, Modifier.padding(top = 9.dp), color = Color.White, fontSize = 13.sp,
+                    Text(facts, Modifier.padding(top = 9.dp), color = Color.White, fontSize = if (wide) 13.sp else 12.sp, lineHeight = 17.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (height > 410.dp && item.text("overview").isNotBlank()) Text(item.text("overview"),
-                        Modifier.padding(top = 7.dp), color = Color.White.copy(.85f), fontSize = 14.sp,
-                        lineHeight = 21.sp, maxLines = if (height > 500.dp) 3 else 2,
+                        Modifier.padding(top = 7.dp), color = Color.White.copy(.85f), fontSize = if (wide) 14.sp else 12.sp,
+                        lineHeight = if (wide) 21.sp else 17.sp, maxLines = if (height > 500.dp) 3 else 2,
                         textAlign = TextAlign.Start, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val target = item.text("play_url")

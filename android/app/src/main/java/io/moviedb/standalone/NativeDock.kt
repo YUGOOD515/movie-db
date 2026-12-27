@@ -4,7 +4,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,7 +48,7 @@ private val symbols = mapOf(
     "/catalog" to "M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z",
     "/favorites" to "M5 21V5Q5 3 7 3H17Q19 3 19 5V21L12 16Z",
     "back" to "M15 4L7 12L15 20",
-    "menu" to "M4 6H20M4 12H20M4 18H20",
+    "menu" to "M4 12h.2M12 12h.2M20 12h.2",
     "close" to "M6 6L18 18M6 18L18 6",
     "check" to "M4 12L10 18L20 6",
     "search" to "M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5ZM16 16L21 21",
@@ -77,61 +84,78 @@ internal fun Glyph(name: String, tint: Color, modifier: Modifier = Modifier) {
         scale(size.width / 24f, pivot = Offset.Zero) {
             if (outline == null) listOf(4f, 12f, 20f).forEach { drawCircle(tint, 2f, Offset(it, 12f)) }
             else drawPath(outline, tint, style = if (name == "play") Fill else
-                Stroke(1.85f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                Stroke(if (name == "menu") 3.8f else 1.85f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }
 
-private val phoneTabs = listOf(HOME, "/catalog", "/favorites")
-private val tabletTabs = listOf(HOME, SOURCES, "/media", "/catalog", "/favorites")
+internal val mainTabs = listOf(HOME, SOURCES, "/media", "/catalog", "/favorites")
+internal val LocalListBottom = compositionLocalOf { 0.dp }
+internal val LocalOpenMenu = compositionLocalOf<(() -> Unit)?> { null }
+
+@Composable
+internal fun MenuButton(modifier: Modifier = Modifier, overImage: Boolean = false) {
+    val show = LocalOpenMenu.current ?: return
+    val ink = if (overImage) Color.White else MaterialTheme.colorScheme.onSurface
+    val surface = if (overImage) Color.Black.copy(.44f) else ink.copy(.08f)
+    Box(modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = show)
+        .semantics { contentDescription = "打开菜单" }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).background(surface, CircleShape)
+            .border(.7.dp, ink.copy(.12f), CircleShape), contentAlignment = Alignment.Center) {
+            Glyph("menu", ink, Modifier.size(20.dp))
+        }
+    }
+}
 
 @Composable
 internal fun NativeDock(
-    modifier: Modifier, path: String, wide: Boolean, compact: Boolean, light: Boolean,
-    toggle: () -> Unit, open: (String) -> Unit
+    path: String, wide: Boolean, light: Boolean, height: Dp, bottom: Dp,
+    backdrop: GraphicsLayer?, open: (String) -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val surface = if (light) Color(0xfffafafa) else Color(0xff232427)
-    val destinations = if (wide) tabletTabs else phoneTabs
-    val active = when {
-        path.startsWith("/title/") || path in listOf("/recent", "/unwatched", "/top") -> HOME
-        path.startsWith("/collection") -> "/favorites"
-        else -> path
-    }
-    val height = if (compact) 54.dp else 62.dp
-    val border = BorderStroke(1.dp, ink.copy(.09f))
-    Row(modifier.padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 9.dp)
-        .widthIn(max = if (wide) 668.dp else 438.dp).fillMaxWidth().height(height),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(onClick = toggle, modifier = Modifier.size(height).semantics {
-            contentDescription = "打开菜单"
-        }, color = if (active !in destinations) ink else surface, shape = CircleShape,
-            border = border, shadowElevation = 6.dp) {
-            Box(contentAlignment = Alignment.Center) {
-                Glyph("menu", if (active !in destinations) surface else ink, Modifier.size(23.dp))
-            }
+    val tint = if (light) Color(0xfff6f6f7) else Color(0xff28282b)
+    val active = if (path.startsWith("/collection/")) "/favorites" else path
+    val fontScale = LocalDensity.current.fontScale
+    val stacked = !wide || fontScale > 1.35f
+    val surface = Modifier.padding(bottom = bottom).padding(horizontal = if (wide) 24.dp else 20.dp)
+        .widthIn(max = if (wide) 568.dp else 420.dp).fillMaxWidth().height(height)
+        .shadow(9.dp, CircleShape).clip(CircleShape)
+    Box(surface) {
+        // Reuse the page display list. Only the area inside the capsule is blurred.
+        if (backdrop != null) {
+            Box(Modifier.matchParentSize().graphicsLayer {
+                val radius = 14.dp.toPx()
+                renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+            }.drawBehind {
+                translate((size.width - backdrop.size.width) / 2f,
+                    size.height + bottom.toPx() - backdrop.size.height) { drawLayer(backdrop) }
+            })
         }
-        Surface(Modifier.weight(1f).fillMaxHeight(), shape = CircleShape, color = surface,
-            border = border, shadowElevation = 6.dp) {
-            BoxWithConstraints(Modifier.padding(4.dp)) {
-                val stack = maxWidth < 308.dp
-                Row {
-                    destinations.forEach { tab ->
-                        val selected = active == tab
-                        val color = if (selected) ink else ink.copy(.74f)
-                        Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
-                            .background(if (selected) ink.copy(.13f) else Color.Transparent)
-                            .selectable(selected, role = Role.Tab, onClick = { open(tab) }), Alignment.Center) {
-                            if (stack) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Glyph(tab, color, Modifier.size(19.dp))
-                                Text(labels.getValue(tab), color = color, fontSize = 11.sp, lineHeight = 16.sp)
-                            } else Row(verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Glyph(tab, color)
-                                Text(labels.getValue(tab), color = color, fontSize = 15.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-                            }
+        Row(Modifier.fillMaxSize().background(tint.copy(if (backdrop == null) .94f else .70f))
+            .border(.8.dp, ink.copy(.17f), CircleShape).padding(4.dp).selectableGroup()) {
+            mainTabs.forEach { tab ->
+                val selected = active == tab
+                val color = ink.copy(if (selected) 1f else .87f)
+                val label = labels.getValue(tab)
+                val fill = if (selected) ink.copy(if (light) .10f else .16f) else Color.Transparent
+                Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(fill)
+                    .selectable(selected, role = Role.Tab) { open(tab) }
+                    .semantics { if (fontScale > 1.6f) contentDescription = label },
+                    contentAlignment = Alignment.Center) {
+                    if (fontScale > 1.6f) {
+                        Glyph(tab, color, Modifier.size(24.dp))
+                    } else if (stacked) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Glyph(tab, color, Modifier.size(23.dp))
+                            Text(label, color = color, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                         }
+                    } else Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Glyph(tab, color, Modifier.size(20.dp))
+                        Text(label, color = color, fontSize = 14.sp, maxLines = 1,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                     }
                 }
             }
@@ -141,12 +165,11 @@ internal fun NativeDock(
 
 @Composable
 internal fun LibraryMenu(
-    path: String, wide: Boolean, light: Boolean, collections: List<Pair<String, String>>,
+    path: String, light: Boolean, collections: List<Pair<String, String>>,
     close: () -> Unit, open: (String) -> Unit, toggleTheme: () -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val routes = listOf("/recent", "/unwatched", "/top") +
-        (if (wide) emptyList() else listOf(SOURCES, "/media")) + listOf("/tasks", "/settings", "theme")
+    val routes = listOf("/recent", "/unwatched", "/top", "/tasks", "/settings", "theme")
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.padding(16.dp).widthIn(max = 508.dp).fillMaxWidth().heightIn(max = 576.dp),
             shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {

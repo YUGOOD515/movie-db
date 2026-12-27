@@ -25,7 +25,7 @@ import org.json.JSONObject
 internal fun json(vararg values: Pair<String, Any>) = JSONObject(mapOf(*values))
 
 internal class Actions(val api: LocalService, private val scope: CoroutineScope,
-                       val open: (String) -> Unit, val toast: (String) -> Unit, val refresh: () -> Unit) {
+                       val open: (String) -> Unit, val back: () -> Unit, val toast: (String) -> Unit, val refresh: () -> Unit) {
     var busy by mutableStateOf(false)
     fun run(block: suspend () -> Unit) {
         if (busy) return
@@ -44,12 +44,12 @@ internal class Actions(val api: LocalService, private val scope: CoroutineScope,
 
 @Composable
 internal fun Management(path: String, service: LocalService, host: MainActivity,
-                        open: (String) -> Unit, toast: (String) -> Unit, changed: () -> Unit) {
+                        open: (String) -> Unit, back: () -> Unit, toast: (String) -> Unit, changed: () -> Unit) {
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var failure by remember { mutableStateOf(false) }
-    val actions = remember { Actions(service, scope, open, toast) { revision++; changed() } }
+    val actions = remember { Actions(service, scope, open, back, toast) { revision++; changed() } }
     LaunchedEffect(revision) {
         failure = false
         try {
@@ -91,10 +91,11 @@ internal fun Pane(title: String, back: (() -> Unit)? = null, content: LazyListSc
             if (back != null) IconButton(back, Modifier.semantics { contentDescription = "返回" }) {
                 Glyph("back", MaterialTheme.colorScheme.onSurface)
             }
-            Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp, maxLines = 2)
+            Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, maxLines = 2)
+            if (back == null) MenuButton()
         }
         key(title) {
-            LazyColumn(Modifier.widthIn(max = 890.dp).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
+            LazyColumn(Modifier.widthIn(max = 890.dp).fillMaxWidth(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, LocalListBottom.current + 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
         }
     }
@@ -192,7 +193,7 @@ private fun Preferences(page: JSONObject, actions: Actions) {
         Row(Modifier.widthIn(max = 1160.dp).fillMaxSize()) {
             if (wide || selected == null) {
                 Column(if (wide) Modifier.width(284.dp) else Modifier.fillMaxWidth()) {
-                    Pane("设置") {
+                    Pane("设置", actions.back) {
                         items(sections) { group ->
                             val id = group.text("id")
                             val ink = MaterialTheme.colorScheme.onSurface

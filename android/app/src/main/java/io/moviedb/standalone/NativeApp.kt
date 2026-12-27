@@ -6,6 +6,10 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.layout.*
@@ -15,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -26,17 +31,26 @@ import org.json.JSONObject
 internal const val HOME = "/"
 internal const val SOURCES = "/media/sources"
 internal const val SETUP = "/setup"
+private fun isTab(path: String) = path in mainTabs || path.startsWith("/collection/")
 private fun isLibrary(path: String) = path.startsWith("/collection/") ||
     path in listOf("/catalog", "/favorites", "/recent", "/unwatched", "/top")
 
 private class Navigation(start: String) {
     var current by mutableStateOf(start)
-    var from = HOME
+    private var from = HOME
+    private var menuSource = HOME
     fun open(path: String) {
         if (path.startsWith("/title/") && !current.startsWith("/title/")) from = current
+        if (isTab(current) && !isTab(path)) menuSource = current
         current = path
     }
-    fun back() = open(if (current.startsWith("/title/")) from else HOME)
+    fun back() {
+        current = when {
+            current.startsWith("/title/") -> from
+            isTab(current) -> HOME
+            else -> menuSource
+        }
+    }
 }
 
 internal suspend fun nativeCall(method: String, vararg args: Any) = withContext(Dispatchers.IO) {
@@ -135,14 +149,17 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
         surface = background, onSurface = foregroundColor, onPrimary = Color.White)
         else darkColorScheme(primary = Color.White, background = background, surface = background,
             onSurface = Color.White, onPrimary = Color.Black)
-    LaunchedEffect(light) {
+    val imageHeader = path.startsWith("/title/") || (path == HOME && ready && home?.optBoolean("empty_library") == false)
+    LaunchedEffect(light, imageHeader) {
         val window = host.window
         window.decorView.setBackgroundColor(background.toArgb())
         @Suppress("DEPRECATION")
-        window.navigationBarColor = background.toArgb()
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
         if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = light
+            isAppearanceLightStatusBars = light && !imageHeader
             isAppearanceLightNavigationBars = light
         }
     }
@@ -156,63 +173,91 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
         secondary = foregroundColor, onSecondary = background, surfaceTint = Color.Transparent
     )) {
         CompositionLocalProvider(LocalContentColor provides foregroundColor) {
-            BoxWithConstraints(Modifier.fillMaxSize().background(background)) {
-                val wide = maxWidth >= 760.dp && maxHeight >= 500.dp
+            val density = LocalDensity.current
+            val safe = WindowInsets.safeDrawing.asPaddingValues()
+            val keyboard = WindowInsets.ime.getBottom(density) > 0
+            val systemBottom = safe.calculateBottomPadding()
+            val top = safe.calculateTopPadding()
+            BoxWithConstraints(Modifier.fillMaxSize().background(background)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                val wide = maxWidth >= 600.dp
                 val short = maxHeight < 480.dp
-                val navigation = !setup && ready
+                val navigation = ready && isTab(path)
                 var menu by remember(navigation) { mutableStateOf(false) }
-                val bottom = if (!navigation) 0.dp else if (short) 62.dp else 80.dp
+                val dockHeight = if (wide || short) 56.dp else 62.dp
+                val dockBottom = maxOf(systemBottom, if (short) 6.dp else 20.dp)
+                val bottom = if (navigation && !keyboard) dockBottom + dockHeight else systemBottom
+                val layer = if (android.os.Build.VERSION.SDK_INT >= 31 && navigation && !keyboard)
+                    rememberGraphicsLayer() else null
+                val showMenu: (() -> Unit)? = if (navigation) ({ menu = true }) else null
                 val open: (String) -> Unit = { route ->
                     menu = false
                     if (route == HOME && path == HOME) scope.launch { scroll.animateScrollToItem(0) }
                     else pages.open(route)
                 }
-                BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = bottom)) {
-                    val contentWidth = maxWidth
-                    val contentHeight = maxHeight
-                    // Retain the measured home, including pager, rail positions and decoded artwork.
-                    // Unplaced children are neither drawn nor touch targets on the other tabs.
-                    val library = home
-                    if (ready && library != null && !library.optBoolean("empty_library") && !error) {
-                        Box(Modifier.layout { measurable, constraints ->
-                            val child = measurable.measure(constraints)
-                            layout(child.width, child.height) {
-                                if (pages.current == HOME) child.placeRelative(0, 0)
+                val contentWidth = maxWidth
+                val contentHeight = maxHeight
+                CompositionLocalProvider(LocalListBottom provides bottom, LocalOpenMenu provides showMenu) {
+                    Box(Modifier.fillMaxSize().drawWithContent {
+                        if (layer == null) drawContent() else {
+                            layer.record { this@drawWithContent.drawContent() }
+                            drawLayer(layer)
+                        }
+                    }.background(background)) {
+                        // Retain the measured home, including pager, rail positions and decoded artwork.
+                        // Unplaced children are neither drawn nor touch targets on the other tabs.
+                        val library = home
+                        if (ready && library != null && !library.optBoolean("empty_library") && !error) {
+                            Box(Modifier.layout { measurable, constraints ->
+                                val child = measurable.measure(constraints)
+                                layout(child.width, child.height) {
+                                    if (pages.current == HOME) child.placeRelative(0, 0)
+                                }
+                            }) {
+                                LibraryHome(library, scroll, contentWidth,
+                                    contentHeight, bottom, foreground && path == HOME && !menu && !playing, open, play)
                             }
-                        }) {
-                            LibraryHome(library, scroll, contentWidth,
-                                contentHeight, 0.dp, foreground && path == HOME && !menu && !playing, open, play)
                         }
-                    }
-                    if (path == HOME) {
-                        when {
-                            error -> Button({ refreshing++ }, Modifier.align(Alignment.Center)) { Text("读取失败，重试") }
-                            home == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                            !ready || home!!.optBoolean("empty_library") -> Welcome(ready, short) {
-                                pages.open(if (ready) SOURCES else SETUP)
+                        if (path == HOME) {
+                            when {
+                                error -> Button({ refreshing++ }, Modifier.align(Alignment.Center)) { Text("读取失败，重试") }
+                                home == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                                !ready || home!!.optBoolean("empty_library") -> Welcome(ready, short) {
+                                    pages.open(if (ready) SOURCES else SETUP)
+                                }
+                                else -> Unit
                             }
-                            else -> Unit
+                            if (tasks > 0 && ready) {
+                                Button({ pages.open("/tasks") },
+                                    Modifier.align(Alignment.TopCenter).padding(top = top + 8.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White)
+                                ) { Text("$tasks 项任务  ›") }
+                            }
+                        } else if (path.startsWith("/title/")) {
+                            // Reopening a title must resolve the latest watched episode, not a stale selection.
+                            key(path) { LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast) }
+                        } else Box(Modifier.fillMaxSize().padding(top = top)) {
+                            libraryState.SaveableStateProvider(path) {
+                                if (isLibrary(path)) LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast)
+                                else Management(path, service, host, open, pages::back, toast) { refreshing++ }
+                            }
                         }
-                        if (tasks > 0 && ready) {
-                            Button({ pages.open("/tasks") },
-                                Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White)
-                            ) { Text("$tasks 项任务  ›") }
-                        }
-                    } else if (path.startsWith("/title/")) {
-                        // Reopening a title must resolve the latest watched episode, not a stale selection.
-                        key(path) { LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast) }
-                    } else libraryState.SaveableStateProvider(path) {
-                        if (isLibrary(path)) LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast)
-                        else Management(path, service, host, open, toast) { refreshing++ }
                     }
                 }
+                // System icons stay readable over artwork even while the list scrolls.
+                if (imageHeader) {
+                    Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(top + 28.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(.48f), Color.Transparent))))
+                }
+                if (systemBottom > 0.dp && !keyboard) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(systemBottom + 8.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, background.copy(.8f)))))
+                }
                 if (playing) CircularProgressIndicator(Modifier.align(Alignment.Center))
-                AnimatedVisibility(navigation && !menu,
+                AnimatedVisibility(navigation && !menu && !keyboard,
                     modifier = Modifier.align(Alignment.BottomCenter),
                     enter = fadeIn(tween(180)), exit = fadeOut(tween(100))) {
-                    NativeDock(Modifier,
-                        if (path.startsWith("/title/")) pages.from else path, wide, short, light, { menu = true }, open)
+                    NativeDock(path, wide, light, dockHeight, dockBottom, layer, open)
                 }
                 if (menu) {
                     val collections = remember(home) {
@@ -223,7 +268,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                             }
                         }.orEmpty()
                     }
-                    LibraryMenu(path, wide, light, collections, { menu = false }, open) {
+                    LibraryMenu(path, light, collections, { menu = false }, open) {
                         light = !light
                         val value = light
                         scope.launch { runCatching { nativeCall("set_theme", value) }.onFailure { toast("外观未能保存") } }

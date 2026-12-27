@@ -51,6 +51,7 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
     fun resetScroll() { scope.launch { grid.scrollToItem(0) } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 740.dp
+        val showCount = maxWidth >= 360.dp
         val gap = if (wide) 20.dp else 12.dp
         val margin = if (wide) 26.dp else 16.dp
         val columns = when {
@@ -60,7 +61,7 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
             else -> 1
         }
         LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,
-            contentPadding = PaddingValues(margin, 16.dp),
+            contentPadding = PaddingValues(margin, 8.dp, margin, LocalListBottom.current + 16.dp),
             horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 @Composable fun search(modifier: Modifier) {
@@ -75,11 +76,12 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("个性化", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Muted("${results.size} 部作品")
+                        Text("个性化", fontSize = if (wide) 26.sp else 21.sp, fontWeight = FontWeight.Bold)
+                        if (showCount) Muted("${results.size} 部作品")
                         Spacer(Modifier.weight(1f))
                         if (wide) search(Modifier.width(330.dp))
                         TextButton({ actions.post("/manager/ratings/refresh") { actions.open("/tasks") } }) { Text("刷新评分") }
+                        MenuButton()
                     }
                     if (!wide) search(Modifier.fillMaxWidth())
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -102,7 +104,7 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
                 }) {
                     ArtworkPair(entry.text("backdrop_path"), entry.text("logo_path"), entry.text("poster_path"))
                     Row(Modifier.padding(top = 9.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(entry.text("name"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
+                        Text(entry.text("name"), Modifier.weight(1f), fontSize = if (wide) 15.sp else 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Glyph("pencil", ink.copy(.6f), Modifier.size(16.dp))
                     }
@@ -292,7 +294,7 @@ internal fun TaskList(page: JSONObject, actions: Actions) {
     val tasks = page.rows("tasks")
     val states = mapOf("running" to "进行中", "queued" to "排队中", "waiting" to "等待中",
         "failed" to "失败", "partial" to "部分完成", "complete" to "已完成", "cancelled" to "已取消")
-    Pane("任务中心") {
+    Pane("任务中心", actions.back) {
         if (tasks.isEmpty()) item { Muted("当前没有任务") }
         items(tasks) { task ->
             Block(task.text("name")) {

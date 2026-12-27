@@ -52,7 +52,7 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
             failed -> Button({ retry++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
             page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             detail -> key(page.text("media_id")) { TitlePage(page, play, toast, back) }
-            else -> PosterLibrary(page, path, { filters = it }, open)
+            else -> PosterLibrary(page, path, { filters = it }, open, back)
         }
         if (failed || (detail && page == null)) DetailBack(back)
     }
@@ -61,13 +61,14 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
 @Composable
 internal fun DetailBack(back: () -> Unit) {
     Surface(onClick = back, shape = CircleShape, color = Color.Black.copy(.56f),
-        modifier = Modifier.padding(14.dp).size(48.dp).semantics { contentDescription = "返回" }) {
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+            .padding(horizontal = 16.dp, vertical = 10.dp).size(44.dp).semantics { contentDescription = "返回" }) {
         Box(contentAlignment = Alignment.Center) { Glyph("back", Color.White) }
     }
 }
 
 @Composable
-private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Unit, open: (String) -> Unit) {
+private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Unit, open: (String) -> Unit, back: () -> Unit) {
     val cards = remember(page) { page.rows("items") }
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -76,72 +77,99 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
     val filters = page.optJSONObject("filters")
     var search by rememberSaveable { mutableStateOf("") }
     val results = remember(search, cards) { cards.filter { it.text("title").contains(search.trim(), true) } }
-    LazyVerticalGrid(GridCells.Adaptive(142.dp), Modifier.fillMaxSize(), state = grid,
-        contentPadding = PaddingValues(18.dp), horizontalArrangement = Arrangement.spacedBy(15.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(page.text("title"), Modifier.weight(1f), fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                    Text("${results.size} 部作品", color = ink.copy(.62f))
-                }
-                if (options != null && filters != null) {
-                    OutlinedTextField(search, { search = it; scope.launch { grid.scrollToItem(0) } },
-                        Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text("搜索片名") })
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val choices = linkedMapOf("type" to listOf("movie","series"), "genre" to options.strings("genres"),
-                            "year" to options.strings("years"), "rating" to (9 downTo 1).map { it.toString() },
-                            "language" to options.strings("languages"), "sort" to listOf("rating","year","name"))
-                        val labels = listOf("全部类型","类别","年份","最低评分","语言","最近添加")
-                        val names = mapOf("movie" to "电影", "series" to "剧集", "rating" to "评分排序",
-                            "year" to "年份排序", "name" to "片名排序")
-                        choices.keys.forEachIndexed { index, key ->
-                            val value = filters.text(key).removeSuffix(".0").takeUnless { it in listOf("all","added") }.orEmpty()
-                            Box {
-                                var show by remember { mutableStateOf(false) }
-                                fun label(v: String) = names[v] ?: v.ifEmpty { labels[index] }
-                                FilterChip(value.isNotEmpty(), { show = true }, { Text(label(value) + "  ▾") }, shape = CircleShape)
-                                DropdownMenu(show, { show = false }) {
-                                    (listOf("") + choices.getValue(key)).forEach { option ->
-                                        DropdownMenuItem({ Text(label(option)) }, onClick = {
-                                            show = false
-                                            val builder = Uri.Builder()
-                                            choices.keys.forEach { field ->
-                                                val v = if (field == key) option else filters.text(field)
-                                                if (v.isNotBlank()) builder.appendQueryParameter(field, v)
-                                            }
-                                            change(builder.build().toString())
-                                            scope.launch { grid.scrollToItem(0) }
-                                        })
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val phone = maxWidth < 600.dp
+        val edge = if (phone) 20.dp else 26.dp
+        val gap = if (phone) 12.dp else 18.dp
+        val columns = if (phone) GridCells.Fixed(if (maxWidth < 324.dp) 2 else 3) else GridCells.Adaptive(134.dp)
+        val secondary = LocalOpenMenu.current == null
+        LazyVerticalGrid(columns, Modifier.fillMaxSize(), state = grid,
+            contentPadding = PaddingValues(edge, 8.dp, edge, LocalListBottom.current + 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (phone) 16.dp else 20.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (secondary) {
+                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                            IconButton(back, Modifier.align(Alignment.CenterStart).semantics { contentDescription = "返回" },
+                                colors = IconButtonDefaults.iconButtonColors(containerColor = ink.copy(.09f))) {
+                                Glyph("back", ink)
+                            }
+                            Text(page.text("title"), Modifier.padding(horizontal = 72.dp), fontSize = if (phone) 17.sp else 21.sp,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${results.size} 部", Modifier.align(Alignment.CenterEnd), color = ink.copy(.62f), fontSize = 13.sp)
+                        }
+                    } else Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(page.text("title"), Modifier.weight(1f), fontSize = if (phone) 21.sp else 26.sp,
+                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${results.size} 部作品", color = ink.copy(.62f), fontSize = 13.sp)
+                        MenuButton(Modifier.padding(start = 10.dp))
+                    }
+                    if (options != null && filters != null) {
+                        OutlinedTextField(search, { search = it; scope.launch { grid.scrollToItem(0) } },
+                            Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text("搜索片名") })
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val choices = linkedMapOf("type" to listOf("movie","series"), "genre" to options.strings("genres"),
+                                "year" to options.strings("years"), "rating" to (9 downTo 1).map { it.toString() },
+                                "language" to options.strings("languages"), "sort" to listOf("rating","year","name"))
+                            val labels = listOf("全部类型","类别","年份","最低评分","语言","最近添加")
+                            val names = mapOf("movie" to "电影", "series" to "剧集", "rating" to "评分排序",
+                                "year" to "年份排序", "name" to "片名排序")
+                            choices.keys.forEachIndexed { index, key ->
+                                val value = filters.text(key).removeSuffix(".0").takeUnless { it in listOf("all","added") }.orEmpty()
+                                Box {
+                                    var show by remember { mutableStateOf(false) }
+                                    fun label(v: String) = names[v] ?: v.ifEmpty { labels[index] }
+                                    FilterChip(value.isNotEmpty(), { show = true }, { Text(label(value) + "  ▾") }, shape = CircleShape)
+                                    DropdownMenu(show, { show = false }) {
+                                        (listOf("") + choices.getValue(key)).forEach { option ->
+                                            DropdownMenuItem({ Text(label(option)) }, onClick = {
+                                                show = false
+                                                val builder = Uri.Builder()
+                                                choices.keys.forEach { field ->
+                                                    val v = if (field == key) option else filters.text(field)
+                                                    if (v.isNotBlank()) builder.appendQueryParameter(field, v)
+                                                }
+                                                change(builder.build().toString())
+                                                scope.launch { grid.scrollToItem(0) }
+                                            })
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                if (page.has("collections")) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(path == "/favorites", { open("/favorites") }, { Text("全部收藏") }, shape = CircleShape)
-                        page.rows("collections").forEach { folder ->
-                            val url = "/collection/" + folder.text("collection_id")
-                            FilterChip(path == url, { open(url) }, { Text(folder.text("name")) }, shape = CircleShape)
+                    if (page.has("collections")) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(path == "/favorites", { open("/favorites") }, { Text("全部收藏") }, shape = CircleShape)
+                            page.rows("collections").forEach { folder ->
+                                val url = "/collection/" + folder.text("collection_id")
+                                FilterChip(path == url, { open(url) }, { Text(folder.text("name")) }, shape = CircleShape)
+                            }
                         }
                     }
+                    if (results.isEmpty()) Text("没有符合条件的作品", color = ink.copy(.62f))
                 }
-                if (results.isEmpty()) Text("没有符合条件的作品", color = ink.copy(.62f))
             }
-        }
-        items(results) { item ->
-            Column(Modifier.clip(RoundedCornerShape(14.dp)).clickable { open(item.text("detail_url")) }) {
-                Box(Modifier.fillMaxWidth().aspectRatio(2f/3).clip(RoundedCornerShape(14.dp)).background(ink.copy(.08f)),
-                    contentAlignment = Alignment.Center) {
-                    Glyph(HOME, ink.copy(.3f))
-                    Artwork(item.text("poster"), Modifier.fillMaxSize())
+            items(results) { item ->
+                Column(Modifier.clickable { open(item.text("detail_url")) }) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(2f/3).clip(RoundedCornerShape(if (phone) 12.dp else 14.dp)).background(ink.copy(.08f)),
+                        contentAlignment = Alignment.Center) {
+                        Glyph(HOME, ink.copy(.3f))
+                        Artwork(item.text("poster"), Modifier.fillMaxSize())
+                        val rating = item.text("rating")
+                        if (rating.isNotBlank()) {
+                            Text(rating, Modifier.align(Alignment.BottomEnd)
+                                .background(Color.Black.copy(.64f), RoundedCornerShape(topStart = 10.dp))
+                                .padding(horizontal = 7.dp, vertical = 3.dp).semantics { contentDescription = "IMDb $rating" },
+                                color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Text(item.text("title"), Modifier.padding(top = 7.dp), fontWeight = FontWeight.SemiBold,
+                        fontSize = if (phone) 13.sp else 15.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOf(item.text("type_label"), item.text("year")).filter(String::isNotBlank).joinToString(" · "),
+                        fontSize = 12.sp, lineHeight = 17.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink.copy(.66f))
                 }
-                Text(item.text("title"), Modifier.padding(top = 9.dp), fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOf(item.text("year"), item.text("rating").let { if (it.isEmpty()) "" else "★ $it" })
-                    .filter { it.isNotBlank() }.joinToString("  ·  "), fontSize = 13.sp, color = ink.copy(.66f))
             }
         }
     }

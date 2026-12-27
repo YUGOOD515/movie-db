@@ -56,7 +56,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 620.dp
-        val edge = if (wide && maxHeight >= 360.dp) 32.dp else 18.dp
+        val edge = if (wide && maxHeight >= 360.dp) 32.dp else 16.dp
         val short = maxHeight < 360.dp
         val hero = when {
             short -> maxHeight.coerceAtLeast(248.dp)
@@ -66,7 +66,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
         val ratings = remember(media) { media.rows("ratings") }
         val episodeCount = seasons.sumOf { it.optInt("episode_count") }
         val image = media.text("hero_image").ifEmpty { media.text("poster_path") }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 36.dp),
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalListBottom.current + 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
                 Box(Modifier.fillMaxWidth().heightIn(min = hero).background(Color.Black)) {
@@ -76,14 +76,15 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                         listOf(Color.Black.copy(if (wide) .6f else .28f), Color.Transparent))))
                     DetailBack(back)
-                    Column(Modifier.align(Alignment.BottomStart).padding(horizontal = edge)
-                        .padding(top = 62.dp, bottom = if (short) 12.dp else edge).widthIn(max = 570.dp),
+                    Column(Modifier.align(if (wide) Alignment.BottomStart else Alignment.BottomCenter).padding(horizontal = edge)
+                        .padding(top = 62.dp + WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bottom = if (short) 12.dp else edge).widthIn(max = 570.dp),
+                        horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 10.dp)) {
                         val logo = media.text("logo_path")
                         if (logo.isNotBlank()) {
-                            Box(Modifier.widthIn(max = 340.dp).fillMaxWidth(.9f).height(if (short) 55.dp else if (wide) 100.dp else 62.dp)
+                            Box(Modifier.widthIn(max = 340.dp).fillMaxWidth(if (wide) .9f else .76f).height(if (short) 55.dp else if (wide) 100.dp else 76.dp)
                                 .semantics { contentDescription = media.text("name") }) {
-                                Artwork(logo, Modifier.fillMaxSize(), logo = true, align = Alignment.CenterStart)
+                                Artwork(logo, Modifier.fillMaxSize(), logo = true, align = if (wide) Alignment.CenterStart else Alignment.Center)
                             }
                         } else Text(media.text("name"), color = Color.White, fontSize = if (wide) 38.sp else 30.sp,
                             lineHeight = 42.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -96,17 +97,18 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                             }
                         }
                         Text(facts.filter(String::isNotBlank).joinToString("   ·   "), color = Color.White.copy(.94f),
-                            fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+                            fontSize = if (wide) 15.sp else 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
                         if (ratings.isNotEmpty()) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(if (wide) 13.dp else 8.dp),
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(if (wide) 13.dp else 8.dp, if (wide) Alignment.Start else Alignment.CenterHorizontally),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 ratings.forEach { rating -> RatingBadge(rating, compact = !wide) }
                             }
                         }
                         val target = playable.text("play_url")
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.widthIn(max = if (wide) 370.dp else 310.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button({ play(target) }, enabled = target.isNotBlank(),
-                                modifier = Modifier.widthIn(max = 246.dp).weight(1f, fill = false).height(52.dp),
+                                modifier = Modifier.widthIn(max = 246.dp).weight(1f, fill = !wide).height(48.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
                                 Glyph("play", Color.Black, Modifier.size(18.dp))
                                 Spacer(Modifier.width(9.dp))
@@ -121,7 +123,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                                     finally { saving = false }
                                 }
                             }, enabled = !saving, color = if (saved) Color.White else Color.White.copy(.22f), shape = CircleShape,
-                                modifier = Modifier.size(52.dp).semantics { contentDescription = if (saved) "取消收藏" else "加入收藏" }) {
+                                modifier = Modifier.size(48.dp).semantics { contentDescription = if (saved) "取消收藏" else "加入收藏" }) {
                                 Box(contentAlignment = Alignment.Center) { Glyph("/favorites", if (saved) Color.Black else Color.White) }
                             }
                         }
@@ -143,7 +145,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                 item {
                     key(seasonNumber, initialId) {
                         val rail = rememberLazyListState(episodes.indexOf(current).coerceAtLeast(0))
-                        val cardWidth = if (wide) 224.dp else 184.dp
+                        val cardWidth = if (wide) 224.dp else 162.dp
                         val centerOffset = with(androidx.compose.ui.platform.LocalDensity.current) {
                             ((maxWidth - cardWidth) / 2 - edge).roundToPx().coerceAtLeast(0)
                         }
@@ -214,12 +216,12 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         items(cast) { person ->
-                            Column(Modifier.width(100.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(Modifier.size(86.dp).clip(CircleShape).background(ink.copy(.1f)), Alignment.Center) {
+                            Column(Modifier.width(if (wide) 100.dp else 76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(if (wide) 86.dp else 74.dp).clip(RoundedCornerShape(15.dp)).background(ink.copy(.1f)), Alignment.Center) {
                                     Text(person.text("name").take(1), color = ink.copy(.45f))
                                     Artwork(person.text("image"), Modifier.fillMaxSize())
                                 }
-                                Text(person.text("name"), Modifier.padding(top = 8.dp), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(person.text("name"), Modifier.padding(top = 8.dp), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(person.text("character"), color = ink.copy(.62f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -296,7 +298,7 @@ private fun Rating(rating: JSONObject, external: (String) -> Unit, toast: (Strin
 private fun Synopsis(text: String) {
     var expanded by remember(text) { mutableStateOf(false) }
     var overflow by remember(text) { mutableStateOf(false) }
-    Text(text, Modifier.clickable(enabled = overflow || expanded) { expanded = !expanded }, lineHeight = 25.sp,
+    Text(text, Modifier.clickable(enabled = overflow || expanded) { expanded = !expanded }, fontSize = 14.sp, lineHeight = 21.sp,
         maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
         onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
     if (overflow || expanded) TextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "展开简介") }
