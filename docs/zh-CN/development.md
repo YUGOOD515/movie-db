@@ -141,7 +141,7 @@ uv run python packaging/build_macos.py [--arch arm64|x86_64] [--ffprobe-dir <目
 
 `.github/workflows/windows-package.yml`（“安装包（Windows / macOS / Android）”）在推送到 `main`、`release/**`、`feat/**`、`perf/**` 且改动了程序文件时运行：编译并校验精简版 ffprobe，构建 Windows 安装包与免安装 zip、两种架构的 macOS .dmg，用内置 mpv 播放全部测试小样，并测试安装、免安装版数据位置、旧版数据迁移与 .dmg 签名。各分支的构建产物在运行记录底部的 Artifacts 下载（需登录 GitHub）。
 
-Android 构建使用 JDK 21 和 Python 3.13。Gradle 按工程配置补装 SDK 平台。工作流校验两个 APK 的签名后，将普通版和原生预览版保存到 `Android-APK`，保留 14 天。每次运行使用临时开发签名，通常无法覆盖安装其他批次或本地签名的版本。两个包都不随 Release 发布。详见 [Android 构建说明](../../android/README.md)。
+Android 构建使用 JDK 21 和 Python 3.13。普通版与原生预览版关闭调试，版本号取自 `pyproject.toml`，版本码为主版本 × 1000000 + 次版本 × 1000 + 修订号。主线在独立任务中通过仅允许 main 的 `android-signing` 环境签名。环境密钥 `ANDROID_KEYSTORE_BASE64` 保存别名为 moviedb 的 PKCS12 密钥库，`ANDROID_STORE_PASSWORD` 保存密码。证书指纹不符或缺少密钥时阻止发布。两个 APK 进入 `MovieDB-Android` 和新版 Release。分支构建使用临时签名，产物为 `Android-test`。
 
 推送到 `main` 时，如果还没有 `v<pyproject.toml 版本号>` 的 Release，就自动创建并上传安装包，发行说明取 [CHANGELOG.md](../../CHANGELOG.md) 中 `## v<版本号>` 的段落。
 

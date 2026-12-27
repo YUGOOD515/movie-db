@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-为网盘里的影视资源打造的本地媒体库。MovieDB 内置只读网盘层，直接列出文件并获取播放内容，从 TMDB 补全海报、演员与简介，汇总多平台评分，自动识别杂乱的资源名（可选 AI 辅助），并用本机播放器播放、记录进度。支持 Windows 与 macOS，以桌面应用 + 网页界面的形式运行。
+为网盘里的影视资源打造的本地媒体库。MovieDB 内置只读网盘层，直接列出文件并获取播放内容，从 TMDB 补全海报、演员与简介，汇总多平台评分，自动识别杂乱的资源名（可选 AI 辅助），并用本机播放器播放、记录进度。支持 Windows、macOS 和 Android。桌面版提供网页界面，Android 版可独立运行。
 
 ![首页：最新入库轮播](docs/images/home-dark.webp)
 
@@ -36,6 +36,10 @@
 ## 安装
 
 在 [Releases](https://github.com/YUGOOD515/movie-db/releases) 下载最新版本。
+
+### Android
+
+Android 9 及以上，支持 arm64-v8a 和 x86_64。下载 `MovieDB-<版本>-Android.apk`，在手机或平板上打开安装。带 `-NativePreview` 的 APK 提供原生首页和导航，可与普通版并存，数据各自独立。更新时选择相同版本直接覆盖安装。若旧测试包签名冲突，请勿卸载，以免丢失数据。详见 [Android 使用说明](android/README.md)。
 
 ### Windows
 

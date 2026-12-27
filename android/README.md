@@ -1,9 +1,12 @@
 # MovieDB Android 独立模式验证
 
-三个 APK 均为开发签名，面向 Android 9 及以上的 arm64-v8a 和 x86_64 设备，包名和数据目录互相独立。实际验证使用 Android 15 x86_64 模拟器。普通调试包仅适合受信任的测试设备。
+GitHub Releases 同时提供普通版和原生预览版，两者均关闭调试并使用固定签名。升级时请覆盖安装对应的 APK。早期云端临时签名包无法直接升级，若出现冲突请勿卸载，以免清除数据。
+
+以下为本地开发构建，面向 Android 9 及以上的 arm64-v8a 和 x86_64 设备，普通版、原生预览版和测试版的数据互相独立。实际验证使用 Android 15 x86_64 模拟器。普通调试包仅适合受信任的测试设备。
 
 | 构建 | 包名 | 启动行为 |
 | --- | --- | --- |
+| release | `io.moviedb.standalone` | 正式普通版，复用普通调试版的包名，构建后需签名 |
 | smoke | `io.moviedb.standalone.smoke` | 自动校验后显示两段可播放的测试片。不需要电脑服务、网盘账号或 TMDB 密钥 |
 | debug | `io.moviedb.standalone` | 正常首次使用向导。自行添加网盘，未内置 TMDB 密钥时需自行填写 |
 | nativePreview | `io.moviedb.standalone.preview` | MovieDB 原生。首次启动为空库，点「添加片源」进入向导。与 debug 可以并存，两个版本不共享登录信息、媒体库和播放进度 |
