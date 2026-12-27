@@ -99,8 +99,10 @@ def run(origin, token):
     check(requests.get(origin + "/", timeout=10).status_code == 403, "本机访问鉴权")
     session = requests.Session()
     session.cookies.set("moviedb", token)
-    for route in ("/", "/catalog", "/static/style.css", "/media/sources"):
-        session.get(origin + route, timeout=15).raise_for_status()
+    for route in ("/settings/state", "/manager/tasks", "/manager/discovery"):
+        response = session.get(origin + route, timeout=15)
+        response.raise_for_status()
+        check(isinstance(response.json(), dict), route)
     print("MovieDB CHECK backend OK", flush=True)
     mount = "测试网盘"
     endpoint = origin + "/manager/drives/save"
@@ -142,6 +144,18 @@ def run(origin, token):
             check(data.status_code == 206 and data.content == file.read(4096), "Range")
         print(f"MovieDB CHECK {height}p WebDAV/probe/SQLite/Range OK, "
               f"bps={row['bit_rate']}, progress={row['position_ms']}", flush=True)
+    import json
+    import native_library
+
+    catalog = json.loads(native_library.browse("/catalog?type=movie"))
+    ids = {item["title_id"] for item in catalog["items"]}
+    for height in SAMPLES:
+        title = f"tt900{height}"
+        check(title in ids, "原生分类")
+        detail = json.loads(native_library.browse(f"/title/{title}"))
+        check(detail["versions"] and detail["play_url"].startswith("/play/"), "原生详情")
+    check(json.loads(native_library.management("/media/sources"))["drives"], "原生片源")
+    print("MovieDB CHECK native catalog/detail/sources OK", flush=True)
     return "/"
 
 

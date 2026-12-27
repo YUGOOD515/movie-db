@@ -17,7 +17,9 @@ def local_builtin():
         if key.strip() != "moviedb.tmdbBuiltinModule":
             continue
         try:
-            module = ast.parse(Path(value.strip()).read_text(encoding="utf-8-sig"))
+            # Android properties escape the drive separator in Windows paths.
+            path = value.strip().replace(r"\:", ":").replace("\\\\", "\\")
+            module = ast.parse(Path(path).read_text(encoding="utf-8-sig"))
         except (OSError, SyntaxError, ValueError):
             raise SystemExit("无法读取指定的桌面内置 TMDB 模块。") from None
         for node in module.body:

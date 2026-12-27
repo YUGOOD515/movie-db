@@ -38,11 +38,13 @@ private val symbols = mapOf(
     "/media" to "M13 21C8 22 2 18 2 12C2 6 7 2 12 2C18 2 22 6 22 11C22 15 19 16 16 16H14Q12 16 13 18Q15 21 13 21ZM7 12H7.5M9 7.8H9.5M14 7H14.5M17 11H17.5",
     "/catalog" to "M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z",
     "/favorites" to "M5 21V5Q5 3 7 3H17Q19 3 19 5V21L12 16Z",
+    "back" to "M15 4L7 12L15 20",
     "sidebar" to "M5 3H19Q22 3 22 6V18Q22 21 19 21H5Q2 21 2 18V6Q2 3 5 3ZM9 3V21M5 8H6M5 12H6",
     "/recent" to "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 7V12L16 14",
     "/unwatched" to "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM10 8L16 12L10 16Z",
     "/top" to "M12 2L15 8L22 9L17 14L18 21L12 18L6 21L7 14L2 9L9 8Z",
     "/settings" to "M3 7H6M12 7H21M3 17H12M18 17H21M12 7A3 3 0 1 1 6 7A3 3 0 1 1 12 7M18 17A3 3 0 1 1 12 17A3 3 0 1 1 18 17",
+    "/tasks" to "M4 6L6 8L10 4M13 6H21M4 14L6 16L10 12M13 14H21M4 21H21",
     "theme" to "M22 12A10 10 0 1 1 12 2Q8 16 22 12Z",
     "folder" to "M2 6Q2 4 4 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18Z",
     "play" to "M6 3L21 12L6 21Z",
@@ -50,9 +52,9 @@ private val symbols = mapOf(
 )
 
 @Composable
-internal fun Glyph(name: String, tint: Color, modifier: Modifier = Modifier.size(21.dp)) {
+internal fun Glyph(name: String, tint: Color, modifier: Modifier = Modifier) {
     val outline = remember(name) { symbols[name]?.let { PathParser().parsePathString(it).toPath() } }
-    Canvas(modifier) {
+    Canvas(modifier.size(21.dp)) {
         scale(size.width / 24f, pivot = Offset.Zero) {
             if (outline == null) listOf(4f, 12f, 20f).forEach { drawCircle(tint, 2f, Offset(it, 12f)) }
             else drawPath(outline, tint, style = if (name == "play") Fill else
@@ -157,6 +159,7 @@ internal fun LibrarySidebar(
                 section("管理")
                 entry(SOURCES)
                 entry("/media")
+                entry("/tasks", "任务中心")
                 entry("/settings")
                 if (collections.isNotEmpty()) {
                     section("收藏夹")

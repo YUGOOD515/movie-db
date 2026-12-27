@@ -39,7 +39,7 @@
 
 ### Android
 
-Android 9 及以上，支持 arm64-v8a 和 x86_64。下载 `MovieDB-<版本>-Android.apk`，在手机或平板上打开安装。带 `-NativePreview` 的 APK 提供原生首页和导航，可与普通版并存，数据各自独立。更新时选择相同版本直接覆盖安装。若旧测试包签名冲突，请勿卸载，以免丢失数据。详见 [Android 使用说明](android/README.md)。
+Android 9 及以上，支持 arm64-v8a 和 x86_64。下载 `MovieDB-<版本>-Android.apk`，在手机或平板上打开安装。带 `-NativePreview` 的 APK 可与普通版并存，媒体库和登录信息各自独立。本分支构建的两个版本均使用全原生界面。更新时选择相同版本直接覆盖安装。若旧测试包签名冲突，请勿卸载，以免丢失数据。详见 [Android 使用说明](android/README.md)。
 
 ### Windows
 

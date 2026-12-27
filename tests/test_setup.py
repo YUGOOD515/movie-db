@@ -342,7 +342,8 @@ def test_android_builtin_priority_and_reset(tmp_path, monkeypatch):
     desktop = tmp_path / "tmdb_builtin.py"
     desktop.write_text('TOKEN = "desktop"\nraise RuntimeError()\n', encoding="utf-8")
     properties = tmp_path / "local.properties"
-    properties.write_text(f"moviedb.tmdbBuiltinModule={desktop}\n", encoding="utf-8")
+    escaped_path = desktop.as_posix().replace(":", r"\:")
+    properties.write_text(f"moviedb.tmdbBuiltinModule={escaped_path}\n", encoding="utf-8")
     monkeypatch.setenv("TMDB_BUILTIN_TOKEN", "distribution")
     build_builtin.main(output)
     assert "distribution" in module.read_text(encoding="utf-8")

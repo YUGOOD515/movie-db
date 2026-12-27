@@ -10,16 +10,19 @@ GitHub Releases 同时提供普通版和原生预览版，两者均关闭调试�
 | smoke | `io.moviedb.standalone.smoke` | 自动校验后显示两段可播放的测试片。不需要电脑服务、网盘账号或 TMDB 密钥 |
 | debug | `io.moviedb.standalone` | 正常首次使用向导。自行添加网盘，未内置 TMDB 密钥时需自行填写 |
 | nativePreview | `io.moviedb.standalone.preview` | MovieDB 原生。首次启动为空库，点「添加片源」进入向导。与 debug 可以并存，两个版本不共享登录信息、媒体库和播放进度 |
+| libraryTest | `io.moviedb.standalone.librarytest` | MovieDB 片库测试。独立调试包，不附带密钥、测试视频或个人片库，可在私有目录放置片库副本 |
 
-## 原生界面预览
+## 原生界面
 
 在 `android/` 下用 `./gradlew :app:assembleNativePreview` 构建，安装 `app/build/outputs/apk/nativePreview/app-nativePreview.apk`。此版本关闭调试，仍使用本地开发签名。更新时用同一签名和包名覆盖安装。
 
-普通版、原生预览版和测试版复用原生首页、导航和播放器。首页通过 Chaquopy 在后台调用 `native_library.py`，与网页共用查询、展示数据和续播选择规则。源数据、个性化、分类、收藏和详情仍由应用内的 WebView 显示。常用栏目在首次访问后保留页面状态，进程退出后重新加载。平板侧栏可收起为顶部标签栏，手机使用底部标签栏和侧栏抽屉。首次进入空库时点「添加片源」进入向导。
+本分支各版本共用原生界面。手机与平板从底部进入媒体库、分类和收藏，点左侧按钮打开悬浮侧栏。侧栏提供最近添加、未观看、最受好评、源数据、个性化、任务中心和设置。详情页支持选择季集、切换媒体版本、收藏和续播。阅览已关联文件时可以打开对应作品，返回后继续查看文件。
+
+构建真实片库测试包使用 `:app:assembleLibraryTest`，产物为 `app/build/outputs/apk/libraryTest/app-libraryTest.apk`。仅在独立测试包中使用一致性快照 `files/library/library.db` 和对应的 `files/library/static/images/`。不要复制 `local.db`、`.env`、登录凭据和流签名密钥。片库快照支持离线浏览，播放原文件仍需在设备中连接相应网盘。后续用相同签名的 APK 覆盖安装即可保留测试库。
 
 ## 网盘登录
 
-在首次引导或“源数据”中添加网盘。账号密码和手动凭据沿用已有表单。Android 10 及以上可以主动将登录码保存至相册，Android 9 请截图。在网盘 App 的扫一扫中选取图片并确认，再切回 MovieDB。部分服务只接受摄像头扫码，这时可用另一台设备或选择其他登录方式。二维码会保存在相册中，请勿分享，用完及时删除。过期或应用进程被回收后须重新获取。
+在首次引导或“源数据”中添加网盘。支持扫码、网页授权和手动填写凭据。在「添加网盘」中也可通过系统文件选择器打开 AList / OpenList 的 data.db 或 JSON 备份，预览后勾选挂载再确认导入。文件仅暂存在应用私有缓存。Android 10 及以上可以主动将登录码保存至相册，Android 9 请截图。在网盘 App 的扫一扫中选取图片并确认，再切回 MovieDB。部分服务只接受摄像头扫码，这时可用另一台设备或选择其他登录方式。二维码会保存在相册中，请勿分享，用完及时删除。过期或应用进程被回收后须重新获取。
 
 OneDrive 和 Google Drive 会打开系统浏览器里的 OpenList 授权页，完成后将回调网址或 Refresh Token 粘贴回 MovieDB。授权结果仅在点击“完成登录”时提交。验证时已检查浏览器跳转和返回、夸克二维码生成与保存、WebDAV 登录及密码错误处理。第三方账号的最终确认和续期仍需实测。
 
@@ -48,7 +51,7 @@ adb logcat -s MovieDB python.stdout python.stderr
 
 与 Windows 和 macOS 一样，在构建环境中设置 `TMDB_BUILTIN_TOKEN` 可为 debug、nativePreview 和 release 提供内置 TMDB 密钥。手动填写的 TMDB 密钥优先。未提供内置值时，向导会提示用户填写。smoke 使用测试凭据，不包含分发密钥。
 
-若本地已有桌面安装包，可在未纳入 Git 的 `android/local.properties` 中设置 `moviedb.tmdbBuiltinModule`，值为安装目录里 `app/connectors/tmdb_builtin.py` 的绝对路径。仅在构建环境未设置分发密钥时读取该文件中的 TOKEN 字符串。请勿把密钥写到属性文件里，也不要用个人 .env 作为构建输入。内置密钥随 APK 分发，可被持有安装包的人读取。
+若本地已有桌面安装包，可在未纳入 Git 的 `android/local.properties` 中设置 `moviedb.tmdbBuiltinModule`，值为安装目录里 `app/connectors/tmdb_builtin.py` 的绝对路径。Windows 示例为 `moviedb.tmdbBuiltinModule=C\:/MovieDB/app/connectors/tmdb_builtin.py`。仅在构建环境未设置分发密钥时读取该文件中的 TOKEN 字符串。请勿把密钥写到属性文件里，也不要用个人 .env 作为构建输入。内置密钥随 APK 分发，可被持有安装包的人读取。
 
 使用 JDK 21、Android SDK Platform 37.0、Build Tools 36.0.0、NDK 28.2.13676358。设置 `ANDROID_HOME`，将 `python3.13` 和 Android platform-tools 放入 PATH。生成 smoke 还要有 ffmpeg（含 libx265、E-AC-3 编码器）和 ffprobe。首次构建需联网下载依赖及经 SHA-256 校验的 FFmpeg 头文件源码包。
 
@@ -65,13 +68,13 @@ adb logcat -s MovieDB python.stdout
 
 ## 复测
 
-1. 验证版启动时在设备内运行带 Basic 认证的 WebDAV 测试服务与模拟 TMDB 接口。真实的网盘驱动、Flask 签名流、原生探测器、导入流程与 SQLite 依次处理两段合成 MKV。检查日志中有 `CHECK backend OK` 和两条 `WebDAV/probe/SQLite/Range OK`。每次冷启动都会重跑，保留已有播放进度。
+1. 验证版启动时在设备内运行带 Basic 认证的 WebDAV 测试服务与模拟 TMDB 接口。真实的网盘驱动、Flask 签名流、原生探测器、导入流程与 SQLite 依次处理两段合成 MKV。检查日志中有 `CHECK backend OK`、两条 `WebDAV/probe/SQLite/Range OK` 和 `CHECK native catalog/detail/sources OK`。每次冷启动都会重跑，保留已有播放进度。
 2. 在“最近添加”点击 2160p，再点“播放”。观察画面和进度，日志应持续输出 `mpv 3840 px`、`audio=eac3`、位置、渲染掉帧和解码掉帧。片长 24 秒，24 fps，HEVC 10-bit，PQ 标记，5.1 声道。该测试只能确认元数据和播放路径，无法判断显示器是否正确呈现 HDR。
 3. 选 1080p，播放约 10 秒后暂停并返回，重启应用再点播放，应从上次位置续播。项目把距片尾不足 2 分钟视为已看完，150 秒的测试片要在前 30 秒内退出才能验证续播。可在启动命令末尾加 `--ei sample 1080` 或 `--ei sample 2160` 直达详情页。
 
 ## 实现边界
 
 - [Chaquopy](https://chaquo.com/chaquopy/doc/current/android.html) 嵌入 Python 3.13。Gradle 只打包列出的后端和前端资源以及构建时生成的 TMDB 模块，排除本地数据。库和配置位于应用私有的 `files/library`。IMDb 大数据集默认手动更新。Android 的 Pillow 暂用 11.0.0，桌面依赖保持原样。
-- WebView 只打开本进程的随机回环端口。页面请求需要进程内随机生成的 HttpOnly Cookie，播放器和探测器访问签名的 `/stream`。Kotlin 通过 Python 回调接收播放请求和报告进度。
+- Compose 通过 Chaquopy 读取本机视图数据，管理操作使用带进程内认证 Cookie 的回环 JSON 接口。播放器和探测器访问签名的 `/stream`。Kotlin 通过 Python 回调接收播放请求和报告进度。
 - [libmpv Android](https://github.com/jarnedemeulemeester/libmpv-android/tree/v1.1.0) 提供 libmpv 和 FFmpeg 9.0.2。探测绑定由 NDK 构建，Python 用 ctypes 调用 libavformat，沿用桌面解析和写库逻辑。升级 AAR 时应同步检查头文件版本、下载校验值与运行时版本。发布前需核对第三方许可、对应源码和依赖版本。
-- 未测试 ARM64 真机硬解、HDR 显示、扬声器输出及厂商长期省电限制。Android 本机目录授权和发行签名仍待实现。
+- 未测试 ARM64 真机硬解、HDR 显示、扬声器输出及厂商长期省电限制。尚不支持将 Android 本机目录直接作为片源。

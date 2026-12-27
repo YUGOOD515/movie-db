@@ -27,21 +27,47 @@ import coil.compose.AsyncImage
 import org.json.JSONObject
 import java.io.File
 
-private fun JSONObject.text(name: String): String = if (isNull(name)) "" else optString(name)
-private fun JSONObject.rows(name: String) = optJSONArray(name)?.let { list ->
+internal fun JSONObject.text(name: String): String = if (isNull(name)) "" else optString(name)
+internal fun JSONObject.rows(name: String) = optJSONArray(name)?.let { list ->
     List(list.length()) { list.getJSONObject(it) }
 }.orEmpty()
 
 @Composable
-private fun Artwork(path: String, modifier: Modifier, logo: Boolean = false) {
+internal fun Artwork(path: String, modifier: Modifier, logo: Boolean = false, align: Alignment = Alignment.Center) {
     val context = LocalContext.current
     if (!path.startsWith("images/") || ".." in path || '\\' in path) return
     val file = remember(path) { File(context.filesDir, "library/static/$path") }
-    AsyncImage(file, null, modifier, contentScale = if (logo) ContentScale.Fit else ContentScale.Crop)
+    if (!logo || align != Alignment.CenterStart) {
+        AsyncImage(file, null, modifier, alignment = align, contentScale = if (logo) ContentScale.Fit else ContentScale.Crop)
+        return
+    }
+    // Only brighten dark lettering on the shaded hero. Keep artwork previews and exports unchanged.
+    val request = remember(file) { coil.request.ImageRequest.Builder(context).data(file).allowHardware(false).build() }
+    var filter by remember(file) { mutableStateOf<ColorFilter?>(null) }
+    AsyncImage(request, null, modifier, alignment = align, contentScale = ContentScale.Fit, colorFilter = filter,
+        onSuccess = { state ->
+            val image = (state.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return@AsyncImage
+            var brightness = 0L
+            var samples = 0
+            for (y in 0 until image.height step maxOf(1, image.height / 24)) {
+                for (x in 0 until image.width step maxOf(1, image.width / 48)) {
+                    val pixel = image.getPixel(x, y)
+                    if (pixel ushr 24 < 128) continue
+                    brightness += ((pixel shr 16) and 255) * 3 + ((pixel shr 8) and 255) * 6 + (pixel and 255)
+                    samples++
+                }
+            }
+            if (brightness < samples * 950L) {
+                val lift = if (brightness < samples * 250L) 205f else 54f
+                filter = ColorFilter.colorMatrix(ColorMatrix().apply {
+                    for (i in 0..2) { this[i, i] = 1.25f; this[i, 4] = lift }
+                })
+            }
+        })
 }
 
 @Composable
-private fun Landscape(modifier: Modifier) {
+internal fun Landscape(modifier: Modifier) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
@@ -252,7 +278,7 @@ private fun Hero(items: List<JSONObject>, height: Dp, open: (String) -> Unit, pl
                     .widthIn(max = 560.dp), horizontalAlignment = Alignment.Start) {
                     if (item.text("logo").isNotBlank() && item.text("backdrop").isNotBlank()) {
                         Artwork(item.text("logo"), Modifier.fillMaxWidth(.67f).height((height * .2f).coerceAtMost(116.dp))
-                            .semantics { contentDescription = title }, logo = true)
+                            .semantics { contentDescription = title }, logo = true, align = Alignment.CenterStart)
                     } else Text(title, color = Color.White, fontSize = if (compact) 23.sp else 32.sp, lineHeight = if (compact) 28.sp else 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val facts = listOf(item.text("subtitle"), progress?.text("position_label")?.let { "已观看 $it" }, item.text("year"), item.text("type_label"), item.text("runtime").takeIf { !compact && height > 450.dp },
                         item.text("rating").takeIf { it.isNotEmpty() }?.let { "IMDb $it" },

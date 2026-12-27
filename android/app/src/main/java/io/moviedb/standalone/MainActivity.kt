@@ -6,14 +6,13 @@ import android.content.Intent
 import android.content.Context
 import android.net.ConnectivityManager
 import android.content.ActivityNotFoundException
-import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
 import android.view.Window
 import android.view.WindowInsets
 import android.view.View
-import android.webkit.*
+import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -67,6 +66,10 @@ object Backend {
         if (!Python.isStarted()) Python.start(AndroidPlatform(app))
         val runtime = Python.getInstance().getModule("android_runtime")
         if (page == null) {
+            // A process kill can interrupt cleanup of a private import preview.
+            File(app.cacheDir, "drive-import").listFiles()?.forEach { file ->
+                if (file.name.startsWith("backup-") && file.isFile) file.delete()
+            }
             val bundle = File(app.cacheDir, "backend.zip")
             app.assets.open("backend.zip").use { src ->
                 bundle.outputStream().use { src.copyTo(it) }
@@ -138,12 +141,10 @@ class MainActivity : ComponentActivity() {
     internal val playbackRevision = mutableIntStateOf(0)
     private var pendingArtwork: File? = null
 
-    private fun exportArtwork(origin: Uri, url: Uri) {
-        if (url.scheme != origin.scheme || url.authority != origin.authority) return
-        val path = url.path ?: return
-        if (!path.startsWith("/static/images/")) return
+    internal fun exportArtwork(path: String) {
+        if (!path.startsWith("images/")) return
         val root = File(filesDir, "library/static/images").canonicalFile
-        val file = File(root, path.removePrefix("/static/images/")).canonicalFile
+        val file = File(root, path.removePrefix("images/")).canonicalFile
         if (!file.startsWith(root) || !file.isFile) return
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: return
         if (mime !in setOf("image/jpeg", "image/png", "image/webp")) return
@@ -200,62 +201,12 @@ class MainActivity : ComponentActivity() {
     }
 
     fun display(page: String, token: String) {
-        val origin = Uri.parse(page)
-        CookieManager.getInstance().setCookie(page, "moviedb=$token; Path=/; HttpOnly; SameSite=Strict") {
-            if (isDestroyed || isFinishing) return@setCookie
-            val sample = intent.getIntExtra("sample", 0)
-            val start = if (BuildConfig.BUILD_TYPE == "smoke" && sample in listOf(1080, 2160))
-                "/title/tt900$sample" else "/"
-            showContent(ComposeView(this).apply {
-                setContent { NativeApp(this@MainActivity, origin, start) }
-            })
-        }
-    }
-
-    internal fun createBrowser(
-        origin: Uri,
-        navigate: (Uri) -> Boolean = { false },
-        loaded: (WebView, Uri) -> Unit = { _, _ -> }
-    ): WebView {
-        val view = WebView(this)
-        view.apply {
-            settings.userAgentString += " MovieDB-Android/1"
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            setDownloadListener { url, _, _, _, _ -> exportArtwork(origin, Uri.parse(url)) }
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
-                    val url = req.url
-                    if (req.isForMainFrame && url.scheme == "https" && url.authority == "api.oplist.org") {
-                        try {
-                            startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
-                        } catch (_: ActivityNotFoundException) {
-                            Toast.makeText(this@MainActivity, "没有可用的浏览器，请安装浏览器或手动填写凭据。", Toast.LENGTH_LONG).show()
-                        }
-                        return true
-                    }
-                    if (url.scheme != origin.scheme || url.authority != origin.authority) return true
-                    return req.isForMainFrame && req.method == "GET" && navigate(url)
-                }
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    loaded(view, Uri.parse(url))
-                    if (BuildConfig.BUILD_TYPE == "smoke") Log.i("MovieDB", "WebView " + Uri.parse(url).path)
-                }
-
-                override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
-                    val url = req.url
-                    // Cookies are scoped by host, not by port. Never forward them to a second local service.
-                    if ((req.isForMainFrame || url.host == origin.host) &&
-                        (url.scheme != origin.scheme || url.authority != origin.authority)) {
-                        return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
-                    }
-                    return null
-                }
-            }
-        }
-        return view
+        val sample = intent.getIntExtra("sample", 0)
+        val start = if (BuildConfig.BUILD_TYPE == "smoke" && sample in listOf(1080, 2160))
+            "/title/tt900$sample" else "/"
+        val service = LocalService(page, token)
+        showContent(ComposeView(this).apply {
+            setContent { NativeApp(this@MainActivity, service, start) }
+        })
     }
 }

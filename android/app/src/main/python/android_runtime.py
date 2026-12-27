@@ -58,11 +58,10 @@ def start(bridge, files, bundle, token, smoke, native=False):
     from app import app, _setup_guard
     app.config["ANDROID_APP"] = True
     app.jinja_env.globals["native_navigation"] = native
-    # Process uses a fresh random loopback port per launch; cache static assets in WebView memory.
-    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
+    # Compose reads local artwork directly. Keep the authenticated portrait endpoint for clients.
     from android_posters import register_posters
     register_posters(app, root.parent / "cache" / "portraits")
-    # WebView localStorage is scoped to the random port of this process.
+    # Keep the selected theme across process restarts and application upgrades.
     theme_file = root / "theme"
     app.jinja_env.globals["android_theme"] = (
         "light" if theme_file.is_file() and theme_file.read_bytes() == b"light" else "dark"

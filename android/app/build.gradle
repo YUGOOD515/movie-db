@@ -26,6 +26,11 @@ android {
     }
     buildFeatures { buildConfig true; compose true }
     buildTypes {
+        libraryTest {
+            initWith debug
+            applicationIdSuffix '.librarytest'
+            matchingFallbacks = ['debug']
+        }
         nativePreview {
             initWith debug
             debuggable false
@@ -42,6 +47,7 @@ android {
         sourceSets.getByName(name).assets.srcDir 'build/generated/backend'
     }
     sourceSets.smoke.assets.srcDir 'build/generated/smokeBackend'
+    sourceSets.libraryTest.assets.srcDir 'build/generated/smokeBackend'
     sourceSets.main.jniLibs.srcDir 'build/generated/native'
     sourceSets.smoke.assets.srcDir 'build/generated/samples'
 }
@@ -117,3 +123,4 @@ def samples = tasks.register('samples', Exec) {
     commandLine python, '../samples.py', layout.buildDirectory.dir('generated/samples').get().asFile
 }
 tasks.matching { it.name == 'preSmokeBuild' }.configureEach { dependsOn samples, smokeBackend }
+tasks.matching { it.name == 'preLibraryTestBuild' }.configureEach { dependsOn smokeBackend }

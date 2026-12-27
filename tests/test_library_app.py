@@ -540,6 +540,71 @@ class LibraryIntegrationTest(unittest.TestCase):
         self.assertEqual(desktop.count('data-task-orb'), 1)
         self.assertNotIn('data-orb-summary', desktop)
 
+    def test_native_android_library_navigation(self):
+        from android.app.src.main.python import native_library
+
+        def browse(path):
+            return json.loads(native_library.browse(path))
+
+        movies = browse("/catalog?type=movie&genre=Sci-Fi&rating=8&sort=rating")
+        self.assertIn("星际穿越", [item["title"] for item in movies["items"]])
+        movie = browse("/title/tt0816692")
+        self.assertEqual(movie["name"], "星际穿越")
+        self.assertTrue(movie["versions"])
+        self.assertTrue(movie["play_url"].startswith("/play/"))
+        series = browse("/title/tt6226232?season=3&episode=12")
+        self.assertEqual(series["selected_episode"]["episode_number"], 12)
+        self.assertEqual(browse("/title/tt6226232?resume=1")["selected_episode"]["episode_number"], 13)
+        self.assertTrue(series["seasons"])
+        for route in ("/recent", "/unwatched", "/top", "/favorites"):
+            self.assertIsInstance(browse(route)["items"], list)
+        with self.assertRaises(ValueError):
+            browse("/title/tt0000000000000")
+
+    def test_native_android_filename_rules(self):
+        from android.app.src.main.python.native_library import match_filenames
+
+        def match(pattern, *names):
+            return json.loads(match_filenames(pattern, json.dumps(names)))
+
+        self.assertEqual(match("*S{季}E{集}*", "Show.s00e013.mkv", "Movie.2026.mkv"), [[0, 13], None])
+        self.assertEqual(match("*第{季}季第{集}集*", "标题第2季第03集.mkv"), [[2, 3]])
+        self.assertEqual(match("[Group] {文字}{分隔}{集}.mkv", "[Group] 标题 - 12.mkv"), [[None, 12]])
+        self.assertEqual(match("*{集}*", "12.mkv", "x" * 513), [[None, 12], None])
+        self.assertIsNone(match("{集}{集}", "12"))
+        self.assertIsNone(match("*" * 16 + "{集}", "12"))
+
+    def test_native_android_favorites_and_management(self):
+        from android.app.src.main.python import native_library
+
+        def browse(path):
+            return json.loads(native_library.browse(path))
+
+        title = browse("/title/tt0816692")
+        collection = title["favorite"]["collection_id"]
+        changed = native_library.favorite(collection, title["media_id"])
+        self.assertNotEqual(changed, title["is_favorite"])
+        folder = browse(f"/collection/{collection}")
+        self.assertEqual(changed, title["media_id"] in {item["title_id"] for item in folder["items"]})
+        self.assertEqual(changed, browse("/title/tt0816692")["is_favorite"])
+        manager = json.loads(native_library.management("/media"))
+        entry = next(item for item in manager["media_items"] if item["media_id"] == title["media_id"])
+        poster = next(item for item in entry["image_options"]["posters"] if item["image_position"] == 2)
+        native_library.choose_artwork(title["media_id"], json.dumps({"poster": 2}))
+        self.assertEqual(browse(entry["detail_url"])["poster_path"], poster["local_path"])
+        preview = json.loads(native_library.removal_preview(title["media_id"]))
+        self.assertEqual(preview["files"], len(title["versions"]))
+        self.assertTrue(preview["token"])
+        self.assertEqual(browse(entry["detail_url"])["name"], preview["name"])
+        settings = json.loads(native_library.management("/settings"))
+        self.assertIn("metadata", {section["id"] for section in settings["sections"]})
+        for path in ("/setup", "/media/sources"):
+            page = json.loads(native_library.management(path))
+            self.assertTrue(page["types"])
+            self.assertIn("drives", page)
+        with self.assertRaises(ValueError):
+            native_library.management("/settings/clear")
+
     def test_home_catalog_and_title_viewmodels_render_expected_data(self):
         home = self.client.get("/").get_data(as_text=True)
         self.assertIn("data-home-hero", home)

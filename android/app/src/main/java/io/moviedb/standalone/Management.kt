@@ -1,0 +1,304 @@
+package io.moviedb.standalone
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import org.json.JSONArray
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+internal fun json(vararg values: Pair<String, Any>) = JSONObject(mapOf(*values))
+
+internal class Actions(val api: LocalService, private val scope: CoroutineScope,
+                       val open: (String) -> Unit, val toast: (String) -> Unit, val refresh: () -> Unit) {
+    var busy by mutableStateOf(false)
+    fun run(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { toast(if (e is ServiceError) e.message.orEmpty() else "操作失败，请检查配置和网络") }
+            finally { busy = false }
+        }
+    }
+    fun post(path: String, payload: JSONObject = JSONObject(), done: (JSONObject) -> Unit = {
+        toast(it.text("message").ifBlank { "操作已完成" }); refresh()
+    }) = run { done(api.request(path, payload)) }
+}
+
+@Composable
+internal fun Management(path: String, service: LocalService, host: MainActivity,
+                        open: (String) -> Unit, toast: (String) -> Unit, changed: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var revision by remember { mutableIntStateOf(0) }
+    var data by remember { mutableStateOf<JSONObject?>(null) }
+    var failure by remember { mutableStateOf(false) }
+    val actions = remember { Actions(service, scope, open, toast) { revision++; changed() } }
+    LaunchedEffect(revision) {
+        failure = false
+        try {
+            do {
+                val result = if (path == "/tasks") service.request("/manager/tasks") else
+                    withContext(Dispatchers.IO) { JSONObject(nativeCall("management", path).toString()) }
+                if (path == "/settings") result.put("state", service.request("/settings/state"))
+                if (path == SOURCES) result.put("scan", service.request("/manager/discovery"))
+                data = result
+                if (path != "/tasks" || !result.optBoolean("active")) break
+                delay(2500)
+            } while (isActive)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            android.util.Log.e("MovieDB", "管理页面加载失败 " + e.javaClass.simpleName)
+            failure = true
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        val page = data
+        when {
+            failure -> Button({ revision++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
+            page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            path == "/media" -> ArtworkEditor(page, actions, host)
+            path == "/settings" -> Preferences(page, actions)
+            path == "/tasks" -> TaskList(page, actions)
+            else -> Sources(page, actions, path == SETUP)
+        }
+        if (actions.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+internal fun Pane(title: String, back: (() -> Unit)? = null, content: LazyListScope.() -> Unit) {
+    if (back != null) BackHandler { back() }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.widthIn(max = 890.dp).fillMaxWidth().padding(16.dp, 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (back != null) IconButton(back, Modifier.semantics { contentDescription = "返回" }) {
+                Glyph("back", MaterialTheme.colorScheme.onSurface)
+            }
+            Text(title, fontSize = 28.sp, fontWeight = FontWeight.Bold, lineHeight = 36.sp, maxLines = 2)
+        }
+        key(title) {
+            LazyColumn(Modifier.widthIn(max = 890.dp).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+        }
+    }
+}
+
+@Composable
+internal fun Block(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(21.dp))
+        .background(MaterialTheme.colorScheme.onSurface.copy(.065f)).padding(17.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (title.isNotBlank()) Text(title, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+        content()
+    }
+}
+
+@Composable
+internal fun Link(label: String, note: String = "", action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = action).heightIn(min = 50.dp).padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, fontWeight = FontWeight.Medium)
+            if (note.isNotBlank()) Muted(note)
+        }
+        Glyph("next", MaterialTheme.colorScheme.onSurface.copy(.52f), Modifier.size(17.dp))
+    }
+}
+
+@Composable
+internal fun Muted(text: String) {
+    Text(text, color = MaterialTheme.colorScheme.onSurface.copy(.66f), fontSize = 14.sp, lineHeight = 20.sp)
+}
+
+@Composable
+internal fun Input(label: String, value: String, secret: Boolean = false, update: (String) -> Unit) {
+    OutlinedTextField(value, update, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(label) }, shape = RoundedCornerShape(15.dp),
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
+}
+
+@Composable
+internal fun Fields(fields: List<JSONObject>, base: JSONObject?, saved: JSONObject?, changes: MutableMap<String,String>) {
+    fields.forEach { item ->
+        val name = item.text("name")
+        val label = item.text("label")
+        val value = changes[name] ?: base?.text(name) ?: item.text("default")
+        val choices = item.optJSONArray("options")
+        when {
+            item.text("kind") == "bool" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f))
+                Switch(value in listOf("true","1","on"), { changes[name] = it.toString() })
+            }
+            choices != null && choices.length() > 0 -> Box {
+                var expanded by remember { mutableStateOf(false) }
+                val entries = List(choices.length()) { i ->
+                    val pair = choices.optJSONArray(i)
+                    if (pair == null) choices.getString(i) to choices.getString(i)
+                    else pair.optString(0) to pair.optString(1)
+                }
+                Link(label, entries.toMap()[value] ?: value) { expanded = true }
+                DropdownMenu(expanded, { expanded = false }) {
+                    entries.forEach { (key, text) ->
+                        DropdownMenuItem({ Text(text) }, onClick = { changes[name] = key; expanded = false })
+                    }
+                }
+            }
+            else -> Input(label + if (saved?.optBoolean(name) == true) "（已保存，留空不改）" else "",
+                value, item.text("kind") == "secret") { changes[name] = it }
+        }
+        if (item.text("hint").isNotBlank() && saved?.optBoolean(name) != true && name != "TMDB_TOKEN") {
+            Muted(item.text("hint"))
+        }
+    }
+}
+
+@Composable
+internal fun Confirm(title: String, message: String, cancel: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(onDismissRequest = cancel, title = { Text(title) }, text = { Text(message) },
+        confirmButton = { TextButton(confirm) { Text("确认", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(cancel) { Text("取消") } })
+}
+
+@Composable
+private fun Preferences(page: JSONObject, actions: Actions) {
+    val state = page.getJSONObject("state")
+    var section by rememberSaveable { mutableStateOf("") }
+    val selected = page.rows("sections").find { it.text("id") == section }
+    val changes = remember(page, section) { mutableStateMapOf<String,String>() }
+    val cleared = remember(page, section) { mutableStateListOf<String>() }
+    val values = state.getJSONObject("values")
+    val saved = state.getJSONObject("saved")
+    var ai by remember(page, section) { mutableStateOf(state.optBoolean("ai_enabled")) }
+    fun requiresNewKey() = section == "ai" && ai && saved.optBoolean("LLM_API_KEY") &&
+        changes["LLM_BASE_URL"]?.trim()?.trimEnd('/')?.let { it != values.text("LLM_BASE_URL").trimEnd('/') } == true &&
+        changes["LLM_API_KEY"].isNullOrBlank()
+    fun payload(fields: List<JSONObject>) = JSONObject().apply {
+        for (item in fields) {
+            val name = item.text("name")
+            put(name, changes[name] ?: values.text(name))
+        }
+    }
+    if (selected == null) {
+        Pane("设置") {
+            item { Block("") {
+                page.rows("sections").forEach { group ->
+                    Link(group.text("title"), group.text("description")) { section = group.text("id") }
+                }
+            } }
+        }
+        return
+    }
+    Pane(selected.text("title"), { section = "" }) {
+        if (section == "reset") item {
+            val info = state.getJSONObject("data")
+            var confirm by remember { mutableStateOf("") }
+            val parts = remember { mutableStateListOf<String>() }
+            Block("永久清除本机数据") {
+                Muted("操作不可撤销，不会删除网盘原文件。" + if (info.optBoolean("cloud")) "清除媒体库后云端快照也可能被清空。" else "")
+                info.rows("parts").forEach { part ->
+                    val id = part.text("id")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(id in parts, { if (it) parts.add(id) else parts.remove(id) })
+                        Column { Text(part.text("label")); Muted(part.text("hint")) }
+                    }
+                }
+                Input("输入“" + info.text("confirm") + "”确认", confirm) { confirm = it }
+                Button({ actions.post("/settings/clear", json("confirm" to confirm, "parts" to JSONArray(parts))) {
+                    actions.refresh(); actions.open(HOME)
+                } }, enabled = confirm == info.text("confirm") && parts.isNotEmpty()) { Text("永久清除所选数据") }
+            }
+        } else {
+            items(selected.rows("groups").filter { it.text("id") != "app" }) { group ->
+                val id = group.text("id")
+                Block(group.text("title")) {
+                    val status = state.optJSONObject("status")?.optJSONObject(id)
+                    Muted(listOf(status?.text("text").orEmpty(), group.text("description"))
+                        .filter(String::isNotBlank).joinToString(" · "))
+                    val fields = group.rows("settings").filter { id != "player" && it.text("name") != "FFPROBE_PATH" }
+                    if (id == "llm") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("启用 AI 识别", Modifier.weight(1f)); Switch(ai, { ai = it })
+                        }
+                        if (!ai) {
+                            if (state.optBoolean("ai_enabled")) Muted("保存后将清除 AI 接口地址、模型和密钥。")
+                            return@Block
+                        }
+                        var presets by remember { mutableStateOf(false) }
+                        Box {
+                            Link("选择平台") { presets = true }
+                            DropdownMenu(presets, { presets = false }) {
+                                state.rows("presets").forEach { preset ->
+                                    DropdownMenuItem({ Text(preset.text("name")) }, onClick = {
+                                        changes["LLM_BASE_URL"] = preset.text("base_url")
+                                        changes["LLM_MODEL"] = preset.text("model")
+                                        changes.remove("LLM_API_KEY")
+                                        presets = false
+                                    })
+                                }
+                            }
+                        }
+                    }
+                    var advanced by rememberSaveable { mutableStateOf(false) }
+                    val visible = fields.filter { !it.optBoolean("advanced") || advanced }
+                    Fields(visible.filterNot { it.text("name") in cleared }, values, saved, changes)
+                    for (field in visible.filter { saved.optBoolean(it.text("name")) }) {
+                        val name = field.text("name")
+                        TextButton({ if (name in cleared) cleared.remove(name) else { changes.remove(name); cleared.add(name) } }) {
+                            Text(if (name in cleared) "撤销清除密钥" else "清除已保存的密钥")
+                        }
+                    }
+                    if (fields.any { it.optBoolean("advanced") }) TextButton({ advanced = !advanced }) {
+                        Text(if (advanced) "收起高级设置" else "高级设置")
+                    }
+                    if (id == "imdb") TextButton({ actions.post("/settings/imdb-episodes") { actions.open("/tasks") } }) { Text("更新 IMDb 数据") }
+                    if (id == "llm") {
+                        if (requiresNewKey()) Muted("接口地址已变更，请填写对应平台的 API Key。")
+                        var models by remember { mutableStateOf(emptyList<String>()) }
+                        Box {
+                            TextButton({ actions.post("/settings/test/llm-models", payload(fields)) {
+                                models = it.strings("models")
+                                if (models.isEmpty()) actions.toast("未获取到模型，请手动填写")
+                            } }, enabled = !requiresNewKey() && "LLM_API_KEY" !in cleared) { Text("获取可用模型") }
+                            DropdownMenu(models.isNotEmpty(), { models = emptyList() }) {
+                                models.forEach { model -> DropdownMenuItem({ Text(model) }, onClick = {
+                                    changes["LLM_MODEL"] = model; models = emptyList()
+                                }) }
+                            }
+                        }
+                    }
+                    if (group.text("test").isNotEmpty()) TextButton({
+                        actions.post("/settings/test/" + group.text("test"), payload(fields)) {
+                            actions.toast((listOf(it.text("message")) + it.strings("details") + it.strings("warnings"))
+                                .filter(String::isNotBlank).joinToString(" · ").ifBlank { "检测完成" })
+                        }
+                    }, enabled = !requiresNewKey() && fields.none { it.text("name") in cleared }) { Text("检测连接") }
+                }
+            }
+            item { Button({
+                val edits = JSONObject(changes)
+                cleared.forEach { edits.put(it, JSONObject.NULL) }
+                val body = json("values" to edits)
+                if (section == "ai") body.put("ai_enabled", ai)
+                actions.post("/settings/save", body) { actions.toast("已保存"); actions.refresh() }
+            }, Modifier.fillMaxWidth().height(50.dp), enabled = !actions.busy && !requiresNewKey() &&
+                (changes.isNotEmpty() || cleared.isNotEmpty() || ai != state.optBoolean("ai_enabled"))) { Text("保存设置") } }
+        }
+    }
+}

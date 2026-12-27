@@ -195,7 +195,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         addView(TextView(context).apply {
             text = title
             textSize = if (spacious) 20f else 16f
-            typeface = android.graphics.Typeface.create("sans-serif-medium", 0)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             setTextColor(Color.WHITE)
             setSingleLine()
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
