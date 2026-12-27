@@ -23,14 +23,16 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 
 private val labels = linkedMapOf(
-    HOME to "媒体库", SOURCES to "源数据", "/media" to "个性化", "/catalog" to "分类",
+    HOME to "媒体库", SOURCES to "元数据", "/media" to "个性化", "/catalog" to "分类",
     "/favorites" to "收藏", "/recent" to "最近添加", "/unwatched" to "未观看",
-    "/top" to "最受好评", "/settings" to "设置"
+    "/top" to "最受好评", "/tasks" to "任务中心", "/settings" to "设置"
 )
 private val symbols = mapOf(
     HOME to "M5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19V5Q3 3 5 3ZM7 3V21M17 3V21M3 8H7M3 16H7M17 8H21M17 16H21M7 12H17",
@@ -39,7 +41,18 @@ private val symbols = mapOf(
     "/catalog" to "M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z",
     "/favorites" to "M5 21V5Q5 3 7 3H17Q19 3 19 5V21L12 16Z",
     "back" to "M15 4L7 12L15 20",
-    "sidebar" to "M5 3H19Q22 3 22 6V18Q22 21 19 21H5Q2 21 2 18V6Q2 3 5 3ZM9 3V21M5 8H6M5 12H6",
+    "menu" to "M4 6H20M4 12H20M4 18H20",
+    "close" to "M6 6L18 18M6 18L18 6",
+    "check" to "M4 12L10 18L20 6",
+    "search" to "M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5ZM16 16L21 21",
+    "pencil" to "M4 16L16 4Q18 2 20 4Q22 6 20 8L8 20L3 21ZM14 6L18 10",
+    "plug" to "M8 3V8M16 3V8M5 8H19V11Q19 17 12 17Q5 17 5 11ZM12 17V22",
+    "library" to "M4 3V21M8 7V21M12 4V21M16 5L21 20",
+    "sparkles" to "M10 3Q11 12 20 13Q11 14 10 23Q9 14 1 13Q9 12 10 3ZM19 2V8M16 5H22",
+    "trash-2" to "M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17",
+    "cloud-upload" to "M6 17C-1 15 2 5 9 5Q14 4 16 9C22 8 24 16 18 17M12 21V11M8 15L12 11L16 15",
+    "chart-column" to "M3 3V21H21M8 16V12M13 16V5M18 16V9",
+    "image" to "M5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19V5Q3 3 5 3ZM5 21L15 11L21 17M11 9A2 2 0 1 1 7 9A2 2 0 1 1 11 9Z",
     "/recent" to "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 7V12L16 14",
     "/unwatched" to "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM10 8L16 12L10 16Z",
     "/top" to "M12 2L15 8L22 9L17 14L18 21L12 18L6 21L7 14L2 9L9 8Z",
@@ -53,7 +66,13 @@ private val symbols = mapOf(
 
 @Composable
 internal fun Glyph(name: String, tint: Color, modifier: Modifier = Modifier) {
-    val outline = remember(name) { symbols[name]?.let { PathParser().parsePathString(it).toPath() } }
+    val key = when (name) {
+        "film" -> HOME
+        "circle-play" -> "/unwatched"
+        "star" -> "/top"
+        else -> name
+    }
+    val outline = remember(key) { symbols[key]?.let { PathParser().parsePathString(it).toPath() } }
     Canvas(modifier.size(21.dp)) {
         scale(size.width / 24f, pivot = Offset.Zero) {
             if (outline == null) listOf(4f, 12f, 20f).forEach { drawCircle(tint, 2f, Offset(it, 12f)) }
@@ -63,15 +82,17 @@ internal fun Glyph(name: String, tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
-private val destinations = listOf(HOME, "/catalog", "/favorites")
+private val phoneTabs = listOf(HOME, "/catalog", "/favorites")
+private val tabletTabs = listOf(HOME, SOURCES, "/media", "/catalog", "/favorites")
 
 @Composable
 internal fun NativeDock(
-    modifier: Modifier, path: String, compact: Boolean, light: Boolean,
+    modifier: Modifier, path: String, wide: Boolean, compact: Boolean, light: Boolean,
     toggle: () -> Unit, open: (String) -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
     val surface = if (light) Color(0xfffafafa) else Color(0xff232427)
+    val destinations = if (wide) tabletTabs else phoneTabs
     val active = when {
         path.startsWith("/title/") || path in listOf("/recent", "/unwatched", "/top") -> HOME
         path.startsWith("/collection") -> "/favorites"
@@ -80,14 +101,14 @@ internal fun NativeDock(
     val height = if (compact) 54.dp else 62.dp
     val border = BorderStroke(1.dp, ink.copy(.09f))
     Row(modifier.padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 9.dp)
-        .widthIn(max = 438.dp).fillMaxWidth().height(height),
+        .widthIn(max = if (wide) 668.dp else 438.dp).fillMaxWidth().height(height),
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(onClick = toggle, modifier = Modifier.size(height).semantics {
-            contentDescription = "打开侧栏"
+            contentDescription = "打开菜单"
         }, color = if (active !in destinations) ink else surface, shape = CircleShape,
             border = border, shadowElevation = 6.dp) {
             Box(contentAlignment = Alignment.Center) {
-                Glyph("sidebar", if (active !in destinations) surface else ink, Modifier.size(23.dp))
+                Glyph("menu", if (active !in destinations) surface else ink, Modifier.size(23.dp))
             }
         }
         Surface(Modifier.weight(1f).fillMaxHeight(), shape = CircleShape, color = surface,
@@ -119,59 +140,54 @@ internal fun NativeDock(
 }
 
 @Composable
-internal fun LibrarySidebar(
-    modifier: Modifier, path: String, light: Boolean, collections: List<Pair<String, String>>,
+internal fun LibraryMenu(
+    path: String, wide: Boolean, light: Boolean, collections: List<Pair<String, String>>,
     close: () -> Unit, open: (String) -> Unit, toggleTheme: () -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val surface = if (light) Color(0xfff0f1f4) else Color(0xff1b1c1f)
-    @Composable fun section(title: String) {
-        Text(title, Modifier.padding(start = 15.dp, top = 12.dp, bottom = 5.dp),
-            color = ink.copy(.55f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    }
-    @Composable fun entry(route: String, title: String = labels.getValue(route), symbol: String = route) {
-        val selected = route == path || (route == HOME && path.startsWith("/title/"))
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(15.dp))
-            .background(if (selected) ink.copy(.12f) else Color.Transparent)
-            .selectable(selected, role = Role.Tab) { open(route) }.padding(horizontal = 15.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            Glyph(symbol, ink.copy(.86f), Modifier.size(20.dp))
-            Text(title, color = ink, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-    Surface(modifier, shape = RoundedCornerShape(25.dp), color = surface, border = BorderStroke(1.dp, ink.copy(.06f))) {
-        Column(Modifier.padding(12.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("MovieDB", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 23.sp,
-                    letterSpacing = (-.8).sp, color = ink)
-                IconButton(close, Modifier.semantics { contentDescription = "收起侧栏" }) { Glyph("sidebar", ink) }
-            }
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                section("媒体库")
-                entry(HOME, "首页")
-                entry("/catalog")
-                entry("/favorites")
-                section("浏览")
-                entry("/recent")
-                entry("/unwatched")
-                entry("/top")
-                section("管理")
-                entry(SOURCES)
-                entry("/media")
-                entry("/tasks", "任务中心")
-                entry("/settings")
-                if (collections.isNotEmpty()) {
-                    section("收藏夹")
-                    collections.forEach { (route, name) -> entry(route, name, "folder") }
+    val routes = listOf("/recent", "/unwatched", "/top") +
+        (if (wide) emptyList() else listOf(SOURCES, "/media")) + listOf("/tasks", "/settings", "theme")
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.padding(16.dp).widthIn(max = 508.dp).fillMaxWidth().heightIn(max = 576.dp),
+            shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("MovieDB", Modifier.weight(1f).padding(start = 8.dp), fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp, letterSpacing = (-.8).sp)
+                    IconButton(close, Modifier.semantics { contentDescription = "关闭菜单" }) { Glyph("close", ink) }
                 }
-            }
-            HorizontalDivider(color = ink.copy(.09f))
-            Row(Modifier.fillMaxWidth().height(52.dp).clip(CircleShape).clickable(onClick = toggleTheme)
-                .padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-                Glyph("theme", ink, Modifier.size(20.dp))
-                Text(if (light) "切换深色" else "切换浅色", color = ink, fontSize = 15.sp)
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    routes.chunked(3).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            row.forEach { route ->
+                                val theme = route == "theme"
+                                val label = if (theme) (if (light) "切换深色" else "切换浅色") else labels.getValue(route)
+                                Column(Modifier.weight(1f).clip(RoundedCornerShape(17.dp))
+                                    .background(ink.copy(if (path == route) .17f else .055f))
+                                    .clickable { if (theme) toggleTheme() else open(route) }
+                                    .padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Glyph(route, ink, Modifier.size(23.dp))
+                                    Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    if (collections.isNotEmpty()) {
+                        Text("收藏夹", Modifier.padding(start = 8.dp, top = 10.dp), color = ink.copy(.62f), fontSize = 14.sp)
+                        collections.forEach { (route, name) ->
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                .clickable { open(route) }.heightIn(min = 48.dp).padding(horizontal = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Glyph("folder", ink)
+                                Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Glyph("next", ink.copy(.55f), Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
     }

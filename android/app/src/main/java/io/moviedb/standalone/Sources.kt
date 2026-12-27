@@ -199,7 +199,7 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
     val picked = remember(source, tab, query, current?.text("status")) { mutableStateListOf<String>() }
     var batch by remember { mutableStateOf<List<SourceRecord>>(emptyList()) }
     lists.SaveableStateProvider("main") {
-        Pane(if (setup) "添加片源" else "源数据", if (setup) ({ actions.open(HOME) }) else null) {
+        Pane(if (setup) "添加片源" else "元数据", if (setup) ({ actions.open(HOME) }) else null) {
             item { Block("网盘") {
                 drives.forEach { drive ->
                     Link(drive.text("display_name"), drive.text("summary")) {

@@ -101,11 +101,15 @@ internal fun Pane(title: String, back: (() -> Unit)? = null, content: LazyListSc
 }
 
 @Composable
-internal fun Block(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Block(title: String, icon: String = "", content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(21.dp))
         .background(MaterialTheme.colorScheme.onSurface.copy(.065f)).padding(17.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (title.isNotBlank()) Text(title, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+        if (title.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (icon.isNotBlank()) Glyph(icon, MaterialTheme.colorScheme.onSurface)
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+        }
         content()
     }
 }
@@ -180,12 +184,55 @@ internal fun Confirm(title: String, message: String, cancel: () -> Unit, confirm
 private fun Preferences(page: JSONObject, actions: Actions) {
     val state = page.getJSONObject("state")
     var section by rememberSaveable { mutableStateOf("") }
-    val selected = page.rows("sections").find { it.text("id") == section }
-    val changes = remember(page, section) { mutableStateMapOf<String,String>() }
-    val cleared = remember(page, section) { mutableStateListOf<String>() }
+    val sections = remember(page) { page.rows("sections") }
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val wide = maxWidth >= 760.dp && maxHeight >= 410.dp
+        val active = section.ifEmpty { if (wide) sections.first().text("id") else "" }
+        val selected = sections.find { it.text("id") == active }
+        Row(Modifier.widthIn(max = 1160.dp).fillMaxSize()) {
+            if (wide || selected == null) {
+                Column(if (wide) Modifier.width(284.dp) else Modifier.fillMaxWidth()) {
+                    Pane("设置") {
+                        items(sections) { group ->
+                            val id = group.text("id")
+                            val ink = MaterialTheme.colorScheme.onSurface
+                            val chosen = id == active
+                            val tint = if (id == "reset") MaterialTheme.colorScheme.error else ink
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                                .background(ink.copy(if (chosen) .14f else .055f))
+                                .clickable { section = id }.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Box(Modifier.size(40.dp).background(tint.copy(.09f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center) {
+                                    Glyph(group.text("icon"), tint, Modifier.size(22.dp))
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(group.text("title"), color = tint, fontWeight = FontWeight.SemiBold)
+                                    if (!wide) Muted(group.text("description"))
+                                }
+                                if (!wide) Glyph("next", ink.copy(.55f), Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            if (wide) VerticalDivider(color = MaterialTheme.colorScheme.onSurface.copy(.08f))
+            if (selected != null) key(active) {
+                SettingsSection(state, selected, actions, if (wide) null else ({ section = "" }))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(state: JSONObject, selected: JSONObject, actions: Actions, back: (() -> Unit)?) {
+    val section = selected.text("id")
+    val changes = remember(state, section) { mutableStateMapOf<String,String>() }
+    val cleared = remember(state, section) { mutableStateListOf<String>() }
     val values = state.getJSONObject("values")
     val saved = state.getJSONObject("saved")
-    var ai by remember(page, section) { mutableStateOf(state.optBoolean("ai_enabled")) }
+    var ai by remember(state, section) { mutableStateOf(state.optBoolean("ai_enabled")) }
     fun requiresNewKey() = section == "ai" && ai && saved.optBoolean("LLM_API_KEY") &&
         changes["LLM_BASE_URL"]?.trim()?.trimEnd('/')?.let { it != values.text("LLM_BASE_URL").trimEnd('/') } == true &&
         changes["LLM_API_KEY"].isNullOrBlank()
@@ -195,22 +242,12 @@ private fun Preferences(page: JSONObject, actions: Actions) {
             put(name, changes[name] ?: values.text(name))
         }
     }
-    if (selected == null) {
-        Pane("设置") {
-            item { Block("") {
-                page.rows("sections").forEach { group ->
-                    Link(group.text("title"), group.text("description")) { section = group.text("id") }
-                }
-            } }
-        }
-        return
-    }
-    Pane(selected.text("title"), { section = "" }) {
+    Pane(selected.text("title"), back) {
         if (section == "reset") item {
             val info = state.getJSONObject("data")
             var confirm by remember { mutableStateOf("") }
             val parts = remember { mutableStateListOf<String>() }
-            Block("永久清除本机数据") {
+            Block("永久清除本机数据", "trash-2") {
                 Muted("操作不可撤销，不会删除网盘原文件。" + if (info.optBoolean("cloud")) "清除媒体库后云端快照也可能被清空。" else "")
                 info.rows("parts").forEach { part ->
                     val id = part.text("id")
@@ -227,7 +264,7 @@ private fun Preferences(page: JSONObject, actions: Actions) {
         } else {
             items(selected.rows("groups").filter { it.text("id") != "app" }) { group ->
                 val id = group.text("id")
-                Block(group.text("title")) {
+                Block(group.text("title"), group.text("icon")) {
                     val status = state.optJSONObject("status")?.optJSONObject(id)
                     Muted(listOf(status?.text("text").orEmpty(), group.text("description"))
                         .filter(String::isNotBlank).joinToString(" · "))

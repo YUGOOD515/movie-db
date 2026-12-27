@@ -3,13 +3,10 @@ package io.moviedb.standalone
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -163,10 +160,10 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 val wide = maxWidth >= 760.dp && maxHeight >= 500.dp
                 val short = maxHeight < 480.dp
                 val navigation = !setup && ready
-                var drawer by remember(wide, navigation) { mutableStateOf(false) }
+                var menu by remember(navigation) { mutableStateOf(false) }
                 val bottom = if (!navigation) 0.dp else if (short) 62.dp else 80.dp
                 val open: (String) -> Unit = { route ->
-                    drawer = false
+                    menu = false
                     if (route == HOME && path == HOME) scope.launch { scroll.animateScrollToItem(0) }
                     else pages.open(route)
                 }
@@ -184,7 +181,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                             }
                         }) {
                             LibraryHome(library, scroll, contentWidth,
-                                contentHeight, 0.dp, open, play)
+                                contentHeight, 0.dp, foreground && path == HOME && !menu && !playing, open, play)
                         }
                     }
                     if (path == HOME) {
@@ -211,22 +208,13 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                     }
                 }
                 if (playing) CircularProgressIndicator(Modifier.align(Alignment.Center))
-                AnimatedVisibility(navigation && !drawer,
-                    modifier = Modifier.align(if (wide) Alignment.BottomStart else Alignment.BottomCenter),
+                AnimatedVisibility(navigation && !menu,
+                    modifier = Modifier.align(Alignment.BottomCenter),
                     enter = fadeIn(tween(180)), exit = fadeOut(tween(100))) {
                     NativeDock(Modifier,
-                        if (path.startsWith("/title/")) pages.from else path, short, light, { drawer = true }, open)
+                        if (path.startsWith("/title/")) pages.from else path, wide, short, light, { menu = true }, open)
                 }
-                BackHandler(enabled = drawer) { drawer = false }
-                val slide = CubicBezierEasing(.32f, .72f, 0f, 1f)
-                AnimatedVisibility(drawer, enter = fadeIn(tween(180)), exit = fadeOut(tween(150))) {
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(.46f))
-                        .clickable(remember { MutableInteractionSource() }, null) { drawer = false })
-                }
-                val drawerWidth = minOf(306.dp, maxWidth * .86f)
-                AnimatedVisibility(drawer,
-                    enter = slideInHorizontally(tween(285, easing = slide)) { -it },
-                    exit = slideOutHorizontally(tween(210, easing = slide)) { -it }) {
+                if (menu) {
                     val collections = remember(home) {
                         home?.optJSONArray("collections")?.let { items ->
                             List(items.length()) { index ->
@@ -235,9 +223,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                             }
                         }.orEmpty()
                     }
-                    LibrarySidebar(Modifier.width(drawerWidth)
-                        .fillMaxHeight().padding(start = 10.dp, top = 10.dp, bottom = 10.dp),
-                        if (path.startsWith("/title/")) pages.from else path, light, collections, { drawer = false }, open) {
+                    LibraryMenu(path, wide, light, collections, { menu = false }, open) {
                         light = !light
                         val value = light
                         scope.launch { runCatching { nativeCall("set_theme", value) }.onFailure { toast("外观未能保存") } }

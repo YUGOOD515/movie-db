@@ -15,6 +15,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
+import coil.decode.SvgDecoder
+import coil.request.ImageRequest
+import java.io.File
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -58,21 +63,22 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             wide -> (maxHeight * if (seasons.isEmpty()) .65f else .55f).coerceIn(322.dp, 580.dp)
             else -> (maxHeight * .56f).coerceIn(326.dp, 520.dp)
         }
-        val scores = media.rows("ratings").filter { it.text("name") in listOf("IMDb", "豆瓣") }
-            .joinToString("   ") { it.text("name") + " " + it.text("score") }
+        val ratings = remember(media) { media.rows("ratings") }
+        val episodeCount = seasons.sumOf { it.optInt("episode_count") }
         val image = media.text("hero_image").ifEmpty { media.text("poster_path") }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
-                Box(Modifier.fillMaxWidth().height(hero).background(Color.Black)) {
+                Box(Modifier.fillMaxWidth().heightIn(min = hero).background(Color.Black)) {
                     if (image.isEmpty()) Landscape(Modifier.matchParentSize()) else Artwork(image, Modifier.matchParentSize())
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                         0f to Color.Black.copy(.24f), .3f to Color.Transparent, 1f to Color.Black.copy(.94f))))
                     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                         listOf(Color.Black.copy(if (wide) .6f else .28f), Color.Transparent))))
                     DetailBack(back)
-                    Column(Modifier.align(Alignment.BottomStart).padding(edge).widthIn(max = 570.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.align(Alignment.BottomStart).padding(horizontal = edge)
+                        .padding(top = 62.dp, bottom = if (short) 12.dp else edge).widthIn(max = 570.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 10.dp)) {
                         val logo = media.text("logo_path")
                         if (logo.isNotBlank()) {
                             Box(Modifier.widthIn(max = 340.dp).fillMaxWidth(.9f).height(if (short) 55.dp else if (wide) 100.dp else 62.dp)
@@ -82,10 +88,21 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                         } else Text(media.text("name"), color = Color.White, fontSize = if (wide) 38.sp else 30.sp,
                             lineHeight = 42.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val duration = media.text("runtime_label").let { if (it == "0 分钟") "不足 1 分钟" else it }
-                        Text(listOf(media.text("date_label"), if (seasons.isEmpty()) duration else
-                            media.text("season_count") + " 季", scores)
-                            .filter { it.isNotBlank() }.joinToString("   ·   "), color = Color.White.copy(.9f),
-                            fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val facts = buildList {
+                            add(media.text("date_label"))
+                            if (seasons.isEmpty()) add(duration) else {
+                                if (media.optInt("season_count") > 0) add("${media.optInt("season_count")} 季")
+                                add("$episodeCount 集")
+                            }
+                        }
+                        Text(facts.filter(String::isNotBlank).joinToString("   ·   "), color = Color.White.copy(.94f),
+                            fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+                        if (ratings.isNotEmpty()) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(if (wide) 13.dp else 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ratings.forEach { rating -> RatingBadge(rating, compact = !wide) }
+                            }
+                        }
                         val target = playable.text("play_url")
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button({ play(target) }, enabled = target.isNotBlank(),
@@ -168,7 +185,6 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                     }
                 }
             }
-            val ratings = media.rows("ratings")
             val split = maxWidth >= 900.dp && ratings.isNotEmpty()
             item {
                 Row(Modifier.padding(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(38.dp)) {
@@ -241,6 +257,27 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RatingBadge(rating: JSONObject, compact: Boolean) {
+    val context = LocalContext.current
+    val icon = rating.text("icon")
+    val request = remember(icon, context) {
+        ImageRequest.Builder(context).data(File(context.filesDir, "backend/static/$icon")).apply {
+            if (icon.endsWith(".svg")) decoderFactory(SvgDecoder.Factory())
+        }.build()
+    }
+    val height = if (compact) 15.dp else 17.dp
+    val width = when (rating.text("key")) {
+        "imdb", "letterboxd" -> height * 2
+        else -> height
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        AsyncImage(request, rating.text("name"), Modifier.size(width, height))
+        Text(rating.text("score"), color = Color.White, fontSize = if (compact) 12.sp else 13.sp, lineHeight = 18.sp,
+            fontWeight = FontWeight.SemiBold)
     }
 }
 

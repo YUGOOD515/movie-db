@@ -4,6 +4,12 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.tween
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -113,12 +119,12 @@ internal fun Welcome(ready: Boolean, short: Boolean, start: () -> Unit) {
             Text(if (ready) "媒体库还是空的" else "MovieDB", fontSize = if (ready) 30.sp else 43.sp,
                 letterSpacing = if (ready) 0.sp else (-1.6).sp, fontWeight = FontWeight.Bold, color = ink)
             Spacer(Modifier.height(10.dp))
-            Text(if (ready) "前往源数据，关联你的第一部作品。" else "连接网盘，建立你的电影和剧集库。",
+            Text(if (ready) "前往元数据，关联你的第一部作品。" else "连接网盘，建立你的电影和剧集库。",
                 color = ink.copy(.72f), fontSize = 16.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(28.dp))
             Button(start, Modifier.height(52.dp).widthIn(min = 184.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = background)) {
-                Text(if (ready) "前往源数据" else "添加片源", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(if (ready) "前往元数据" else "添加片源", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.width(10.dp))
                 Glyph("next", background, Modifier.size(17.dp))
             }
@@ -128,7 +134,7 @@ internal fun Welcome(ready: Boolean, short: Boolean, start: () -> Unit) {
 
 @Composable
 internal fun LibraryHome(
-    home: JSONObject, scroll: LazyListState, width: Dp, height: Dp, bottom: Dp,
+    home: JSONObject, scroll: LazyListState, width: Dp, height: Dp, bottom: Dp, autoPlay: Boolean,
     open: (String) -> Unit, play: (String) -> Unit
 ) {
     val featured = remember(home) { home.rows("featured") }
@@ -141,21 +147,19 @@ internal fun LibraryHome(
     val posters = ((width + gap - margin * 2) / 185.dp).toInt().coerceAtLeast(3)
     val posterWidth = if (wide) (width - margin * 2 - gap * (posters - 1)) / posters else width * .34f
     val watchWidth = (width * .61f).coerceIn(186.dp, 296.dp)
-    val roomAboveWatch = height - bottom - watchWidth * (9f / 16f) - 130.dp
     val heroHeight = when {
-        height < 480.dp -> maxOf(212.dp, height - bottom)
-        recent.isEmpty() -> height * .62f
-        wide && width > height -> maxOf(290.dp, minOf(height * .59f, roomAboveWatch))
-        wide -> height * .54f
-        else -> maxOf(222.dp, minOf(height * .58f, roomAboveWatch))
+        height < 480.dp -> height.coerceAtLeast(232.dp)
+        wide && width > height -> (height * .55f).coerceIn(300.dp, 510.dp)
+        wide -> (width * .66f).coerceAtMost(height * .58f)
+        else -> (height * .60f).coerceIn(300.dp, 520.dp)
     }
+    val atTop by remember(scroll) { derivedStateOf { scroll.firstVisibleItemIndex == 0 && !scroll.isScrollInProgress } }
     val ink = MaterialTheme.colorScheme.onSurface
     LazyColumn(state = scroll, modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = bottom + 28.dp)) {
         if (spotlight.isNotEmpty()) item("hero") {
-            Box(Modifier.padding(horizontal = margin, vertical = if (wide) 16.dp else 10.dp)
-                .clip(RoundedCornerShape(if (wide) 25.dp else 19.dp))) {
-                Hero(spotlight, if (wide && height >= 480.dp) (height * .50f).coerceIn(250.dp, 480.dp) else heroHeight, open, play)
+            key(spotlight.size) {
+                Hero(spotlight, heroHeight, wide, autoPlay && atTop, open, play)
             }
         }
         else item("heading") {
@@ -253,28 +257,47 @@ private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play
 }
 
 @Composable
-private fun Hero(items: List<JSONObject>, height: Dp, open: (String) -> Unit, play: (String) -> Unit) {
-    val state = rememberPagerState { items.size }
+private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: Boolean,
+                 open: (String) -> Unit, play: (String) -> Unit) {
+    val count = items.size
+    // Extra cycles keep the last-to-first transition a single swipe in either direction.
+    val start = if (count > 1) count * 500 else 0
+    val state = rememberPagerState(initialPage = start) { if (count > 1) count * 1001 else 1 }
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val dragged by state.interactionSource.collectIsDraggedAsState()
+    val scope = rememberCoroutineScope()
     val compact = height < 360.dp
+    val background = MaterialTheme.colorScheme.background
+    LaunchedEffect(count, autoPlay, pressed, dragged, state.settledPage) {
+        if (count <= 1 || !autoPlay || pressed || dragged) return@LaunchedEffect
+        delay(6000)
+        if (!state.isScrollInProgress) {
+            if (state.currentPage == state.pageCount - 1) state.scrollToPage(start + count - 1)
+            state.animateScrollToPage(state.currentPage + 1, animationSpec = tween(650))
+        }
+    }
     Box(Modifier.fillMaxWidth().height(height)) {
-        HorizontalPager(state, Modifier.fillMaxSize()) { page ->
-            val item = items[page]
+        HorizontalPager(state, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+            val item = items[page % count]
             val title = item.text("title")
             val local = item.text("backdrop").ifEmpty { item.text("poster") }
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable { open(item.text("detail_url")) }) {
+            Box(Modifier.fillMaxSize().background(Color.Black).clickable(interactions, null) { open(item.text("detail_url")) }) {
                 if (local.isEmpty()) Landscape(Modifier.fillMaxSize())
-                else Artwork(local, Modifier.fillMaxSize())
+                else Artwork(local, Modifier.fillMaxSize(), align = if (wide) androidx.compose.ui.BiasAlignment(0f, -.5f) else Alignment.Center)
+                if (wide) Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
+                    listOf(Color.Black.copy(.64f), Color.Transparent))))
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0f to Color.Black.copy(.03f), .33f to Color.Transparent, .78f to Color.Black.copy(.67f),
-                    1f to Color(0xff111418))))
+                    0f to Color.Black.copy(.03f), .33f to Color.Transparent, .78f to Color.Black.copy(.67f), .88f to Color.Black.copy(.8f),
+                    1f to background)))
                 val progress = item.optJSONObject("progress")
                 if (progress != null) {
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Color.White.copy(.23f))) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(progress.optDouble("ratio", 0.0).toFloat().coerceIn(0f, 1f)).background(Color.White))
                     }
                 }
-                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (compact) 20.dp else 32.dp)
-                    .padding(bottom = if (items.size > 1) 38.dp else 24.dp)
+                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (wide) 30.dp else 20.dp)
+                    .padding(bottom = if (items.size > 1) 52.dp else 32.dp)
                     .widthIn(max = 560.dp), horizontalAlignment = Alignment.Start) {
                     if (item.text("logo").isNotBlank() && item.text("backdrop").isNotBlank()) {
                         Artwork(item.text("logo"), Modifier.fillMaxWidth(.67f).height((height * .2f).coerceAtMost(116.dp))
@@ -311,12 +334,26 @@ private fun Hero(items: List<JSONObject>, height: Dp, open: (String) -> Unit, pl
                 }
             }
         }
+        if (count > 1 && wide) Row(Modifier.align(Alignment.BottomEnd).padding(end = 26.dp, bottom = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (step in listOf(-1, 1)) {
+                Surface(onClick = {
+                    scope.launch {
+                        val next = state.currentPage + step
+                        state.animateScrollToPage(next.coerceIn(0, state.pageCount - 1), animationSpec = tween(420))
+                    }
+                }, shape = CircleShape, color = Color.Black.copy(.48f),
+                    modifier = Modifier.size(48.dp).semantics { contentDescription = if (step < 0) "上一张" else "下一张" }) {
+                    Box(contentAlignment = Alignment.Center) { Glyph(if (step < 0) "back" else "next", Color.White) }
+                }
+            }
+        }
         if (items.size > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             repeat(items.size) { index ->
-                val selected = index == state.currentPage
+                val selected = index == state.currentPage % count
                 Box(Modifier.size(if (selected) 18.dp else 6.dp, 6.dp).clip(CircleShape)
-                    .background(Color.White.copy(if (selected) 1f else .45f)))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(if (selected) 1f else .45f)))
             }
         }
     }
