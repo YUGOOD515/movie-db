@@ -10,6 +10,9 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -140,18 +143,17 @@ internal fun LibraryHome(
 ) {
     val featured = remember(home) { home.rows("featured") }
     val wide = width >= 600.dp
-    val margin = if (wide) 26.dp else 16.dp
-    val gap = if (wide) 18.dp else 12.dp
+    val margin = if (wide) 20.dp else 16.dp
+    val gap = 12.dp
     val recent = remember(home) { home.rows("recent_watch") }
     val spotlight = featured.ifEmpty { recent.take(1) }
     val continueWatching = if (featured.isEmpty()) recent.drop(1) else recent
-    val posters = ((width + gap - margin * 2) / 185.dp).toInt().coerceAtLeast(3)
-    val posterWidth = if (wide) (width - margin * 2 - gap * (posters - 1)) / posters else width * .28f
-    val watchWidth = (width * .53f).coerceIn(176.dp, 296.dp)
+    val posterWidth = if (wide) 112.dp else width * .28f
+    val watchWidth = if (wide) (width * .205f).coerceIn(192.dp, 236.dp) else (width * .53f).coerceAtLeast(176.dp)
     val heroHeight = when {
         height < 480.dp -> height.coerceAtLeast(232.dp)
-        wide && width > height -> (height * .49f).coerceIn(300.dp, 510.dp)
-        wide -> (width * .66f).coerceAtMost(height * .58f)
+        wide && width > height -> (height * .53f).coerceIn(300.dp, 488.dp)
+        wide -> (width * .70f).coerceAtMost(height * .56f)
         continueWatching.isEmpty() -> (height * .67f).coerceIn(320.dp, 600.dp)
         // Leave the first row's title and progress above the floating navigation on launch.
         else -> minOf(height * .655f, height - bottom - watchWidth * (9f / 16f) - 110.dp)
@@ -187,17 +189,6 @@ internal fun LibraryHome(
                 }
             }
         }
-        val collections = home.rows("collections")
-        if (collections.isNotEmpty()) item("collections") {
-            Heading("收藏夹", margin) { open("/favorites") }
-            LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                items(collections) { entry ->
-                    Surface(onClick = { open(entry.text("detail_url")) }, shape = CircleShape, color = ink.copy(.09f)) {
-                        Text(entry.text("name") + "  " + entry.text("item_count"), Modifier.padding(18.dp, 13.dp), color = ink)
-                    }
-                }
-            }
-        }
         for ((key, name, route) in listOf(Triple("recent_added", "最近添加", "/recent"),
             Triple("unwatched", "未观看", "/unwatched"), Triple("top_movies", "最受好评的电影", "/top"))) {
             val entries = home.rows(key)
@@ -208,7 +199,7 @@ internal fun LibraryHome(
                     items(entries) { entry ->
                         Column(Modifier.width(posterWidth)
                             .clickable { open(entry.text("detail_url")) }) {
-                            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(RoundedCornerShape(if (wide) 16.dp else 12.dp))
+                            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(RoundedCornerShape(if (wide) 10.dp else 12.dp))
                                 .background(ink.copy(.08f)), Alignment.Center) {
                                 if (entry.text("poster").isEmpty()) {
                                     val hue = 205 + ((entry.text("detail_url").hashCode() and 0xffff) % 65)
@@ -222,13 +213,39 @@ internal fun LibraryHome(
                                 }
                                 Artwork(entry.text("poster"), Modifier.fillMaxSize())
                             }
-                            Text(entry.text("title"), Modifier.padding(top = 7.dp), color = ink, fontSize = 14.sp, lineHeight = 19.sp,
+                            Text(entry.text("title"), Modifier.padding(top = 7.dp), color = ink, fontSize = 13.sp, lineHeight = 18.sp,
                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(listOf(entry.text("year"), entry.text("rating")).filter(String::isNotEmpty).joinToString(" · "),
-                                color = ink.copy(.65f), fontSize = 12.sp, lineHeight = 17.sp)
+                                color = ink.copy(.65f), fontSize = 12.sp, lineHeight = 16.sp)
                         }
                     }
                 }
+            }
+        }
+        val collections = home.rows("collections")
+        if (collections.isNotEmpty()) item("collections") {
+            Heading("收藏夹", margin) { open("/favorites") }
+            LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                items(collections) { entry ->
+                    Surface(onClick = { open(entry.text("detail_url")) }, shape = CircleShape, color = ink.copy(.09f)) {
+                        Text(entry.text("name") + "  " + entry.text("item_count"), Modifier.padding(15.dp, 10.dp), color = ink, fontSize = 13.sp, lineHeight = 18.sp)
+                    }
+                }
+            }
+        }
+        item("shelves") {
+            val rows by produceState(emptyList<JSONObject>(), home) {
+                try {
+                    value = withContext(Dispatchers.IO) {
+                        JSONObject(nativeCall("browse", "/shelves").toString()).rows("shelves")
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    android.util.Log.w("MovieDB", "无法读取分类海报", e)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                rows.forEach { ShelfRow(it, margin, open) }
             }
         }
     }
@@ -239,8 +256,8 @@ private fun Heading(title: String, margin: Dp, open: (() -> Unit)? = null) {
     val ink = MaterialTheme.colorScheme.onSurface
     Row(Modifier.fillMaxWidth().padding(horizontal = margin).padding(top = 7.dp, bottom = 2.dp)
         .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), color = ink, fontSize = if (margin > 18.dp) 20.sp else 17.sp, fontWeight = FontWeight.Bold)
-        if (open != null) TextButton(open) { Text("查看全部", color = ink.copy(.75f)); Glyph("next", ink, Modifier.size(14.dp)) }
+        Text(title, Modifier.weight(1f), color = ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (open != null) TextButton(open) { Text("查看全部", color = ink.copy(.75f), fontSize = 13.sp); Glyph("next", ink, Modifier.size(14.dp)) }
     }
 }
 
@@ -249,10 +266,10 @@ private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play
     val ink = MaterialTheme.colorScheme.onSurface
     val progress = entry.optJSONObject("progress")
     Column(Modifier.width(width).clickable { open(entry.text("detail_url")) }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(17.dp)).background(Color(0xff313742))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(Color(0xff313742))) {
             if (entry.text("backdrop").isEmpty()) Landscape(Modifier.fillMaxSize())
             else Artwork(entry.text("backdrop"), Modifier.fillMaxSize())
-            Box(Modifier.align(Alignment.Center).size(42.dp).clip(CircleShape).background(Color.White.copy(.93f))
+            Box(Modifier.align(Alignment.Center).size(38.dp).clip(CircleShape).background(Color.White.copy(.93f))
                 .semantics { contentDescription = "播放" + entry.text("title") }
                 .clickable { play(entry.text("play_url")) }, Alignment.Center) {
                 Glyph("play", Color.Black, Modifier.size(24.dp))
@@ -261,7 +278,7 @@ private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress?.optDouble("ratio", 0.0)?.toFloat() ?: 0f).background(Color.White))
             }
         }
-        Text(entry.text("title"), Modifier.padding(top = 7.dp), color = ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
+        Text(entry.text("title"), Modifier.padding(top = 7.dp), color = ink, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(listOf(entry.text("subtitle"), progress?.text("position_label").orEmpty()).filter(String::isNotBlank).joinToString(" · "),
             color = ink.copy(.66f), fontSize = 12.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -308,26 +325,26 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                         Box(Modifier.fillMaxHeight().fillMaxWidth(progress.optDouble("ratio", 0.0).toFloat().coerceIn(0f, 1f)).background(Color.White))
                     }
                 }
-                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (wide) 30.dp else 20.dp)
+                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (wide) 24.dp else 20.dp)
                     .padding(bottom = if (items.size > 1) 42.dp else 28.dp)
-                    .widthIn(max = 560.dp).fillMaxWidth(), horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally) {
+                    .widthIn(max = 532.dp).fillMaxWidth(), horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally) {
                     if (item.text("logo").isNotBlank() && item.text("backdrop").isNotBlank()) {
-                        Artwork(item.text("logo"), Modifier.fillMaxWidth(if (wide) .67f else .72f).height((height * .17f).coerceAtMost(112.dp))
+                        Artwork(item.text("logo"), Modifier.widthIn(max = if (wide) 288.dp else 340.dp).fillMaxWidth(if (wide) 1f else .72f).height((height * .17f).coerceAtMost(88.dp))
                             .semantics { contentDescription = title }, logo = true, align = if (wide) Alignment.CenterStart else Alignment.Center)
-                    } else Text(title, color = Color.White, fontSize = if (compact) 23.sp else 32.sp, lineHeight = if (compact) 28.sp else 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    } else Text(title, color = Color.White, fontSize = if (compact) 22.sp else 27.sp, lineHeight = if (compact) 28.sp else 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val facts = listOf(item.text("subtitle"), progress?.text("position_label")?.let { "已观看 $it" }, item.text("year"), item.text("type_label"), item.text("runtime").takeIf { !compact && height > 450.dp },
                         item.text("rating").takeIf { it.isNotEmpty() }?.let { "IMDb $it" },
                         item.text("douban_rating").takeIf { it.isNotEmpty() }?.let { "豆瓣 $it" })
                         .filterNotNull().filter(String::isNotBlank).joinToString("  ·  ")
                     Text(facts, Modifier.padding(top = 9.dp), color = Color.White, fontSize = if (wide) 13.sp else 12.sp, lineHeight = 17.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (height > 410.dp && item.text("overview").isNotBlank()) Text(item.text("overview"),
-                        Modifier.padding(top = 7.dp), color = Color.White.copy(.85f), fontSize = if (wide) 14.sp else 12.sp,
-                        lineHeight = if (wide) 21.sp else 17.sp, maxLines = if (height > 500.dp) 3 else 2,
+                    if (height > 392.dp && item.text("overview").isNotBlank()) Text(item.text("overview"),
+                        Modifier.padding(top = 7.dp), color = Color.White.copy(.85f), fontSize = 12.sp,
+                        lineHeight = 17.sp, maxLines = if (height > 500.dp) 3 else 2,
                         textAlign = TextAlign.Start, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val target = item.text("play_url")
-                        if (target.isNotEmpty()) Button({ play(target) }, Modifier.height(46.dp),
+                        if (target.isNotEmpty()) Button({ play(target) }, Modifier.height(if (wide) 40.dp else 46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
                             Glyph("play", Color.Black, Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
@@ -336,11 +353,11 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                                 progress != null || item.text("play_label") == "继续播放" -> "继续观看"
                                 else -> "播放"
                             }
-                            Text(label, fontWeight = FontWeight.Bold)
+                            Text(label, fontWeight = FontWeight.Bold, fontSize = if (wide) 13.sp else 14.sp)
                         }
-                        Button({ open(item.text("detail_url")) }, Modifier.height(46.dp),
+                        Button({ open(item.text("detail_url")) }, Modifier.height(if (wide) 40.dp else 46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(.19f), contentColor = Color.White)) {
-                            Text("详情")
+                            Text("详情", fontSize = if (wide) 13.sp else 14.sp)
                         }
                     }
                 }
@@ -355,7 +372,7 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                         state.animateScrollToPage(next.coerceIn(0, state.pageCount - 1), animationSpec = tween(420))
                     }
                 }, shape = CircleShape, color = Color.Black.copy(.48f),
-                    modifier = Modifier.size(48.dp).semantics { contentDescription = if (step < 0) "上一张" else "下一张" }) {
+                    modifier = Modifier.size(40.dp).semantics { contentDescription = if (step < 0) "上一张" else "下一张" }) {
                     Box(contentAlignment = Alignment.Center) { Glyph(if (step < 0) "back" else "next", Color.White) }
                 }
             }

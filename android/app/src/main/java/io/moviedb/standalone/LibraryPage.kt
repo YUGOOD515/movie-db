@@ -29,7 +29,7 @@ internal fun JSONObject.strings(key: String): List<String> = optJSONArray(key)?.
 
 @Composable
 internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, back: () -> Unit,
-                         play: (String) -> Unit, toast: (String) -> Unit) {
+                         play: (String) -> Unit, toast: (String) -> Unit, edit: (String) -> Unit = {}) {
     var filters by rememberSaveable { mutableStateOf("") }
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -51,7 +51,8 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
         when {
             failed -> Button({ retry++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
             page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            detail -> key(page.text("media_id")) { TitlePage(page, play, toast, back) }
+            detail -> key(page.text("media_id")) { TitlePage(page, play, toast, back, edit) }
+            path.startsWith("/shelves/") && page.has("shelves") -> ShelfGrid(page, open, back)
             else -> PosterLibrary(page, path, { filters = it }, open, back)
         }
         if (failed || (detail && page == null)) DetailBack(back)
@@ -76,18 +77,69 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
     val options = page.optJSONObject("options")
     val filters = page.optJSONObject("filters")
     var search by rememberSaveable { mutableStateOf("") }
-    val results = remember(search, cards) { cards.filter { it.text("title").contains(search.trim(), true) } }
+    var listView by rememberSaveable { mutableStateOf(false) }
+    var order by rememberSaveable { mutableStateOf("") }
+    var type by rememberSaveable { mutableStateOf("") }
+    val results = remember(search, cards, order, type) {
+        val matches = cards.filter { it.text("title").contains(search.trim(), true) &&
+            (type.isEmpty() || it.text("type") == type) }
+        when (order) {
+            "year" -> matches.sortedByDescending { it.text("year").take(4) }
+            "rating" -> matches.sortedByDescending { it.optDouble("rating", -1.0) }
+            "name" -> matches.sortedBy { it.text("title").lowercase() }
+            else -> matches
+        }
+    }
+    fun resetScroll() { scope.launch { grid.scrollToItem(0) } }
+    fun setFilter(key: String, value: String) {
+        val builder = Uri.Builder()
+        for (field in listOf("type", "genre", "year", "rating", "language", "sort")) {
+            val v = if (field == key) value else filters?.text(field).orEmpty()
+            if (v.isNotBlank() && v !in listOf("all", "added")) builder.appendQueryParameter(field, v)
+        }
+        change(builder.build().toString())
+        resetScroll()
+    }
+    val currentSort = filters?.text("sort") ?: order
+    val currentType = filters?.text("type") ?: type
+    val actions = buildList {
+        val choices = listOf("added" to (if (path == "/top") "默认排序" else "添加日期"),
+            "year" to "发行年份", "name" to "片名", "rating" to "IMDb 评分")
+        choices.forEach { (key, label) ->
+            add(MenuAction(label, if (currentSort.ifBlank { "added" } == key) "check" else "list",
+                if (key == "added") "排序" else "") {
+                if (filters != null) setFilter("sort", key) else { order = key; resetScroll() }
+            })
+        }
+        for ((key, label) in listOf("all" to "全部类型", "movie" to "电影", "series" to "剧集")) {
+            add(MenuAction(label, if (currentType.ifBlank { "all" } == key) "check" else "film",
+                if (key == "all") "筛选" else "") {
+                if (filters != null) setFilter("type", key) else { type = key.takeUnless { it == "all" }.orEmpty(); resetScroll() }
+            })
+        }
+        add(MenuAction(if (listView) "海报网格" else "列表视图", if (listView) "/catalog" else "list", "切换视图") {
+            listView = !listView
+            resetScroll()
+        })
+    }
+    val shelves = remember(page) { page.rows("shelves") }
+    val showShelves = shelves.isNotEmpty() && search.isBlank() && !listView
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val phone = maxWidth < 600.dp
-        val edge = if (phone) 20.dp else 26.dp
-        val gap = if (phone) 12.dp else 18.dp
-        val columns = if (phone) GridCells.Fixed(if (maxWidth < 324.dp) 2 else 3) else GridCells.Adaptive(134.dp)
+        val edge = 20.dp
+        val gap = 12.dp
+        val columns = if (listView) GridCells.Fixed(1) else if (phone) GridCells.Fixed(if (maxWidth < 324.dp) 2 else 3) else GridCells.Adaptive(110.dp)
         val secondary = LocalOpenMenu.current == null
         LazyVerticalGrid(columns, Modifier.fillMaxSize(), state = grid,
             contentPadding = PaddingValues(edge, 8.dp, edge, LocalListBottom.current + 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (phone) 16.dp else 20.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (listView) 10.dp else 16.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                @Composable fun searchField(modifier: Modifier) {
+                    OutlinedTextField(search, { search = it; resetScroll() }, modifier, singleLine = true,
+                        leadingIcon = { Glyph("search", ink.copy(.65f)) }, shape = CircleShape,
+                        placeholder = { Text("搜索片名", fontSize = 14.sp) })
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (secondary) {
                         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                             IconButton(back, Modifier.align(Alignment.CenterStart).semantics { contentDescription = "返回" },
@@ -96,17 +148,17 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                             }
                             Text(page.text("title"), Modifier.padding(horizontal = 72.dp), fontSize = if (phone) 17.sp else 21.sp,
                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${results.size} 部", Modifier.align(Alignment.CenterEnd), color = ink.copy(.62f), fontSize = 13.sp)
+                            MenuButton(Modifier.align(Alignment.CenterEnd), actions = actions)
                         }
                     } else Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(page.text("title"), Modifier.weight(1f), fontSize = if (phone) 21.sp else 26.sp,
+                        Text(page.text("title"), Modifier.weight(1f), fontSize = 20.sp,
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${results.size} 部作品", color = ink.copy(.62f), fontSize = 13.sp)
-                        MenuButton(Modifier.padding(start = 10.dp))
+                        if (!phone && options != null) searchField(Modifier.padding(start = 14.dp).width(272.dp))
+                        MenuButton(Modifier.padding(start = 10.dp), actions = actions)
                     }
                     if (options != null && filters != null) {
-                        OutlinedTextField(search, { search = it; scope.launch { grid.scrollToItem(0) } },
-                            Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text("搜索片名") })
+                        if (phone) searchField(Modifier.fillMaxWidth())
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val choices = linkedMapOf("type" to listOf("movie","series"), "genre" to options.strings("genres"),
                                 "year" to options.strings("years"), "rating" to (9 downTo 1).map { it.toString() },
@@ -118,19 +170,13 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                                 val value = filters.text(key).removeSuffix(".0").takeUnless { it in listOf("all","added") }.orEmpty()
                                 Box {
                                     var show by remember { mutableStateOf(false) }
-                                    fun label(v: String) = names[v] ?: v.ifEmpty { labels[index] }
+                                    fun label(v: String) = names[v] ?: page.optJSONObject("genre_names")?.text(v).orEmpty().ifBlank { v.ifEmpty { labels[index] } }
                                     FilterChip(value.isNotEmpty(), { show = true }, { Text(label(value) + "  ▾") }, shape = CircleShape)
                                     DropdownMenu(show, { show = false }) {
                                         (listOf("") + choices.getValue(key)).forEach { option ->
                                             DropdownMenuItem({ Text(label(option)) }, onClick = {
                                                 show = false
-                                                val builder = Uri.Builder()
-                                                choices.keys.forEach { field ->
-                                                    val v = if (field == key) option else filters.text(field)
-                                                    if (v.isNotBlank()) builder.appendQueryParameter(field, v)
-                                                }
-                                                change(builder.build().toString())
-                                                scope.launch { grid.scrollToItem(0) }
+                                                setFilter(key, option)
                                             })
                                         }
                                     }
@@ -150,7 +196,28 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                     if (results.isEmpty()) Text("没有符合条件的作品", color = ink.copy(.62f))
                 }
             }
+            if (showShelves) {
+                shelves.forEach { shelf ->
+                    item(span = { GridItemSpan(maxLineSpan) }) { ShelfRow(shelf, 0.dp, open) }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("全部作品", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             items(results) { item ->
+                if (listView) {
+                    Row(Modifier.fillMaxWidth().clickable { open(item.text("detail_url")) },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Artwork(item.text("poster"), Modifier.size(48.dp, 72.dp).clip(RoundedCornerShape(7.dp)))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.text("title"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Muted(listOf(item.text("type_label"), item.text("year")).filter(String::isNotBlank).joinToString(" · "))
+                        }
+                        if (item.text("rating").isNotBlank()) Text("★ " + item.text("rating"), fontSize = 13.sp)
+                        Glyph("next", ink.copy(.54f), Modifier.size(16.dp))
+                    }
+                    return@items
+                }
                 Column(Modifier.clickable { open(item.text("detail_url")) }) {
                     Box(Modifier.fillMaxWidth().aspectRatio(2f/3).clip(RoundedCornerShape(if (phone) 12.dp else 14.dp)).background(ink.copy(.08f)),
                         contentAlignment = Alignment.Center) {
@@ -165,7 +232,7 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                         }
                     }
                     Text(item.text("title"), Modifier.padding(top = 7.dp), fontWeight = FontWeight.SemiBold,
-                        fontSize = if (phone) 13.sp else 15.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(listOf(item.text("type_label"), item.text("year")).filter(String::isNotBlank).joinToString(" · "),
                         fontSize = 12.sp, lineHeight = 17.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink.copy(.66f))

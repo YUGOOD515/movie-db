@@ -80,8 +80,12 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
                         if (showCount) Muted("${results.size} 部作品")
                         Spacer(Modifier.weight(1f))
                         if (wide) search(Modifier.width(330.dp))
-                        TextButton({ actions.post("/manager/ratings/refresh") { actions.open("/tasks") } }) { Text("刷新评分") }
-                        MenuButton()
+                        MenuButton(actions = listOf(
+                            MenuAction("刷新评分", "star") { actions.post("/manager/ratings/refresh") { actions.open("/tasks") } },
+                            MenuAction("查看失效作品", "folder") { query = ""; mode = "失效"; resetScroll() },
+                            MenuAction("清除筛选", "refresh") { mode = "全部"; query = ""; resetScroll() },
+                            MenuAction("任务中心", "/tasks") { actions.open("/tasks") }
+                        ))
                     }
                     if (!wide) search(Modifier.fillMaxWidth())
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -145,7 +149,7 @@ private enum class ArtworkKind(val group: String, val field: String, val label: 
 }
 
 @Composable
-private fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivity, close: () -> Unit) {
+internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivity, fromDetail: Boolean = false, close: () -> Unit) {
     val selected = media.text("media_id")
     val choices = remember { mutableStateMapOf<String, Int>() }
     var removal by remember { mutableStateOf<JSONObject?>(null) }
@@ -213,7 +217,7 @@ private fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivit
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton({ close(); actions.open(media.text("detail_url")) }, enabled = !actions.busy) { Text("查看详情") }
+                        if (!fromDetail) TextButton({ close(); actions.open(media.text("detail_url")) }, enabled = !actions.busy) { Text("查看详情") }
                         TextButton({ actions.run { removal = JSONObject(nativeCall("removal_preview", selected).toString()) } }) {
                             Text("从媒体库移除", color = MaterialTheme.colorScheme.error)
                         }
@@ -240,7 +244,7 @@ private fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivit
             { removal = null }) {
             removal = null
             actions.post("/title/$selected/deletion", json("token" to plan.text("token"))) {
-                close(); actions.refresh(); actions.toast(it.text("message"))
+                close(); if (fromDetail) actions.back() else actions.refresh(); actions.toast(it.text("message"))
             }
         }
     }

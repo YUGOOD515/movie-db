@@ -15,7 +15,8 @@ def browse(target):
     from queries.collection import query_collection
     from viewmodels.collection import build_collection_viewmodel
     from queries.catalog import query_catalog, get_catalog_options
-    from viewmodels.catalog import parse_catalog_filters, build_catalog_viewmodel, build_library_viewmodel
+    from viewmodels.catalog import (GENRE_NAMES, catalog_shelves, parse_catalog_filters,
+                                    build_catalog_viewmodel, build_library_viewmodel)
     from queries.home import get_recently_added, get_unwatched, get_top_rated_movies
 
     path = urlsplit(target).path
@@ -29,14 +30,26 @@ def browse(target):
             if not raw:
                 raise ValueError("找不到这部作品")
             result = build_title_viewmodel(raw, return_to=target, select_resume=request.args.get("resume") == "1")
+            result["genres"] = [GENRE_NAMES.get(name, name) for name in result["genres"]]
         elif path == "/favorites" or collection:
             raw = query_collection(db, int(collection[1])) if collection else query_collection(db)
             if raw is None:
                 raise ValueError("找不到收藏夹")
             result = build_collection_viewmodel(raw)
+            for item, row in zip(result["items"], raw["items"]):
+                item["rating"] = row.get("average_rating")
+        elif path == "/shelves" or path.startswith("/shelves/"):
+            section = path.removeprefix("/shelves").strip("/")
+            if section not in ("", "genre", "score", "decade"):
+                raise ValueError("未知分类")
+            result = catalog_shelves(query_catalog(db, parse_catalog_filters({})), section, request.args.get("value"))
         elif path == "/catalog":
             filters = parse_catalog_filters(request.args)
-            result = build_catalog_viewmodel(query_catalog(db, filters), get_catalog_options(db), filters)
+            rows = query_catalog(db, filters)
+            result = build_catalog_viewmodel(rows, get_catalog_options(db), filters)
+            if not request.args:
+                result["shelves"] = catalog_shelves(rows)["shelves"]
+            result["genre_names"] = GENRE_NAMES
             result["title"] = "分类"
         else:
             query, label, limit = {
@@ -55,7 +68,7 @@ def favorite(collection, title):
     return toggle_library_collection_item(app.config["DATABASE"], int(collection), title)
 
 
-def management(path):
+def management(path, title_id=None):
     from dataclasses import asdict
     from app import app
     from models.database import get_db
@@ -66,7 +79,7 @@ def management(path):
     with app.test_request_context(path):
         if path == "/media":
             from app import missing_by_title
-            result = build_manager_viewmodel(query_manager(get_db(), query=None, title_type="all"),
+            result = build_manager_viewmodel(query_manager(get_db(), query=title_id, title_type="all"),
                                              missing=missing_by_title(app.config["DATABASE"]))
         elif path == "/settings":
             result = {"sections": [asdict(section) for section in settings.SECTIONS]}

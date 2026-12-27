@@ -1,8 +1,61 @@
+from urllib.parse import urlencode
+
 from viewmodels.cards import build_poster_card
 
 
 VALID_TYPES = {"all", "movie", "series"}
 VALID_SORTS = {"added", "rating", "year", "name"}
+
+GENRE_NAMES = {
+    "Action": "动作", "Adventure": "冒险", "Animation": "动画", "Biography": "传记",
+    "Comedy": "喜剧", "Crime": "犯罪", "Documentary": "纪录片", "Drama": "剧情",
+    "Family": "家庭", "Fantasy": "奇幻", "History": "历史", "Horror": "恐怖",
+    "Music": "音乐", "Musical": "歌舞", "Mystery": "悬疑", "Romance": "爱情",
+    "Sci-Fi": "科幻", "Sport": "运动", "Thriller": "惊悚", "War": "战争", "Western": "西部",
+}
+
+
+def catalog_shelves(rows, section=None, value=None):
+    """Build shelves and their drill-downs from the same title membership rules."""
+    groups = {"genre": {}, "score": {}, "decade": {}}
+    names = {"genre": "类型", "score": "IMDb 评分", "decade": "发行年代"}
+    for row in rows:
+        for genre in dict.fromkeys(part.strip() for part in (row.get("genres") or "").split(",")):
+            if genre:
+                groups["genre"].setdefault(genre, []).append(row)
+        score = row.get("average_rating")
+        if score is not None:
+            groups["score"].setdefault(str(int(score)), []).append(row)
+        year = row.get("start_year")
+        if year:
+            groups["decade"].setdefault(str(int(year) // 10 * 10), []).append(row)
+
+    def label(key, token):
+        if key == "genre":
+            return GENRE_NAMES.get(token, token)
+        return token + (" 分" if key == "score" else " 年代")
+
+    if section and value is not None:
+        return build_library_viewmodel(groups[section].get(value, []), title=label(section, value),
+                                       description="", empty_message="暂无作品", show_rating=True)
+    shelves = []
+    for key, buckets in groups.items():
+        if not buckets or (section and key != section):
+            continue
+        order = (sorted(buckets, key=lambda token: (-len(buckets[token]), token)) if key == "genre"
+                 else sorted(buckets, key=int, reverse=True))
+        cards = []
+        used = set()
+        for token in order:
+            titles = buckets[token]
+            # Keep the centre poster distinct across overlapping genres when possible.
+            available = dict.fromkeys(row["poster_path"] for row in titles if row.get("poster_path"))
+            posters = sorted(available, key=used.__contains__)[:3]
+            used.update(posters)
+            cards.append({"label": label(key, token), "count": len(titles), "posters": posters,
+                          "url": f"/shelves/{key}?" + urlencode({"value": token})})
+        shelves.append({"title": names[key], "url": f"/shelves/{key}", "cards": cards})
+    return {"title": names.get(section, "分类"), "shelves": shelves}
 
 
 def parse_catalog_filters(arguments) -> dict:

@@ -31,11 +31,11 @@ import org.json.JSONObject
 
 @Composable
 private fun SectionTitle(label: String) {
-    Text(label, fontWeight = FontWeight.Bold, fontSize = 21.sp, modifier = Modifier.padding(top = 12.dp))
+    Text(label, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 5.dp))
 }
 
 @Composable
-internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String) -> Unit, back: () -> Unit) {
+internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String) -> Unit, back: () -> Unit, edit: (String) -> Unit) {
     val seasons = remember(media) { media.rows("seasons") }
     val initial = media.optJSONObject("selected_episode")
     val initialId = initial?.text("episode_id").orEmpty()
@@ -56,17 +56,104 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 620.dp
-        val edge = if (wide && maxHeight >= 360.dp) 32.dp else 16.dp
+        val edge = if (wide) 20.dp else 16.dp
         val short = maxHeight < 360.dp
         val hero = when {
             short -> maxHeight.coerceAtLeast(248.dp)
-            wide -> (maxHeight * if (seasons.isEmpty()) .65f else .55f).coerceIn(322.dp, 580.dp)
+            wide -> minOf(maxWidth * .70f, maxHeight * .58f).coerceIn(310.dp, 570.dp)
             else -> (maxHeight * .56f).coerceIn(326.dp, 520.dp)
         }
         val ratings = remember(media) { media.rows("ratings") }
         val episodeCount = seasons.sumOf { it.optInt("episode_count") }
         val image = media.text("hero_image").ifEmpty { media.text("poster_path") }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalListBottom.current + 24.dp),
+        val scroll = rememberLazyListState()
+        val versions = playable.rows("versions")
+        val menu = buildList {
+            add(MenuAction("更换海报和背景", "image") { edit(media.text("media_id")) })
+            if (versions.isNotEmpty()) add(MenuAction("查看媒体版本", "list") {
+                scope.launch {
+                    val infoIndex = scroll.layoutInfo.totalItemsCount - versions.size - 1
+                    scroll.animateScrollToItem(infoIndex.coerceAtLeast(0))
+                }
+            })
+            media.rows("external_links").forEach { link ->
+                add(MenuAction("在 ${link.text("label")} 中查看", "external") { external(link.text("url")) })
+            }
+        }
+        @Composable fun controls() {
+            val target = playable.text("play_url")
+            Row(Modifier.widthIn(max = if (wide) 268.dp else 310.dp).fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button({ play(target) }, enabled = target.isNotBlank(),
+                    modifier = Modifier.widthIn(max = 246.dp).weight(1f).height(48.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color.Black,
+                        disabledContainerColor = Color.White.copy(.18f),
+                        disabledContentColor = Color.White.copy(.65f)
+                    )) {
+                    Glyph("play", if (target.isBlank()) Color.White.copy(.65f) else Color.Black, Modifier.size(18.dp))
+                    Spacer(Modifier.width(9.dp))
+                    Text(if (target.isBlank()) "暂无片源" else playable.text("play_label").ifBlank { "播放" },
+                        fontSize = if (wide) 14.sp else 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (favorite != null) Surface(onClick = {
+                    saving = true
+                    scope.launch {
+                        try { saved = nativeCall("favorite", favorite.getInt("collection_id"), media.text("media_id")).toBoolean() }
+                        catch (e: Exception) { if (e !is CancellationException) toast("收藏更新失败") }
+                        finally { saving = false }
+                    }
+                }, enabled = !saving, color = if (saved) Color.White else Color.White.copy(.22f), shape = CircleShape,
+                    modifier = Modifier.size(48.dp).semantics { contentDescription = if (saved) "取消收藏" else "加入收藏" }) {
+                    Box(contentAlignment = Alignment.Center) { Glyph("/favorites", if (saved) Color.Black else Color.White) }
+                }
+            }
+        }
+        @Composable fun metadata(modifier: Modifier) {
+            Column(modifier, horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (short) 4.dp else 7.dp)) {
+                val logo = media.text("logo_path")
+                if (logo.isNotBlank()) {
+                    Box(Modifier.widthIn(max = 306.dp).fillMaxWidth(if (wide) .9f else .76f).height(if (short) 55.dp else if (wide) 91.dp else 76.dp)
+                        .semantics { contentDescription = media.text("name") }) {
+                        Artwork(logo, Modifier.fillMaxSize(), logo = true, align = if (wide) Alignment.CenterStart else Alignment.Center)
+                    }
+                } else Text(media.text("name"), color = Color.White, fontSize = 30.sp,
+                    lineHeight = 42.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val source = playable.optJSONObject("featured_source")
+                val duration = source?.text("duration_label").orEmpty().ifBlank { playable.text("runtime_label") }
+                val facts = buildList {
+                    add(media.text("date_label"))
+                    if (seasons.isNotEmpty()) {
+                        if (media.optInt("season_count") > 0) add("${media.optInt("season_count")} 季")
+                        add("$episodeCount 集")
+                    }
+                    if (wide) add(media.strings("genres").take(5).joinToString(" / "))
+                    if (!wide && seasons.isEmpty()) add(duration)
+                }
+                Text(facts.filter(String::isNotBlank).joinToString("  ·  "), color = Color.White.copy(.96f),
+                    fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (wide) {
+                    val file = listOf(if (current != null) "第 ${current.text("episode_number")} 集" else "",
+                        duration, source?.text("file_size_label").orEmpty()).filter { it.isNotBlank() && it != "未知" }
+                    if (file.isNotEmpty()) Text(file.joinToString("  ·  "), color = Color.White.copy(.85f),
+                        fontSize = 12.sp, lineHeight = 16.sp)
+                }
+                if (ratings.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(if (wide) 11.dp else 8.dp,
+                        if (wide) Alignment.Start else Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ratings.forEach { rating ->
+                            RatingBadge(rating) {
+                                if (rating.text("url").isNotBlank()) external(rating.text("url")) else toast(rating.text("title"))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = LocalListBottom.current + 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
                 Box(Modifier.fillMaxWidth().heightIn(min = hero).background(Color.Black)) {
@@ -76,58 +163,30 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                         listOf(Color.Black.copy(if (wide) .6f else .28f), Color.Transparent))))
                     DetailBack(back)
-                    Column(Modifier.align(if (wide) Alignment.BottomStart else Alignment.BottomCenter).padding(horizontal = edge)
-                        .padding(top = 62.dp + WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding(), bottom = if (short) 12.dp else edge).widthIn(max = 570.dp),
-                        horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(if (short) 6.dp else 10.dp)) {
-                        val logo = media.text("logo_path")
-                        if (logo.isNotBlank()) {
-                            Box(Modifier.widthIn(max = 340.dp).fillMaxWidth(if (wide) .9f else .76f).height(if (short) 55.dp else if (wide) 100.dp else 76.dp)
-                                .semantics { contentDescription = media.text("name") }) {
-                                Artwork(logo, Modifier.fillMaxSize(), logo = true, align = if (wide) Alignment.CenterStart else Alignment.Center)
-                            }
-                        } else Text(media.text("name"), color = Color.White, fontSize = if (wide) 38.sp else 30.sp,
-                            lineHeight = 42.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val duration = media.text("runtime_label").let { if (it == "0 分钟") "不足 1 分钟" else it }
-                        val facts = buildList {
-                            add(media.text("date_label"))
-                            if (seasons.isEmpty()) add(duration) else {
-                                if (media.optInt("season_count") > 0) add("${media.optInt("season_count")} 季")
-                                add("$episodeCount 集")
-                            }
+                    MenuButton(Modifier.align(Alignment.TopEnd).statusBarsPadding()
+                        .padding(top = 8.dp, end = edge), overImage = true, actions = menu)
+                    val inset = 66.dp + WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+                    if (wide) {
+                        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = edge)
+                            .padding(top = inset, bottom = 20.dp), verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            metadata(Modifier.weight(1f))
+                            controls()
                         }
-                        Text(facts.filter(String::isNotBlank).joinToString("   ·   "), color = Color.White.copy(.94f),
-                            fontSize = if (wide) 15.sp else 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
-                        if (ratings.isNotEmpty()) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(if (wide) 13.dp else 8.dp, if (wide) Alignment.Start else Alignment.CenterHorizontally),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                ratings.forEach { rating -> RatingBadge(rating, compact = !wide) }
-                            }
-                        }
-                        val target = playable.text("play_url")
-                        Row(Modifier.widthIn(max = if (wide) 370.dp else 310.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Button({ play(target) }, enabled = target.isNotBlank(),
-                                modifier = Modifier.widthIn(max = 246.dp).weight(1f, fill = !wide).height(48.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
-                                Glyph("play", Color.Black, Modifier.size(18.dp))
-                                Spacer(Modifier.width(9.dp))
-                                Text(if (target.isBlank()) "暂无片源" else playable.text("play_label").ifBlank { "播放" },
-                                    fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (favorite != null) Surface(onClick = {
-                                saving = true
-                                scope.launch {
-                                    try { saved = nativeCall("favorite", favorite.getInt("collection_id"), media.text("media_id")).toBoolean() }
-                                    catch (e: Exception) { if (e !is CancellationException) toast("收藏更新失败") }
-                                    finally { saving = false }
-                                }
-                            }, enabled = !saving, color = if (saved) Color.White else Color.White.copy(.22f), shape = CircleShape,
-                                modifier = Modifier.size(48.dp).semantics { contentDescription = if (saved) "取消收藏" else "加入收藏" }) {
-                                Box(contentAlignment = Alignment.Center) { Glyph("/favorites", if (saved) Color.Black else Color.White) }
-                            }
+                    } else {
+                        Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = edge)
+                            .padding(top = inset, bottom = if (short) 12.dp else edge),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            metadata(Modifier.fillMaxWidth())
+                            controls()
                         }
                     }
+                }
+            }
+            item {
+                Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (!wide && media.strings("genres").isNotEmpty()) Muted(media.strings("genres").joinToString("  ·  "))
+                    Synopsis(media.text("overview"))
                 }
             }
             if (seasons.isNotEmpty()) {
@@ -145,7 +204,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                 item {
                     key(seasonNumber, initialId) {
                         val rail = rememberLazyListState(episodes.indexOf(current).coerceAtLeast(0))
-                        val cardWidth = if (wide) 224.dp else 162.dp
+                        val cardWidth = if (wide) 198.dp else 162.dp
                         val centerOffset = with(androidx.compose.ui.platform.LocalDensity.current) {
                             ((maxWidth - cardWidth) / 2 - edge).roundToPx().coerceAtLeast(0)
                         }
@@ -165,7 +224,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                                             .fillMaxWidth((ep.optDouble("progress").toFloat() / 100f).coerceIn(0f, 1f)).height(4.dp).background(Color.White))
                                     }
                                     Text("第 ${ep.text("episode_number")} 集  " + ep.text("episode_name"), Modifier.padding(top = 8.dp),
-                                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         color = if (active) ink else ink.copy(.72f))
                                 }
                             }
@@ -187,42 +246,19 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                     }
                 }
             }
-            val split = maxWidth >= 900.dp && ratings.isNotEmpty()
-            item {
-                Row(Modifier.padding(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(38.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionTitle(media.text("name"))
-                        val genres = media.strings("genres")
-                        if (genres.isNotEmpty()) Muted(genres.joinToString("  ·  "))
-                        if (media.text("tagline").isNotBlank()) Text(media.text("tagline"), color = ink.copy(.65f))
-                        Synopsis(media.text("overview"))
-                    }
-                    if (split) Column(Modifier.weight(.74f)) {
-                        SectionTitle("评分")
-                        FlowRow(maxItemsInEachRow = 3, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            ratings.forEach { Rating(it, ::external, toast, Modifier.weight(1f)) }
-                        }
-                    }
-                }
-            }
-            if (!split && ratings.isNotEmpty()) item {
-                LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                    items(ratings) { Rating(it, ::external, toast) }
-                }
-            }
             val cast = media.rows("cast")
             if (cast.isNotEmpty()) {
                 item { Box(Modifier.padding(horizontal = edge)) { SectionTitle("演员阵容") } }
                 item {
-                    LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(cast) { person ->
-                            Column(Modifier.width(if (wide) 100.dp else 76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(Modifier.size(if (wide) 86.dp else 74.dp).clip(RoundedCornerShape(15.dp)).background(ink.copy(.1f)), Alignment.Center) {
+                            Column(Modifier.width(if (wide) 80.dp else 76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(Modifier.size(if (wide) 80.dp else 74.dp).clip(RoundedCornerShape(15.dp)).background(ink.copy(.1f)), Alignment.Center) {
                                     Text(person.text("name").take(1), color = ink.copy(.45f))
                                     Artwork(person.text("image"), Modifier.fillMaxSize())
                                 }
                                 Text(person.text("name"), Modifier.padding(top = 8.dp), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(person.text("character"), color = ink.copy(.62f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(person.text("character"), color = ink.copy(.62f), fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -230,7 +266,8 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             }
             item {
                 Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("作品信息")
+                    SectionTitle(media.text("name"))
+                    if (media.text("tagline").isNotBlank()) Muted(media.text("tagline"))
                     Text(listOf(media.text("original_name"),media.text("date_label"),media.text("media_id"))
                         .filter { it.isNotBlank() }.joinToString("  ·  "), color = ink.copy(.72f))
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -263,7 +300,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
 }
 
 @Composable
-private fun RatingBadge(rating: JSONObject, compact: Boolean) {
+private fun RatingBadge(rating: JSONObject, onClick: () -> Unit) {
     val context = LocalContext.current
     val icon = rating.text("icon")
     val request = remember(icon, context) {
@@ -271,26 +308,15 @@ private fun RatingBadge(rating: JSONObject, compact: Boolean) {
             if (icon.endsWith(".svg")) decoderFactory(SvgDecoder.Factory())
         }.build()
     }
-    val height = if (compact) 15.dp else 17.dp
+    val height = 15.dp
     val width = when (rating.text("key")) {
         "imdb", "letterboxd" -> height * 2
         else -> height
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+    Row(Modifier.clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         AsyncImage(request, rating.text("name"), Modifier.size(width, height))
-        Text(rating.text("score"), color = Color.White, fontSize = if (compact) 12.sp else 13.sp, lineHeight = 18.sp,
+        Text(rating.text("score"), color = Color.White, fontSize = 12.sp, lineHeight = 18.sp,
             fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun Rating(rating: JSONObject, external: (String) -> Unit, toast: (String) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier.clickable {
-        if (rating.text("url").isNotBlank()) external(rating.text("url")) else toast(rating.text("title"))
-    }.padding(vertical = 8.dp)) {
-        Text(rating.text("score"), fontSize = 23.sp, fontWeight = FontWeight.Bold)
-        Text(rating.text("name").replace("Rotten Tomatoes ", "烂番茄"),
-            color = MaterialTheme.colorScheme.onSurface.copy(.64f), fontSize = 13.sp)
     }
 }
 

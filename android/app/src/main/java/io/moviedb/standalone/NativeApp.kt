@@ -32,24 +32,19 @@ internal const val HOME = "/"
 internal const val SOURCES = "/media/sources"
 internal const val SETUP = "/setup"
 private fun isTab(path: String) = path in mainTabs || path.startsWith("/collection/")
-private fun isLibrary(path: String) = path.startsWith("/collection/") ||
+private fun isLibrary(path: String) = path.startsWith("/collection/") || path.startsWith("/shelves/") ||
     path in listOf("/catalog", "/favorites", "/recent", "/unwatched", "/top")
 
 private class Navigation(start: String) {
     var current by mutableStateOf(start)
-    private var from = HOME
-    private var menuSource = HOME
+    private val history = mutableListOf<String>()
     fun open(path: String) {
-        if (path.startsWith("/title/") && !current.startsWith("/title/")) from = current
-        if (isTab(current) && !isTab(path)) menuSource = current
+        if (path == current) return
+        if (isTab(path) || path == SETUP) history.clear() else history.add(current)
         current = path
     }
     fun back() {
-        current = when {
-            current.startsWith("/title/") -> from
-            isTab(current) -> HOME
-            else -> menuSource
-        }
+        current = history.removeLastOrNull() ?: HOME
     }
 }
 
@@ -235,7 +230,23 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                             }
                         } else if (path.startsWith("/title/")) {
                             // Reopening a title must resolve the latest watched episode, not a stale selection.
-                            key(path) { LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast) }
+                            key(path) {
+                                var editing by remember { mutableStateOf<JSONObject?>(null) }
+                                var artworkRevision by remember { mutableIntStateOf(0) }
+                                val detailScope = rememberCoroutineScope()
+                                val actions = remember {
+                                    Actions(service, detailScope, open, pages::back, toast) { artworkRevision++ }
+                                }
+                                LibraryPage(path, host.playbackRevision.intValue + artworkRevision, open, pages::back, play, toast) { id ->
+                                    actions.run {
+                                        val entries = withContext(Dispatchers.IO) {
+                                            JSONObject(nativeCall("management", "/media", id).toString()).rows("media_items")
+                                        }
+                                        editing = entries.first { it.text("media_id") == id }
+                                    }
+                                }
+                                editing?.let { ArtworkDialog(it, actions, host, fromDetail = true) { editing = null } }
+                            }
                         } else Box(Modifier.fillMaxSize().padding(top = top)) {
                             libraryState.SaveableStateProvider(path) {
                                 if (isLibrary(path)) LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast)

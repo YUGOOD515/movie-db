@@ -199,7 +199,19 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
     val picked = remember(source, tab, query, current?.text("status")) { mutableStateListOf<String>() }
     var batch by remember { mutableStateOf<List<SourceRecord>>(emptyList()) }
     lists.SaveableStateProvider("main") {
-        Pane(if (setup) "添加片源" else "元数据", if (setup) ({ actions.open(HOME) }) else null) {
+        val menu = buildList {
+            add(MenuAction("添加网盘", "cloud-upload") { subpage = "add" })
+            if (current != null) {
+                add(MenuAction("添加扫描目录", "folder") { subpage = "browse" })
+                add(MenuAction("已关联文件", "film") { subpage = "linked" })
+                if (!running && enabled.isNotEmpty()) add(MenuAction("扫描全部", "refresh") {
+                    actions.post(DISCOVERY) { scan = it }
+                })
+            }
+            add(MenuAction("刷新列表", "refresh", run = actions.refresh))
+            add(MenuAction("任务中心", "/tasks") { actions.open("/tasks") })
+        }
+        Pane(if (setup) "添加片源" else "元数据", if (setup) ({ actions.open(HOME) }) else null, menu) {
             item { Block("网盘") {
                 drives.forEach { drive ->
                     Link(drive.text("display_name"), drive.text("summary")) {

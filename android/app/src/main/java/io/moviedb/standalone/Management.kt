@@ -83,7 +83,8 @@ internal fun Management(path: String, service: LocalService, host: MainActivity,
 }
 
 @Composable
-internal fun Pane(title: String, back: (() -> Unit)? = null, content: LazyListScope.() -> Unit) {
+internal fun Pane(title: String, back: (() -> Unit)? = null, menu: List<MenuAction> = emptyList(),
+                  content: LazyListScope.() -> Unit) {
     if (back != null) BackHandler { back() }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 890.dp).fillMaxWidth().padding(16.dp, 8.dp),
@@ -92,7 +93,7 @@ internal fun Pane(title: String, back: (() -> Unit)? = null, content: LazyListSc
                 Glyph("back", MaterialTheme.colorScheme.onSurface)
             }
             Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, maxLines = 2)
-            if (back == null) MenuButton()
+            if (back == null) MenuButton(actions = menu)
         }
         key(title) {
             LazyColumn(Modifier.widthIn(max = 890.dp).fillMaxWidth(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, LocalListBottom.current + 16.dp),

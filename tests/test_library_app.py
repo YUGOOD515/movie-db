@@ -561,6 +561,27 @@ class LibraryIntegrationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             browse("/title/tt0000000000000")
 
+    def test_native_category_shelves_match_their_titles(self):
+        from android.app.src.main.python import native_library
+
+        def browse(path):
+            return json.loads(native_library.browse(path))
+
+        groups = browse("/shelves")["shelves"]
+        self.assertEqual(groups, browse("/catalog")["shelves"])
+        self.assertEqual({shelf["title"] for shelf in groups}, {"类型", "IMDb 评分", "发行年代"})
+        for shelf in groups:
+            self.assertEqual(browse(shelf["url"])["shelves"], [shelf])
+            for card in shelf["cards"]:
+                page = browse(card["url"])
+                self.assertEqual(page["title"], card["label"])
+                self.assertEqual(len(page["items"]), card["count"])
+                self.assertLessEqual(len(card["posters"]), 3)
+                self.assertEqual(len(card["posters"]), len(set(card["posters"])))
+                self.assertTrue(set(card["posters"]) <= {item["poster"] for item in page["items"]})
+        with self.assertRaises(ValueError):
+            browse("/shelves/unknown")
+
     def test_native_android_filename_rules(self):
         from android.app.src.main.python.native_library import match_filenames
 

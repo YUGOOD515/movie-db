@@ -48,6 +48,9 @@ private val symbols = mapOf(
     "/catalog" to "M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z",
     "/favorites" to "M5 21V5Q5 3 7 3H17Q19 3 19 5V21L12 16Z",
     "back" to "M15 4L7 12L15 20",
+    "list" to "M4 5H5M9 5H21M4 12H5M9 12H21M4 19H5M9 19H21",
+    "refresh" to "M20 10A8 8 0 1 0 19 17M20 4V10H14",
+    "external" to "M14 3H21V10M21 3L11 13M9 5H4V20H19V15",
     "menu" to "M4 12h.2M12 12h.2M20 12h.2",
     "close" to "M6 6L18 18M6 18L18 6",
     "check" to "M4 12L10 18L20 6",
@@ -93,16 +96,42 @@ internal val mainTabs = listOf(HOME, SOURCES, "/media", "/catalog", "/favorites"
 internal val LocalListBottom = compositionLocalOf { 0.dp }
 internal val LocalOpenMenu = compositionLocalOf<(() -> Unit)?> { null }
 
+internal data class MenuAction(val label: String, val icon: String, val section: String = "", val run: () -> Unit)
+
 @Composable
-internal fun MenuButton(modifier: Modifier = Modifier, overImage: Boolean = false) {
-    val show = LocalOpenMenu.current ?: return
+internal fun MenuButton(modifier: Modifier = Modifier, overImage: Boolean = false, actions: List<MenuAction> = emptyList()) {
+    val library = LocalOpenMenu.current
+    if (library == null && actions.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    val show: () -> Unit = { if (actions.isEmpty()) library?.invoke() else expanded = true }
     val ink = if (overImage) Color.White else MaterialTheme.colorScheme.onSurface
     val surface = if (overImage) Color.Black.copy(.44f) else ink.copy(.08f)
-    Box(modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = show)
-        .semantics { contentDescription = "打开菜单" }, contentAlignment = Alignment.Center) {
-        Box(Modifier.size(44.dp).background(surface, CircleShape)
+    Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).clip(CircleShape).background(surface)
+            .clickable(role = Role.Button, onClick = show)
+            .semantics { contentDescription = "打开菜单" }
             .border(.7.dp, ink.copy(.12f), CircleShape), contentAlignment = Alignment.Center) {
             Glyph("menu", ink, Modifier.size(20.dp))
+        }
+        if (expanded) DropdownMenu(true, { expanded = false }, Modifier.widthIn(min = 200.dp, max = 300.dp),
+            shape = RoundedCornerShape(21.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            val color = MaterialTheme.colorScheme.onSurface
+            actions.forEachIndexed { index, action ->
+                if (action.section.isNotBlank()) {
+                    if (index > 0) HorizontalDivider(color = color.copy(.12f))
+                    Text(action.section, Modifier.padding(start = 16.dp, top = 8.dp),
+                        color = color.copy(.6f), fontSize = 12.sp, lineHeight = 16.sp)
+                }
+                DropdownMenuItem(text = { Text(action.label, fontSize = 14.sp) },
+                    leadingIcon = { Glyph(action.icon, color, Modifier.size(18.dp)) },
+                    onClick = { expanded = false; action.run() })
+            }
+            if (library != null) {
+                HorizontalDivider(color = color.copy(.12f))
+                DropdownMenuItem(text = { Text("媒体库菜单", fontSize = 14.sp) },
+                    leadingIcon = { Glyph(HOME, color, Modifier.size(18.dp)) },
+                    onClick = { expanded = false; library() })
+            }
         }
     }
 }
@@ -116,9 +145,9 @@ internal fun NativeDock(
     val tint = if (light) Color(0xfff6f6f7) else Color(0xff28282b)
     val active = if (path.startsWith("/collection/")) "/favorites" else path
     val fontScale = LocalDensity.current.fontScale
-    val stacked = !wide || fontScale > 1.35f
+    val stacked = !wide || fontScale > 1.15f
     val surface = Modifier.padding(bottom = bottom).padding(horizontal = if (wide) 24.dp else 20.dp)
-        .widthIn(max = if (wide) 568.dp else 420.dp).fillMaxWidth().height(height)
+        .widthIn(max = if (wide) 498.dp else 420.dp).fillMaxWidth().height(height)
         .shadow(9.dp, CircleShape).clip(CircleShape)
     Box(surface) {
         // Reuse the page display list. Only the area inside the capsule is blurred.
@@ -154,7 +183,7 @@ internal fun NativeDock(
                     } else Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Glyph(tab, color, Modifier.size(20.dp))
-                        Text(label, color = color, fontSize = 14.sp, maxLines = 1,
+                        Text(label, color = color, fontSize = 13.sp, maxLines = 1,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                     }
                 }
