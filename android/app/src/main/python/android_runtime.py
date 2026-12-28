@@ -49,8 +49,9 @@ def start(bridge, files, bundle, token, smoke, native=False):
     os.environ["MOVIEDB_DATA_DIR"] = str(root / "library")
     (root / "library").mkdir(exist_ok=True)
     # The desktop boot path may start workers before the random port is known.
-    os.environ.update(IMDB_EPISODES_UPDATE="manual", MOVIEDB_AUTOSCAN_DISABLED="1",
-                      MOVIEDB_IMPORTS_DISABLED="1")
+    os.environ.update(IMDB_EPISODES_UPDATE="manual", MOVIEDB_ANDROID="1",
+                      MOVIEDB_AUTOSCAN_DISABLED="1", MOVIEDB_IMPORTS_DISABLED="1",
+                      MOVIEDB_SYNC_DISABLED="1")
     if smoke:
         import verification
         verification.configure(root)

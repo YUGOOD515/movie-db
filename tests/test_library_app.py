@@ -627,6 +627,35 @@ class LibraryIntegrationTest(unittest.TestCase):
         self.assertTrue(interstellar["detail_url"].startswith("/title/"))
         self.assertEqual(interstellar["type_label"], "电影")
 
+    def test_android_disables_cloud_sync(self):
+        import os
+        from pathlib import Path
+        from unittest import mock
+        from services import cloud_sync
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "MOVIEDB_ANDROID": "1",
+                "MOVIEDB_SYNC_TOKEN": "tok",
+                "MOVIEDB_SYNC_DISABLED": "0",
+            },
+            clear=False,
+        ):
+            self.assertFalse(cloud_sync.is_enabled())
+
+        env = dict(os.environ)
+        env.pop("MOVIEDB_ANDROID", None)
+        env["MOVIEDB_SYNC_TOKEN"] = "tok"
+        env["MOVIEDB_SYNC_DISABLED"] = "0"
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertTrue(cloud_sync.is_enabled())
+
+        runtime = Path("android/app/src/main/python/android_runtime.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("MOVIEDB_ANDROID", runtime)
+
     def test_native_android_filename_rules(self):
         from android.app.src.main.python.native_library import match_filenames
 

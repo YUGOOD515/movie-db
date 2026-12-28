@@ -30,6 +30,8 @@ _lock = threading.Lock()
 
 
 def is_enabled() -> bool:
+    if os.environ.get("MOVIEDB_ANDROID", "").strip() == "1":
+        return False
     return bool(os.environ.get("MOVIEDB_SYNC_TOKEN", "").strip()) and \
         os.environ.get("MOVIEDB_SYNC_DISABLED", "").strip() != "1"
 
