@@ -1,24 +1,21 @@
 # MovieDB Android 独立模式验证
 
-GitHub Releases 同时提供普通版和原生预览版，两者均关闭调试并使用固定签名。升级时请覆盖安装对应的 APK。早期云端临时签名包无法直接升级，若出现冲突请勿卸载，以免清除数据。
+GitHub Releases 按架构分别提供 `arm64-v8a` 与 `x86_64` 正式 APK，均关闭调试、开启 R8 裁剪与压缩，并使用固定签名。升级时请下载对应架构的 APK 覆盖安装。早期云端临时签名包无法直接升级，若出现冲突请勿卸载，以免清除数据。
 
-以下为本地开发构建，面向 Android 9 及以上的 arm64-v8a 和 x86_64 设备，普通版、原生预览版和测试版的数据互相独立。实际验证使用 Android 15 x86_64 模拟器。普通调试包仅适合受信任的测试设备。
+以下为本地开发构建，面向 Android 9 及以上设备，通过 `arm64`（`arm64-v8a`）与 `x86_64`（`x86_64`）两个 ABI flavor 分别产出独立架构 APK；正式版与测试版的数据互相独立。实际验证使用 Android 15 x86_64 模拟器。普通调试包仅适合受信任的测试设备。
 
 | 构建 | 包名 | 启动行为 |
 | --- | --- | --- |
-| release | `io.moviedb.standalone` | 正式普通版，复用普通调试版的包名，构建后需签名 |
+| release | `io.moviedb.standalone` | 正式版，开启 R8 裁剪与资源压缩，复用普通调试版的包名，构建后需签名 |
 | smoke | `io.moviedb.standalone.smoke` | 自动校验后显示两段可播放的测试片。不需要电脑服务、网盘账号或 TMDB 密钥 |
 | debug | `io.moviedb.standalone` | 正常首次使用向导。自行添加网盘，未内置 TMDB 密钥时需自行填写 |
-| nativePreview | `io.moviedb.standalone.preview` | MovieDB 原生。首次启动为空库，点「添加片源」进入向导。与 debug 可以并存，两个版本不共享登录信息、媒体库和播放进度 |
 | libraryTest | `io.moviedb.standalone.librarytest` | MovieDB 片库测试。独立调试包，不附带密钥、测试视频或个人片库，可在私有目录放置片库副本 |
 
 ## 原生界面
 
-在 `android/` 下用 `./gradlew :app:assembleNativePreview` 构建，安装 `app/build/outputs/apk/nativePreview/app-nativePreview.apk`。此版本关闭调试，仍使用本地开发签名。更新时用同一签名和包名覆盖安装。
-
 各版本共用原生界面。手机和平板共用悬浮底栏，依次为媒体库、元数据、个性化、收藏和设置。左上角为同材质毛玻璃灵动岛：首页常驻「浏览」，其他主标签页收成标题左侧的圆形图标，详情等二级页面平时隐藏、有后台任务时浮现在返回按钮右侧。点开灵动岛可进入分类、最近添加、未观看、最受好评，并在同面板内查看任务中心进度（关联四步、逐集小格、等待倒计时、停止与重试）。宽屏右下角提供同材质毛玻璃搜索按钮，窄屏首页右上角提供搜索入口，点击后弹出原位全局搜索浮层。设置页顶部新增「外观」分组，支持跟随系统（默认）、浅色和深色切换。首页顶部海报自动轮播，支持左右滑动。首页和分类页可以按类型、IMDb 评分和年代浏览作品。点一组海报查看对应片单，在右上角可排序、筛选或切换列表视图。点个性化页面的作品卡片或详情页右上角的「更换海报和背景」，可在弹窗内更换背景、标志和海报。详情页支持选择季集、切换媒体版本、收藏和续播。阅览已关联文件时可以打开对应作品，返回后继续查看文件。
 
-构建真实片库测试包使用 `:app:assembleLibraryTest`，产物为 `app/build/outputs/apk/libraryTest/app-libraryTest.apk`。仅在独立测试包中使用一致性快照 `files/library/library.db` 和对应的 `files/library/static/images/`。不要复制 `local.db`、`.env`、登录凭据和流签名密钥。片库快照支持离线浏览，播放原文件仍需在设备中连接相应网盘。后续用相同签名的 APK 覆盖安装即可保留测试库。
+构建真实片库测试包使用 `:app:assembleArm64LibraryTest`（或 `:app:assembleX86_64LibraryTest`），产物位于 `app/build/outputs/apk/<flavor>/libraryTest/app-<flavor>-libraryTest.apk`。仅在独立测试包中使用一致性快照 `files/library/library.db` 和对应的 `files/library/static/images/`。不要复制 `local.db`、`.env`、登录凭据和流签名密钥。片库快照支持离线浏览，播放原文件仍需在设备中连接相应网盘。后续用相同签名的 APK 覆盖安装即可保留测试库。
 
 ## 网盘登录
 
@@ -49,22 +46,22 @@ adb logcat -s MovieDB python.stdout python.stderr
 
 ## 构建
 
-与 Windows 和 macOS 一样，在构建环境中设置 `TMDB_BUILTIN_TOKEN` 可为 debug、nativePreview 和 release 提供内置 TMDB 密钥。手动填写的 TMDB 密钥优先。未提供内置值时，向导会提示用户填写。smoke 使用测试凭据，不包含分发密钥。
+与 Windows 和 macOS 一样，在构建环境中设置 `TMDB_BUILTIN_TOKEN` 可为 debug 和 release 提供内置 TMDB 密钥。手动填写的 TMDB 密钥优先。未提供内置值时，向导会提示用户填写。smoke 使用测试凭据，不包含分发密钥。
 
 若本地已有桌面安装包，可在未纳入 Git 的 `android/local.properties` 中设置 `moviedb.tmdbBuiltinModule`，值为安装目录里 `app/connectors/tmdb_builtin.py` 的绝对路径。Windows 示例为 `moviedb.tmdbBuiltinModule=C\:/MovieDB/app/connectors/tmdb_builtin.py`。仅在构建环境未设置分发密钥时读取该文件中的 TOKEN 字符串。请勿把密钥写到属性文件里，也不要用个人 .env 作为构建输入。内置密钥随 APK 分发，可被持有安装包的人读取。
 
 使用 JDK 21、Android SDK Platform 37.0、Build Tools 36.0.0、NDK 28.2.13676358。设置 `ANDROID_HOME`，将 `python3.13` 和 Android platform-tools 放入 PATH。生成 smoke 还要有 ffmpeg（含 libx265、E-AC-3 编码器）和 ffprobe。首次构建需联网下载依赖及经 SHA-256 校验的 FFmpeg 头文件源码包。
 
-在本目录运行（macOS 使用 `./gradlew`）。
+在本目录运行（macOS 使用 `./gradlew`），按目标设备选择 `Arm64`（真机）或 `X86_64`（模拟器）：
 
 ```powershell
-.\gradlew.bat :app:assembleDebug :app:assembleSmoke
-adb install -r app/build/outputs/apk/smoke/app-smoke.apk
+.\gradlew.bat :app:assembleX86_64Debug :app:assembleX86_64Smoke
+adb install -r app/build/outputs/apk/x86_64/smoke/app-x86_64-smoke.apk
 adb shell am start -S -n io.moviedb.standalone.smoke/io.moviedb.standalone.MainActivity
 adb logcat -s MovieDB python.stdout
 ```
 
-只构建普通应用时选 `:app:assembleDebug`，安装文件为 `app/build/outputs/apk/debug/app-debug.apk`。不要用调试签名包公开发布。
+只构建普通调试应用时选 `:app:assembleArm64Debug` 或 `:app:assembleX86_64Debug`，安装文件位于 `app/build/outputs/apk/<flavor>/debug/app-<flavor>-debug.apk`。不要用调试签名包公开发布。正式发布包用 `:app:assembleArm64Release` 和 `:app:assembleX86_64Release`。
 
 ## 复测
 

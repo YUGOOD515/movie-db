@@ -52,24 +52,25 @@ jobs:
       - name: 安装 Android 构建工具
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" "ndk;28.2.13676358"
-      - name: 构建普通版与原生预览版
+      - name: 构建 arm64-v8a 与 x86_64 安装包
         id: build
         working-directory: android
         env:
           TMDB_BUILTIN_TOKEN: ${{ secrets.TMDB_BUILTIN_TOKEN }}
         run: |
-          ./gradlew --no-daemon -PunsignedPreview :app:assembleRelease :app:assembleNativePreview
+          ./gradlew --no-daemon :app:assembleArm64Release :app:assembleX86_64Release
           version=$(python -c "import tomllib; print(tomllib.load(open('../pyproject.toml', 'rb'))['project']['version'])")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir unsigned
-          for variant in release nativePreview; do
-            apk="app/build/outputs/apk/$variant/app-$variant-unsigned.apk"
-            id=io.moviedb.standalone
-            if [[ $variant == nativePreview ]]; then id+=.preview; fi
+          for pair in arm64:arm64-v8a x86_64:x86_64; do
+            flavor=${pair%%:*}
+            abi=${pair#*:}
+            apk="app/build/outputs/apk/$flavor/release/app-$flavor-release-unsigned.apk"
             info=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")
-            grep -F "package: name='$id'" <<< "$info" | grep -F "versionName='$version'"
+            grep -F "package: name='io.moviedb.standalone'" <<< "$info" | grep -F "versionName='$version'"
+            grep -Fx "native-code: '$abi'" <<< "$info"
             if grep -q '^application-debuggable' <<< "$info"; then exit 1; fi
-            cp "$apk" "unsigned/$variant.apk"
+            cp "$apk" "unsigned/$abi.apk"
           done
       - uses: actions/upload-artifact@v4
         with:
@@ -112,11 +113,9 @@ jobs:
           fi
           signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           mkdir signed
-          for variant in release nativePreview; do
-            name="MovieDB-$VERSION-Android"
-            if [[ $variant == nativePreview ]]; then name+=-NativePreview; fi
-            apk="signed/$name.apk"
-            "$signer" sign --ks "$ks" --ks-key-alias moviedb --ks-pass env:STORE_PASS --out "$apk" "unsigned/$variant.apk"
+          for abi in arm64-v8a x86_64; do
+            apk="signed/MovieDB-$VERSION-Android-$abi.apk"
+            "$signer" sign --ks "$ks" --ks-key-alias moviedb --ks-pass env:STORE_PASS --out "$apk" "unsigned/$abi.apk"
             "$signer" verify --print-certs "$apk" | grep -Fx "Signer #1 certificate SHA-256 digest: $expected"
           done
       - uses: actions/upload-artifact@v4

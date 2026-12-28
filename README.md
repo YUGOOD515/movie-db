@@ -41,7 +41,7 @@ Download the latest version from [Releases](https://github.com/YUGOOD515/movie-d
 
 ### Android
 
-Requires Android 9 or newer on arm64-v8a or x86_64. Open `MovieDB-<version>-Android.apk` on your phone or tablet to install it. Both APKs use native Android screens throughout; the `-NativePreview` APK can coexist with the regular app with its own library and sign-ins. Install updates over the same variant. If an older test build has a conflicting signature, keep it installed to avoid losing its data.
+Requires Android 9 or newer. Download `MovieDB-<version>-Android-arm64-v8a.apk` (most phones and tablets) or `MovieDB-<version>-Android-x86_64.apk` (x86_64 devices and emulators) and open it on your device to install. Install updates over the existing app using the matching ABI. If an older test build has a conflicting signature, keep it installed to avoid losing its data. See [Android notes](android/README.md).
 
 ### Windows
 

@@ -18,24 +18,37 @@ android {
         targetSdk 35
         versionCode major * 1000000 + minor * 1000 + patch
         versionName projectVersion
-        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    flavorDimensions += 'abi'
+    productFlavors {
+        arm64 {
+            dimension 'abi'
+            ndk { abiFilters 'arm64-v8a' }
+        }
+        x86_64 {
+            dimension 'abi'
+            ndk { abiFilters 'x86_64' }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
     buildFeatures { buildConfig true; compose true }
+    packaging {
+        // Distributed directly as APKs on GitHub Releases: compress native libs and dex.
+        jniLibs { useLegacyPackaging = true }
+        dex { useLegacyPackaging = true }
+    }
     buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
         libraryTest {
             initWith debug
             applicationIdSuffix '.librarytest'
-            matchingFallbacks = ['debug']
-        }
-        nativePreview {
-            initWith debug
-            debuggable false
-            signingConfig = providers.gradleProperty('unsignedPreview').isPresent() ? null : signingConfigs.debug
-            applicationIdSuffix '.preview'
             matchingFallbacks = ['debug']
         }
         smoke {
@@ -43,7 +56,7 @@ android {
             applicationIdSuffix '.smoke'
         }
     }
-    ['debug', 'release', 'nativePreview'].each { name ->
+    ['debug', 'release'].each { name ->
         sourceSets.getByName(name).assets.srcDir 'build/generated/backend'
     }
     sourceSets.smoke.assets.srcDir 'build/generated/smokeBackend'
@@ -88,9 +101,8 @@ def builtin = tasks.register('builtinTmdb', Exec) {
 def backendSources = copySpec {
     from(rootProject.file('..')) {
         include 'app.py', 'models/**/*.py', 'connectors/**/*.py', 'services/**/*.py',
-                'queries/**/*.py', 'viewmodels/**/*.py', 'templates/**/*.html',
-                'static/*.js', 'static/*.css', 'static/*.png', 'static/vendor/**',
-                'static/icons/drives/**', 'static/icons/ratings/**', 'static/templates/**',
+                'queries/**/*.py', 'viewmodels/**/*.py',
+                'static/*.png', 'static/icons/drives/*.svg', 'static/icons/ratings/*.svg',
                 'migrations/library_schema.sql', '.env.example'
         exclude 'connectors/tmdb_builtin.py'
     }
@@ -115,7 +127,7 @@ def nativeProbe = tasks.register('nativeProbe', Exec) {
     }
 }
 tasks.named('preBuild') { dependsOn nativeProbe }
-tasks.matching { it.name in ['preDebugBuild', 'preReleaseBuild', 'preNativePreviewBuild'] }.configureEach {
+tasks.matching { it.name ==~ /pre.*(Debug|Release)Build/ }.configureEach {
     dependsOn backend
 }
 def samples = tasks.register('samples', Exec) {
@@ -123,5 +135,5 @@ def samples = tasks.register('samples', Exec) {
     outputs.dir layout.buildDirectory.dir('generated/samples')
     commandLine python, '../samples.py', layout.buildDirectory.dir('generated/samples').get().asFile
 }
-tasks.matching { it.name == 'preSmokeBuild' }.configureEach { dependsOn samples, smokeBackend }
-tasks.matching { it.name == 'preLibraryTestBuild' }.configureEach { dependsOn smokeBackend }
+tasks.matching { it.name ==~ /pre.*SmokeBuild/ }.configureEach { dependsOn samples, smokeBackend }
+tasks.matching { it.name ==~ /pre.*LibraryTestBuild/ }.configureEach { dependsOn smokeBackend }
