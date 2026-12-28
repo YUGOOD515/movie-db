@@ -42,7 +42,7 @@ Open `https://library.example.com` on any device and sign in with an allowed ema
 
 Notes:
 
-- Cloudflare only forwards traffic; the app, database, TMDB and AList connections all stay on your computer. If it sleeps, shuts down, goes offline or either process exits, the site is unavailable (see the snapshot below).
+- Cloudflare only forwards traffic; the app, database, TMDB and drive connections all stay on your computer. If it sleeps, shuts down, goes offline or either process exits, the site is unavailable (see the snapshot below).
 - **Play** always opens the player on the computer running MovieDB, so pressing it remotely works like a remote control.
 - MovieDB uses a built-in development server, fine for personal use; for long-running unattended setups use a production WSGI server and start it at boot.
 - Tunnel credentials live in your user folder — never copy them into the project or commit them.

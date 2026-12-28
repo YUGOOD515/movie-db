@@ -45,14 +45,15 @@ api-usage.db-wal
 api-usage.db-shm
 api-usage.db-journal
 
+# Desktop window state & WebView2 cache (when running from source)
+window.json
+webview/
+
 # Scratch & agent workdir
 scratch/
 local-test-data/
 .workbuddy/
 .cache/
-
-# local backup db
-library.backup-20261020.db
 
 # 打包时由 CI 写入的内置 TMDB 密钥
 connectors/tmdb_builtin.py

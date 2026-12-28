@@ -1,6 +1,6 @@
-# MovieDB Android 独立模式验证
+# MovieDB Android
 
-GitHub Releases 按架构分别提供 `arm64-v8a` 与 `x86_64` 正式 APK，均关闭调试、开启 R8 裁剪与压缩，并使用固定签名。升级时请下载对应架构的 APK 覆盖安装。早期云端临时签名包无法直接升级，若出现冲突请勿卸载，以免清除数据。
+GitHub Releases 按架构分别提供 `arm64-v8a` 与 `x86_64` 正式 APK，均关闭调试、开启 R8 裁剪与压缩，并使用固定签名。升级时请下载对应架构的 APK 覆盖安装。早期云端临时签名包无法直接升级，若出现冲突请勿卸载，以免清除数据。原生界面与交互约定见 [docs/design/android.md](../docs/design/android.md)。
 
 以下为本地开发构建，面向 Android 9 及以上设备，通过 `arm64`（`arm64-v8a`）与 `x86_64`（`x86_64`）两个 ABI flavor 分别产出独立架构 APK；正式版与测试版的数据互相独立。实际验证使用 Android 15 x86_64 模拟器。普通调试包仅适合受信任的测试设备。
 

@@ -36,7 +36,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "YUGOOD515"
 !define MUI_UNICON "${STAGE}\moviedb.ico"
 !define MUI_ABORTWARNING
 !define MUI_COMPONENTSPAGE_SMALLDESC
-!define MUI_WELCOMEPAGE_TEXT "将安装 ${APP} ${VERSION}：在本机运行的影视库，读取 AList 中的网盘影片并用 TMDB 补全海报与简介。$\r$\n$\r$\n安装到当前用户目录，不需要管理员权限。界面使用系统自带的 Microsoft Edge WebView2 显示在独立窗口中（未安装时改用浏览器），安装完成后会打开首次使用引导。"
+!define MUI_WELCOMEPAGE_TEXT "将安装 ${APP} ${VERSION}：在本机运行的影视库，直连常见网盘或本机目录（也支持 AList / OpenList 透传），用 TMDB 补全海报与简介并用本机播放器播放。$\r$\n$\r$\n安装到当前用户目录，不需要管理员权限。界面使用系统自带的 Microsoft Edge WebView2 显示在独立窗口中（未安装时改用浏览器），安装完成后会打开首次使用引导。"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "启动 ${APP}"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp

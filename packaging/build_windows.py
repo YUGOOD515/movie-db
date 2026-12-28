@@ -54,9 +54,17 @@ MPV_ASSETS = ROOT / "packaging" / "mpv"
 EXTRA_PACKAGES = ["pystray==0.19.5", "pywebview==6.2.1"]
 SOURCE_ONLY = ["proxy_tools"]  # pywebview 的依赖，只发布了源码包（纯 Python）
 RCEDIT_URL = "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
-# 不随安装包分发的仓库内容：开发资料、测试与示例数据。
-EXCLUDED = ("tests/", "archive/", "packaging/", "scratch/", ".planning/", ".claude/", ".github/", "data/",
-            "docs/", "cloud/", "local-test-data/", "scripts/local_test_api.py", "scripts/capture_breaking_bad.py", "scripts/check_env.py", "media_names.json", "AGENTS.MD", "README.md", "README.zh-CN.md", "CHANGELOG.md", "uv.lock", ".gitignore", ".python-version")
+# 不随安装包分发的仓库内容：开发资料、测试、Android 工程与非运行时脚本（仅保留 scripts/publish_snapshot.py）。
+EXCLUDED = (
+    "android/", "cloud/", "docs/", "packaging/", "prompts/", "tests/",
+    ".claude/", ".github/", ".planning/",
+    "scripts/benchmark_stream_buffer.py", "scripts/build_icons.py",
+    "scripts/capture_breaking_bad.py", "scripts/check_env.py",
+    "scripts/evaluate_recognition.py", "scripts/local_test_api.py",
+    "scripts/run_fresh.py", "scripts/task_center_demo.py",
+    "AGENTS.md", "CHANGELOG.md", "README.md", "README.zh-CN.md",
+    ".gitignore", ".python-version", "uv.lock",
+)
 
 
 def log(message: str) -> None:

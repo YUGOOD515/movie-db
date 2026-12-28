@@ -42,11 +42,13 @@ uv run python scripts/run_fresh.py --keys # same, but reuses the TMDB, AI and MD
 | `connectors/` | External services: TMDB, MDBList, IMDb datasets, AI, ffprobe, players and throttling; `drives/` contains built-in and AList / OpenList drivers |
 | `templates/`, `static/` | Jinja templates, styles and per-page scripts; third-party libraries in `static/vendor/` |
 | `migrations/` | Database schema; `library_schema.sql` is the current one |
-| `scripts/` | Command-line tools: thumbnails, ratings, snapshot publishing, `.env` check… |
+| `scripts/` | Command-line tools: snapshot publishing (runtime), icon builder, recognition evaluation, offline test API, `.env` check… |
+| `android/` | Standalone Android app (Chaquopy + Jetpack Compose + libmpv + NDK probe); see [android/README.md](../../android/README.md) |
 | `packaging/` | Build scripts for the Windows / macOS installers and the slim ffprobe; `mpv/` holds the bundled mpv's configuration and licenses |
 | `cloud/` | Cloudflare Workers for the read-only snapshot |
+| `tests/` | Offline Python unit tests and frontend filename-rule tests |
 
-Coding conventions are in [AGENTS.MD](../../AGENTS.MD); design notes are in [frontend](../design/frontend.md), [backend](../design/backend.md) and [HTTP API](../design/api.md) (all in Chinese).
+Coding conventions are in [AGENTS.md](../../AGENTS.md); design notes are in [frontend](../design/frontend.md), [Android](../design/android.md), [backend](../design/backend.md) and [HTTP API](../design/api.md) (all in Chinese).
 
 ## Tests
 

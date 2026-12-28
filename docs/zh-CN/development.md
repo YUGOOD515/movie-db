@@ -42,11 +42,13 @@ uv run python scripts/run_fresh.py --keys # 同上，但沿用仓库 .env 里的
 | `connectors/` | 外部接口：TMDB、MDBList、IMDb 数据集、AI、ffprobe、播放器、限速；`drives/` 为内置网盘与 AList / OpenList 透传驱动 |
 | `templates/`、`static/` | Jinja 模板、样式与按页拆分的脚本；第三方库在 `static/vendor/` |
 | `migrations/` | 数据库结构，`library_schema.sql` 为当前结构 |
-| `scripts/` | 命令行工具：缩略图、评分、快照发布、`.env` 核对等 |
+| `scripts/` | 命令行工具：快照发布（运行时）、图标生成、识别评测、离线测试接口、`.env` 核对等 |
+| `android/` | Android 独立应用（Chaquopy + Jetpack Compose + libmpv + NDK 探测），说明见 [android/README.md](../../android/README.md) |
 | `packaging/` | Windows / macOS 安装包与精简版 ffprobe 的构建脚本；`mpv/` 为内置 mpv 的配置与许可证 |
 | `cloud/` | 云端只读快照的 Cloudflare Workers |
+| `tests/` | Python 离线单元测试与前端文件名规则测试 |
 
-代码约定见 [AGENTS.MD](../../AGENTS.MD)；设计细节见 [前端设计](../design/frontend.md)、[后端设计](../design/backend.md)、[HTTP 接口](../design/api.md)。
+代码约定见 [AGENTS.md](../../AGENTS.md)；设计细节见 [前端设计](../design/frontend.md)、[Android 设计](../design/android.md)、[后端设计](../design/backend.md)、[HTTP 接口](../design/api.md)。
 
 ## 测试
 
