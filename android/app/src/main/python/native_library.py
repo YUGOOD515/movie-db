@@ -108,10 +108,22 @@ def management(path, title_id=None):
             result = setup_wizard.current(app.config["DATABASE"])
             result["types"] = drives.types()
             if result["library"]["ready"]:
+                from models import local_store
+                result["roots"] = local_store.list_roots(app.config["DATABASE"])
                 result["missing"] = drives.missing_mounts(get_media_paths(get_db()))
         else:
             raise ValueError("未知页面")
         return json.dumps(result, ensure_ascii=False, default=asdict)
+
+
+def association_poster(media_type, tmdb_id):
+    """Resolve the same thumbnail as the desktop without passing local cookies to the CDN."""
+    from connectors import tmdb
+
+    if media_type not in ("movie", "tv") or not re.fullmatch(r"[1-9][0-9]{0,9}", tmdb_id):
+        return ""
+    path = tmdb.chinese_search_poster(media_type, int(tmdb_id))
+    return f"{tmdb.image_origin()}/w185/{path.lstrip('/')}" if path else ""
 
 
 def match_filenames(pattern, names):

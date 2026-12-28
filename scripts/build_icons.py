@@ -32,8 +32,8 @@ user-round-check users volume wand-sparkles x zap
 
 ANDROID_ICONS = frozenset("""
 audio-lines bookmark captions chart-column check chevron-down chevron-left chevron-right
-chevron-up circle-play clock cloud-upload database ellipsis external-link eye-off film folder hard-drive
-hourglass image layout-grid library link list list-todo moon palette pause pencil
+chevron-up circle-alert circle-play clock cloud-upload database download ellipsis external-link eye-off file-video-camera film folder hard-drive
+hourglass image layout-grid library link list list-todo moon network palette pause pencil plus
 picture-in-picture-2 play plug refresh-cw rotate-ccw rotate-cw rotate-cw-square
 search settings sparkles star trash-2 x
 """.split())
@@ -45,6 +45,8 @@ def path_data(node: ET.Element) -> str:
     tag = node.tag.split("}")[-1]
     if tag == "path":
         return node.attrib["d"]
+    if tag == "line":
+        return "M{x1} {y1}L{x2} {y2}".format(**node.attrib)
     if tag in ("circle", "ellipse"):
         x, y = float(node.attrib["cx"]), float(node.attrib["cy"])
         rx = float(node.get("r") or node.attrib["rx"])

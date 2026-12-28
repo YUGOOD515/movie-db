@@ -7,6 +7,20 @@ from flask import Flask
 from connectors import tmdb
 
 
+def test_association_poster_uses_desktop_thumbnail_and_validates_ids(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "android/app/src/main/python"))
+    from native_library import association_poster
+
+    with patch.object(tmdb, "chinese_search_poster", return_value="/poster.jpg") as lookup:
+        assert association_poster("movie", "42") == f"{tmdb.image_origin()}/w185/poster.jpg"
+        assert association_poster("unknown", "42") == ""
+        assert association_poster("tv", "tt123") == ""
+        assert association_poster("movie", "0") == ""
+        lookup.assert_called_once_with("movie", 42)
+        lookup.return_value = None
+        assert association_poster("tv", "123") == ""
+
+
 def test_only_unlabelled_portraits_are_layered(tmp_path):
     images = [
         {"iso_639_1": "zh", "width": 500, "height": 750, "file_path": "/printed.jpg"},

@@ -89,6 +89,8 @@ internal fun DriveImport(actions: Actions, back: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(mount in selected, { if (it) selected.add(mount) else selected.remove(mount) },
                     enabled = !actions.busy && row.text("action") != "skip")
+                DriveLogo(row)
+                Spacer(Modifier.width(MovieLayout.gap))
                 Column(Modifier.weight(1f)) {
                     Text(mount + " · " + row.text("label"))
                     Muted(listOf(row.text("reason"), row.text("note")).filter(String::isNotBlank).joinToString(" · "))

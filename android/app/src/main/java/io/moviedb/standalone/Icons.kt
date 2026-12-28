@@ -43,6 +43,11 @@ private fun iconResource(name: String) = when (name) {
     "hourglass" -> R.drawable.lucide_hourglass
     "theme" -> R.drawable.lucide_moon
     "folder" -> R.drawable.lucide_folder
+    "network" -> R.drawable.lucide_network
+    "download" -> R.drawable.lucide_download
+    "plus" -> R.drawable.lucide_plus
+    "alert" -> R.drawable.lucide_circle_alert
+    "video" -> R.drawable.lucide_file_video_camera
     "link" -> R.drawable.lucide_link
     "hard-drive" -> R.drawable.lucide_hard_drive
     "eye-off" -> R.drawable.lucide_eye_off
