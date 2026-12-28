@@ -207,8 +207,8 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             val bottom = if (navigation && !keyboard) dockBottom + dockHeight else systemBottom
             // Decide columns before the keyboard changes the usable list height.
             val split = maxWidth >= MovieLayout.splitWidth && maxHeight - top >= MovieLayout.splitHeight
-            val reserveDock = isPrimaryTab && path != HOME && wide && !short
-            val listInset = if (reserveDock) bottom + (if (keyboard) 0.dp else MovieLayout.controlGap) else 0.dp
+            // Keep tablet forms above the keyboard. The floating dock only needs scrollable end padding.
+            val insetForKeyboard = keyboard && isPrimaryTab && path != HOME && wide && !short
             val layer = if (ready && android.os.Build.VERSION.SDK_INT >= 31)
                 rememberGraphicsLayer() else null
             val edge = if (wide) MovieLayout.wideEdge else MovieLayout.compactEdge
@@ -237,7 +237,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             val contentHeight = maxHeight
 
             CompositionLocalProvider(
-                LocalListBottom provides (if (reserveDock) 0.dp else bottom),
+                LocalListBottom provides (if (insetForKeyboard) 0.dp else bottom),
                 LocalPageEdge provides edge,
                 LocalIslandSlot provides islandSlot,
                 LocalRootPosition provides rootPos
@@ -302,7 +302,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                             }
                             editing?.let { ArtworkDialog(it, actions, host, fromDetail = true) { editing = null } }
                         }
-                    } else Box(Modifier.fillMaxSize().padding(top = top, bottom = listInset)) {
+                    } else Box(Modifier.fillMaxSize().padding(top = top, bottom = if (insetForKeyboard) systemBottom else 0.dp)) {
                         libraryState.SaveableStateProvider(path) {
                             if (isLibrary(path)) {
                                 LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast)
