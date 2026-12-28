@@ -126,6 +126,12 @@ macOS 上先 `brew install uv ffmpeg`，再装一个播放器，例如 `brew ins
 - [开发](docs/zh-CN/development.md)：源码运行、测试、离线测试接口、构建安装包
 - [更新日志](CHANGELOG.md)
 
+## 交流与反馈
+
+有问题、建议或想交流使用心得，欢迎加入 QQ 群 **1139558221**（或提交 [Issues](https://github.com/YUGOOD515/movie-db/issues)）：
+
+<img src="docs/images/qq-group.webp" alt="MovieDB QQ 交流群二维码（1139558221）" width="220">
+
 ## 许可
 
 MovieDB 自有代码采用 **GNU Affero 通用公共许可证第 3 版或更新版本**（全文见 [LICENSE](LICENSE)），第三方代码说明见 [NOTICE](NOTICE)。随附的第三方代码与资源沿用各自的许可（例如 `static/vendor/` 中的库，安装包内 LGPL 版的 ffprobe，以及 GPLv2+ 的 mpv）。影视资料与图片来自 [TMDB](https://www.themoviedb.org)；本产品使用 TMDB API，但未获 TMDB 认可或认证。

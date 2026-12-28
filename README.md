@@ -128,6 +128,12 @@ On macOS, install the tools with `brew install uv ffmpeg` and a player such as `
 - [Development](docs/en/development.md) — running from source, tests, offline test API, building installers
 - [Changelog](CHANGELOG.md) (Chinese)
 
+## Community
+
+For questions, feedback, or discussion, join the QQ group **1139558221** (Chinese) or open an [Issue](https://github.com/YUGOOD515/movie-db/issues):
+
+<img src="docs/images/qq-group.webp" alt="MovieDB QQ group QR code (1139558221)" width="220">
+
 ## License
 
 MovieDB's own code is licensed under the **GNU Affero General Public License v3.0 or later** (full text in [LICENSE](LICENSE)); third-party attribution is listed in [NOTICE](NOTICE). Bundled third-party code and assets keep their original licenses (for example the libraries in `static/vendor/`, the LGPL build of ffprobe and the GPLv2+ mpv in the installers). Movie data and images come from [TMDB](https://www.themoviedb.org); this product uses the TMDB API but is not endorsed or certified by TMDB.
