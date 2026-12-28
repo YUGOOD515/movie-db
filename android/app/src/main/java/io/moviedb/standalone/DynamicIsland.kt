@@ -167,13 +167,6 @@ private fun kindIcon(kind: String): String = when (kind) {
     else -> "/tasks"
 }
 
-private fun toneColor(tone: String, light: Boolean, default: Color): Color = when (tone) {
-    "success" -> if (light) Color(0xff059669) else Color(0xff34d399)
-    "warning" -> if (light) Color(0xffd97706) else Color(0xfffbbf24)
-    "danger" -> if (light) Color(0xffdc2626) else Color(0xfff87171)
-    else -> default
-}
-
 internal class TaskIslandController(
     private val service: LocalService,
     private val scope: CoroutineScope,
@@ -483,7 +476,7 @@ internal class TaskIslandController(
 @Composable
 internal fun DynamicIslandPill(
     controller: TaskIslandController,
-    isHome: Boolean,
+    compact: Boolean,
     isPrimaryTab: Boolean,
     light: Boolean,
     backdrop: GraphicsLayer?,
@@ -496,7 +489,6 @@ internal fun DynamicIslandPill(
 
     val ink = MaterialTheme.colorScheme.onSurface
     val alertTone = controller.alertTone(visible)
-    val iconOnly = !isHome && !hasActivity && live == null
 
     Box(modifier) {
         FrostedSurface(
@@ -504,13 +496,13 @@ internal fun DynamicIslandPill(
             backdrop = backdrop,
             shape = CircleShape,
             modifier = Modifier
-                .height(44.dp)
-                .then(if (iconOnly) Modifier.width(44.dp) else Modifier.widthIn(min = 44.dp, max = 264.dp))
-                .animateContentSize(spring(dampingRatio = .82f, stiffness = 420f))
+                .height(MovieLayout.circle)
+                .then(if (compact) Modifier.width(MovieLayout.circle) else Modifier.widthIn(min = MovieLayout.circle, max = 264.dp))
         ) {
             Box(
                 Modifier
-                    .then(if (iconOnly) Modifier.fillMaxSize() else Modifier.fillMaxHeight())
+                    .animateContentSize(spring(dampingRatio = .82f, stiffness = 420f))
+                    .then(if (compact) Modifier.fillMaxSize() else Modifier.fillMaxHeight())
                     .clickable(role = Role.Button) { controller.openPanel() }
                     .semantics {
                         contentDescription = when {
@@ -519,10 +511,17 @@ internal fun DynamicIslandPill(
                             else -> "打开灵动岛"
                         }
                     }
-                    .padding(horizontal = if (iconOnly) 0.dp else if (hasActivity || live != null) 8.dp else 13.dp),
+                    .padding(horizontal = if (compact) 0.dp else if (hasActivity || live != null) 8.dp else 13.dp),
                 contentAlignment = Alignment.Center
             ) {
                 when {
+                    compact && (live != null || hasActivity) -> {
+                        val task = visible.firstOrNull()
+                        IslandThumb(task, size = 26.dp, light = light, circled = true)
+                        val ratio = task?.let(::progressRatio)
+                        ProgressRing(ratio, task != null && isTaskActive(task) && ratio == null,
+                            toneColor(live?.tone ?: alertTone, light, ink), ink.copy(.16f), 34.dp)
+                    }
                     live != null -> {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -611,7 +610,7 @@ internal fun DynamicIslandPill(
                             )
                         }
                     }
-                    iconOnly -> {
+                    compact -> {
                         Glyph("/catalog", ink, Modifier.size(19.dp))
                     }
                     else -> {
@@ -642,7 +641,7 @@ internal fun DynamicIslandPill(
                     .size(7.dp)
                     .clip(CircleShape)
                     .background(dotColor)
-                    .border(1.2.dp, if (light) Color(0xfffafafa) else Color(0xff101113), CircleShape)
+                    .border(1.2.dp, MaterialTheme.colorScheme.background, CircleShape)
             )
         }
     }
@@ -1269,7 +1268,7 @@ private fun IslandThumb(task: JSONObject?, size: Dp, tall: Boolean = false, ligh
             .size(width, height)
             .clip(shape)
             .background(ink.copy(if (light) .10f else .14f))
-            .then(if (circled) Modifier.border(1.5.dp, if (light) Color(0xfffafafa) else Color(0xff101113), shape) else Modifier),
+            .then(if (circled) Modifier.border(1.5.dp, MaterialTheme.colorScheme.background, shape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Glyph(icon, ink.copy(.78f), Modifier.size((size.value * .48f).dp))

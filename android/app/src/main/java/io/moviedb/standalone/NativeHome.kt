@@ -167,9 +167,9 @@ internal fun LibraryHome(
         )
     }
     val featured = remember(home) { home.rows("featured") }
-    val wide = width >= 600.dp
-    val margin = if (wide) 20.dp else 16.dp
-    val gap = 12.dp
+    val wide = width >= MovieLayout.wide
+    val margin = LocalPageEdge.current
+    val gap = MovieLayout.gap
     val recent = remember(home) { home.rows("recent_watch") }
     val spotlight = featured.ifEmpty { recent.take(1) }
     val continueWatching = if (featured.isEmpty()) recent.drop(1) else recent
@@ -194,41 +194,21 @@ internal fun LibraryHome(
                     Hero(spotlight, heroHeight, wide, autoPlay && atTop, open, play)
                     Row(
                         Modifier.align(Alignment.TopEnd).statusBarsPadding()
-                            .padding(end = margin - 2.dp, top = 8.dp),
+                            .padding(end = margin - MovieLayout.touchInset, top = MovieLayout.actionTop),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (!wide) {
-                            Surface(
-                                onClick = onSearch,
-                                shape = CircleShape,
-                                color = Color.Black.copy(.44f),
-                                modifier = Modifier.size(44.dp).border(.7.dp, Color.White.copy(.16f), CircleShape)
-                                    .semantics { contentDescription = "搜索" }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) { Glyph("search", Color.White, Modifier.size(19.dp)) }
-                            }
-                        }
+                        if (!wide) CircleAction("search", "全局搜索", overImage = true, onClick = onSearch)
                         MenuButton(overImage = true, actions = homeMenu)
                     }
                 }
             }
         }
         else item("heading") {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = margin, vertical = 8.dp)
-                .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = margin - MovieLayout.touchInset, vertical = MovieLayout.actionTop)
+                .heightIn(min = MovieLayout.touch), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
-                if (!wide) {
-                    Surface(
-                        onClick = onSearch,
-                        shape = CircleShape,
-                        color = ink.copy(.08f),
-                        modifier = Modifier.padding(end = 6.dp).size(44.dp).border(.7.dp, ink.copy(.12f), CircleShape)
-                            .semantics { contentDescription = "搜索" }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) { Glyph("search", ink, Modifier.size(19.dp)) }
-                    }
-                }
+                if (!wide) CircleAction("search", "全局搜索", onClick = onSearch)
                 MenuButton(actions = homeMenu)
             }
         }
@@ -250,27 +230,9 @@ internal fun LibraryHome(
                 Heading(name, margin) { open(route) }
                 LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     items(entries) { entry ->
-                        Column(Modifier.width(posterWidth)
-                            .clickable { open(entry.text("detail_url")) }) {
-                            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(RoundedCornerShape(if (wide) 10.dp else 12.dp))
-                                .background(ink.copy(.08f)), Alignment.Center) {
-                                if (entry.text("poster").isEmpty()) {
-                                    val hue = 205 + ((entry.text("detail_url").hashCode() and 0xffff) % 65)
-                                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(
-                                        Color.hsl(hue.toFloat(), .36f, .45f), Color(0xff161927)
-                                    ))).padding(14.dp), Alignment.BottomStart) {
-                                        Text(entry.text("title").replace(" · ", "\n"), color = Color.White, fontSize = 19.sp,
-                                            lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 4,
-                                            overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                                Artwork(entry.text("poster"), Modifier.fillMaxSize())
-                            }
-                            Text(entry.text("title"), Modifier.padding(top = 7.dp), color = ink, fontSize = 13.sp, lineHeight = 18.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(listOf(entry.text("year"), entry.text("rating")).filter(String::isNotEmpty).joinToString(" · "),
-                                color = ink.copy(.65f), fontSize = 12.sp, lineHeight = 16.sp)
-                        }
+                        PosterCard(entry.text("poster"), entry.text("title"),
+                            listOf(entry.text("year"), entry.text("rating")).filter(String::isNotEmpty).joinToString(" · "),
+                            Modifier.width(posterWidth)) { open(entry.text("detail_url")) }
                     }
                 }
             }
@@ -281,7 +243,7 @@ internal fun LibraryHome(
             LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 items(collections) { entry ->
                     Surface(onClick = { open(entry.text("detail_url")) }, shape = CircleShape, color = ink.copy(.09f)) {
-                        Text(entry.text("name") + "  " + entry.text("item_count"), Modifier.padding(15.dp, 10.dp), color = ink, fontSize = 13.sp, lineHeight = 18.sp)
+                        Text(entry.text("name") + "  " + entry.text("item_count"), Modifier.padding(15.dp, 10.dp), color = ink, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -309,25 +271,25 @@ private fun Heading(title: String, margin: Dp, open: (() -> Unit)? = null) {
     val ink = MaterialTheme.colorScheme.onSurface
     Row(Modifier.fillMaxWidth().padding(horizontal = margin).padding(top = 7.dp, bottom = 2.dp)
         .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), color = ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(title, Modifier.weight(1f), color = ink, style = MaterialTheme.typography.titleMedium)
         if (open != null) TextButton(open) { Text("查看全部", color = ink.copy(.75f), fontSize = 13.sp); Glyph("next", ink, Modifier.size(14.dp)) }
     }
 }
 
 @Composable
 private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play: (String) -> Unit) {
-    val ink = MaterialTheme.colorScheme.onSurface
     val progress = entry.optJSONObject("progress")
     Column(Modifier.width(width).clickable { open(entry.text("detail_url")) }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(12.dp)).background(Color(0xff313742))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainer)) {
             if (entry.text("backdrop").isEmpty()) Landscape(Modifier.fillMaxSize())
             else Artwork(entry.text("backdrop"), Modifier.fillMaxSize())
-            Box(Modifier.align(Alignment.Center).size(34.dp).clip(CircleShape)
-                .background(Color.Black.copy(.52f))
-                .border(.8.dp, Color.White.copy(.32f), CircleShape)
+            Box(Modifier.align(Alignment.Center).size(MovieLayout.touch).clip(CircleShape)
                 .semantics { contentDescription = "播放" + entry.text("title") }
                 .clickable { play(entry.text("play_url")) }, Alignment.Center) {
-                Glyph("play", Color.White, Modifier.size(16.dp).offset(x = 1.dp))
+                Box(Modifier.size(34.dp).background(Color.Black.copy(.52f), CircleShape)
+                    .border(.8.dp, Color.White.copy(.32f), CircleShape), Alignment.Center) {
+                    Glyph("play", Color.White, Modifier.size(16.dp).offset(x = 1.dp))
+                }
             }
             val ratio = (progress?.optDouble("ratio", 0.0)?.toFloat() ?: 0f).coerceIn(0f, 1f)
             if (ratio > 0f) {
@@ -339,10 +301,8 @@ private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play
                 }
             }
         }
-        Text(entry.text("title"), Modifier.padding(top = 7.dp), color = ink, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(listOf(entry.text("subtitle"), progress?.text("position_label").orEmpty()).filter(String::isNotBlank).joinToString(" · "),
-            color = ink.copy(.66f), fontSize = 12.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        MediaCaption(entry.text("title"),
+            listOf(entry.text("subtitle"), progress?.text("position_label").orEmpty()).filter(String::isNotBlank).joinToString(" · "))
     }
 }
 
@@ -386,13 +346,13 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                         Box(Modifier.fillMaxHeight().fillMaxWidth(progress.optDouble("ratio", 0.0).toFloat().coerceIn(0f, 1f)).background(Color.White))
                     }
                 }
-                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = if (wide) 24.dp else 20.dp)
+                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = LocalPageEdge.current)
                     .padding(bottom = if (items.size > 1) 42.dp else 28.dp)
                     .widthIn(max = 532.dp).fillMaxWidth(), horizontalAlignment = if (wide) Alignment.Start else Alignment.CenterHorizontally) {
                     if (item.text("logo").isNotBlank() && item.text("backdrop").isNotBlank()) {
                         Artwork(item.text("logo"), Modifier.widthIn(max = if (wide) 288.dp else 340.dp).fillMaxWidth(if (wide) 1f else .72f).height((height * .17f).coerceAtMost(88.dp))
                             .semantics { contentDescription = title }, logo = true, align = if (wide) Alignment.CenterStart else Alignment.Center)
-                    } else Text(title, color = Color.White, fontSize = if (compact) 22.sp else 27.sp, lineHeight = if (compact) 28.sp else 38.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    } else Text(title, color = Color.White, style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val facts = listOf(item.text("subtitle"), progress?.text("position_label")?.let { "已观看 $it" }, item.text("year"), item.text("type_label"), item.text("runtime").takeIf { !compact && height > 450.dp },
                         item.text("rating").takeIf { it.isNotEmpty() }?.let { "IMDb $it" },
                         item.text("douban_rating").takeIf { it.isNotEmpty() }?.let { "豆瓣 $it" })
@@ -400,8 +360,8 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                     Text(facts, Modifier.padding(top = 9.dp), color = Color.White, fontSize = if (wide) 13.sp else 12.sp, lineHeight = 17.sp,
                         fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (height > 392.dp && item.text("overview").isNotBlank()) Text(item.text("overview"),
-                        Modifier.padding(top = 7.dp), color = Color.White.copy(.85f), fontSize = 12.sp,
-                        lineHeight = 17.sp, maxLines = if (height > 500.dp) 3 else 2,
+                        Modifier.padding(top = 7.dp), color = Color.White.copy(.85f), style = MaterialTheme.typography.bodySmall,
+                        maxLines = if (height > 500.dp) 3 else 2,
                         textAlign = TextAlign.Start, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val target = item.text("play_url")
@@ -424,17 +384,14 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                 }
             }
         }
-        if (count > 1 && wide) Row(Modifier.align(Alignment.BottomEnd).padding(end = 26.dp, bottom = 48.dp),
+        if (count > 1 && wide) Row(Modifier.align(Alignment.BottomEnd).padding(end = LocalPageEdge.current, bottom = 48.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (step in listOf(-1, 1)) {
-                Surface(onClick = {
+                CircleAction(if (step < 0) "back" else "next", if (step < 0) "上一张" else "下一张", overImage = true) {
                     scope.launch {
                         val next = state.currentPage + step
                         state.animateScrollToPage(next.coerceIn(0, state.pageCount - 1), animationSpec = tween(420))
                     }
-                }, shape = CircleShape, color = Color.Black.copy(.48f),
-                    modifier = Modifier.size(40.dp).semantics { contentDescription = if (step < 0) "上一张" else "下一张" }) {
-                    Box(contentAlignment = Alignment.Center) { Glyph(if (step < 0) "back" else "next", Color.White) }
                 }
             }
         }

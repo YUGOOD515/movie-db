@@ -5,21 +5,13 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
@@ -61,10 +53,9 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
 
 @Composable
 internal fun DetailBack(back: () -> Unit) {
-    Surface(onClick = back, shape = CircleShape, color = Color.Black.copy(.56f),
-        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-            .padding(horizontal = 16.dp, vertical = 10.dp).size(44.dp).semantics { contentDescription = "返回" }) {
-        Box(contentAlignment = Alignment.Center) { Glyph("back", Color.White) }
+    Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+        .padding(start = LocalPageEdge.current - MovieLayout.touchInset, top = MovieLayout.actionTop)) {
+        CircleAction("back", "返回", overImage = true, onClick = back)
     }
 }
 
@@ -125,119 +116,89 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
     val shelves = remember(page) { page.rows("shelves") }
     val showShelves = shelves.isNotEmpty() && search.isBlank() && !listView
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val phone = maxWidth < 600.dp
-        val edge = 20.dp
-        val gap = 12.dp
+        val phone = maxWidth < MovieLayout.wide
+        val edge = LocalPageEdge.current
+        val gap = MovieLayout.gap
         val columns = if (listView) GridCells.Fixed(1) else if (phone) GridCells.Fixed(if (maxWidth < 324.dp) 2 else 3) else GridCells.Adaptive(110.dp)
         val secondary = !isTab(path)
-        LazyVerticalGrid(columns, Modifier.fillMaxSize(), state = grid,
-            contentPadding = PaddingValues(edge, 8.dp, edge, LocalListBottom.current + 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (listView) 10.dp else 16.dp)) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                @Composable fun searchField(modifier: Modifier) {
-                    OutlinedTextField(search, { search = it; resetScroll() }, modifier, singleLine = true,
-                        leadingIcon = { Glyph("search", ink.copy(.65f)) }, shape = CircleShape,
-                        placeholder = { Text("搜索片名", fontSize = 14.sp) })
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (secondary) {
-                        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                            IconButton(back, Modifier.align(Alignment.CenterStart).semantics { contentDescription = "返回" },
-                                colors = IconButtonDefaults.iconButtonColors(containerColor = ink.copy(.09f))) {
-                                Glyph("back", ink)
-                            }
-                            Text(page.text("title"), Modifier.padding(horizontal = 72.dp), fontSize = if (phone) 17.sp else 21.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            MenuButton(Modifier.align(Alignment.CenterEnd), actions = actions)
-                        }
-                    } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val leading = (LocalTopLeadingSpace.current - edge).coerceAtLeast(0.dp)
-                        if (leading > 0.dp) Spacer(Modifier.width(leading))
-                        Text(page.text("title"), Modifier.weight(1f), fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${results.size} 部作品", color = ink.copy(.62f), fontSize = 13.sp)
-                        if (!phone && options != null) searchField(Modifier.padding(start = 14.dp).width(272.dp))
-                        MenuButton(Modifier.padding(start = 10.dp), actions = actions)
-                    }
-                    if (options != null && filters != null) {
-                        if (phone) searchField(Modifier.fillMaxWidth())
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val choices = linkedMapOf("type" to listOf("movie","series"), "genre" to options.strings("genres"),
-                                "year" to options.strings("years"), "rating" to (9 downTo 1).map { it.toString() },
-                                "language" to options.strings("languages"), "sort" to listOf("rating","year","name"))
-                            val labels = listOf("全部类型","类别","年份","最低评分","语言","最近添加")
-                            val names = mapOf("movie" to "电影", "series" to "剧集", "rating" to "评分排序",
-                                "year" to "年份排序", "name" to "片名排序")
-                            choices.keys.forEachIndexed { index, key ->
-                                val value = filters.text(key).removeSuffix(".0").takeUnless { it in listOf("all","added") }.orEmpty()
-                                Box {
-                                    var show by remember { mutableStateOf(false) }
-                                    fun label(v: String) = names[v] ?: page.optJSONObject("genre_names")?.text(v).orEmpty().ifBlank { v.ifEmpty { labels[index] } }
-                                    FilterChip(value.isNotEmpty(), { show = true }, { Text(label(value) + "  ▾") }, shape = CircleShape)
-                                    DropdownMenu(show, { show = false }) {
-                                        (listOf("") + choices.getValue(key)).forEach { option ->
-                                            DropdownMenuItem({ Text(label(option)) }, onClick = {
-                                                show = false
-                                                setFilter(key, option)
-                                            })
+        Column {
+            PageHeader(page.text("title"), back = if (secondary) back else null, menu = actions,
+                count = if (secondary) null else results.size,
+                search = if (options == null) null else { modifier ->
+                    SearchField(search, "搜索片名", modifier) { search = it; resetScroll() }
+                })
+            LazyVerticalGrid(columns, Modifier.fillMaxSize(), state = grid,
+                contentPadding = PaddingValues(edge, 0.dp, edge, LocalListBottom.current + 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+                if (options != null || page.has("collections") || results.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(MovieLayout.controlGap)) {
+                        if (options != null && filters != null) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(MovieLayout.controlGap)) {
+                                val choices = linkedMapOf("type" to listOf("movie","series"), "genre" to options.strings("genres"),
+                                    "year" to options.strings("years"), "rating" to (9 downTo 1).map { it.toString() },
+                                    "language" to options.strings("languages"), "sort" to listOf("rating","year","name"))
+                                val labels = listOf("全部类型","类别","年份","最低评分","语言","最近添加")
+                                val names = mapOf("movie" to "电影", "series" to "剧集", "rating" to "评分排序",
+                                    "year" to "年份排序", "name" to "片名排序")
+                                choices.keys.forEachIndexed { index, key ->
+                                    val value = filters.text(key).removeSuffix(".0").takeUnless { it in listOf("all","added") }.orEmpty()
+                                    Box {
+                                        var show by remember { mutableStateOf(false) }
+                                        fun label(v: String) = names[v] ?: page.optJSONObject("genre_names")?.text(v).orEmpty().ifBlank { v.ifEmpty { labels[index] } }
+                                        MovieFilter(value.isNotEmpty(), label(value), dropdown = true) { show = true }
+                                        DropdownMenu(show, { show = false }) {
+                                            (listOf("") + choices.getValue(key)).forEach { option ->
+                                                DropdownMenuItem({ Text(label(option)) }, onClick = {
+                                                    show = false
+                                                    setFilter(key, option)
+                                                })
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    if (page.has("collections")) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(path == "/favorites", { open("/favorites") }, { Text("全部收藏") }, shape = CircleShape)
-                            page.rows("collections").forEach { folder ->
-                                val url = "/collection/" + folder.text("collection_id")
-                                FilterChip(path == url, { open(url) }, { Text(folder.text("name")) }, shape = CircleShape)
+                        if (page.has("collections")) {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(MovieLayout.controlGap)) {
+                                MovieFilter(path == "/favorites", "全部收藏") { open("/favorites") }
+                                page.rows("collections").forEach { folder ->
+                                    val url = "/collection/" + folder.text("collection_id")
+                                    MovieFilter(path == url, folder.text("name")) { open(url) }
+                                }
                             }
                         }
+                        if (results.isEmpty()) Text("没有符合条件的作品", color = ink.copy(.62f))
                     }
-                    if (results.isEmpty()) Text("没有符合条件的作品", color = ink.copy(.62f))
                 }
-            }
-            if (showShelves) {
-                shelves.forEach { shelf ->
-                    item(span = { GridItemSpan(maxLineSpan) }) { ShelfRow(shelf, 0.dp, open) }
+                if (showShelves) {
+                    shelves.forEach { shelf ->
+                        item(span = { GridItemSpan(maxLineSpan) }) { ShelfRow(shelf, 0.dp, open) }
+                    }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text("全部作品", style = MaterialTheme.typography.titleMedium)
+                    }
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text("全部作品", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            items(results) { item ->
-                if (listView) {
-                    Row(Modifier.fillMaxWidth().clickable { open(item.text("detail_url")) },
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Artwork(item.text("poster"), Modifier.size(48.dp, 72.dp).clip(RoundedCornerShape(7.dp)))
-                        Column(Modifier.weight(1f)) {
-                            Text(item.text("title"), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                            Muted(listOf(item.text("type_label"), item.text("year")).filter(String::isNotBlank).joinToString(" · "))
+                items(results) { item ->
+                    if (listView) {
+                        Row(Modifier.fillMaxWidth().clickable { open(item.text("detail_url")) },
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Artwork(item.text("poster"), Modifier.size(48.dp, 72.dp).clip(MaterialTheme.shapes.extraSmall))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.text("title"), style = listTitleStyle)
+                                Muted(listOf(item.text("type_label"), item.text("year")).filter(String::isNotBlank).joinToString(" · "))
+                            }
+                            if (item.text("rating").isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Glyph("star", ink, Modifier.size(14.dp))
+                                Text(item.text("rating"), style = MaterialTheme.typography.labelMedium)
+                            }
+                            Glyph("next", ink.copy(.54f), Modifier.size(16.dp))
                         }
-                        if (item.text("rating").isNotBlank()) Text("★ " + item.text("rating"), fontSize = 13.sp)
-                        Glyph("next", ink.copy(.54f), Modifier.size(16.dp))
+                        return@items
                     }
-                    return@items
-                }
-                Column(Modifier.clickable { open(item.text("detail_url")) }) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(2f/3).clip(RoundedCornerShape(if (phone) 12.dp else 14.dp)).background(ink.copy(.08f)),
-                        contentAlignment = Alignment.Center) {
-                        Glyph(HOME, ink.copy(.3f))
-                        Artwork(item.text("poster"), Modifier.fillMaxSize())
-                        val rating = item.text("rating")
-                        if (rating.isNotBlank()) {
-                            Text(rating, Modifier.align(Alignment.BottomEnd)
-                                .background(Color.Black.copy(.64f), RoundedCornerShape(topStart = 10.dp))
-                                .padding(horizontal = 7.dp, vertical = 3.dp).semantics { contentDescription = "IMDb $rating" },
-                                color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    Text(item.text("title"), Modifier.padding(top = 7.dp), fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(listOf(item.text("type_label"), item.text("year")).filter(String::isNotBlank).joinToString(" · "),
-                        fontSize = 12.sp, lineHeight = 17.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink.copy(.66f))
+                    PosterCard(item.text("poster"), item.text("title"),
+                        listOf(item.text("type_label"), item.text("year")).filter(String::isNotBlank).joinToString(" · "),
+                        rating = item.text("rating")) { open(item.text("detail_url")) }
                 }
             }
         }

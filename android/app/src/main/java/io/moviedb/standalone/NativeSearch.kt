@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -124,7 +122,7 @@ internal fun GlobalSearchOverlay(
                 FrostedSurface(
                     light = light,
                     backdrop = backdrop,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     elevation = 16.dp,
                     surfaceAlpha = if (backdrop == null) .96f else if (light) .74f else .78f,
                     modifier = Modifier
@@ -135,31 +133,8 @@ internal fun GlobalSearchOverlay(
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                modifier = Modifier.weight(1f).focusRequester(focus),
-                                singleLine = true,
-                                shape = CircleShape,
-                                leadingIcon = { Glyph("search", ink.copy(.65f), Modifier.size(18.dp)) },
-                                trailingIcon = if (query.isEmpty()) null else {
-                                    {
-                                        IconButton(
-                                            onClick = { query = "" },
-                                            modifier = Modifier.semantics { contentDescription = "清空搜索" }
-                                        ) { Glyph("close", ink.copy(.75f), Modifier.size(17.dp)) }
-                                    }
-                                },
-                                placeholder = {
-                                    Text("搜索片名、原名、年份或 IMDb 编号", fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = ink.copy(if (light) .07f else .09f),
-                                    unfocusedContainerColor = ink.copy(if (light) .06f else .07f),
-                                    focusedBorderColor = ink.copy(.22f),
-                                    unfocusedBorderColor = Color.Transparent
-                                )
-                            )
+                            SearchField(query, "搜索片名、原名、年份或 IMDb 编号",
+                                Modifier.weight(1f).focusRequester(focus)) { query = it }
                             TextButton(
                                 onClick = { keyboard?.hide(); close() },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
@@ -175,19 +150,7 @@ internal fun GlobalSearchOverlay(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             listOf("all" to "全部", "movie" to "电影", "series" to "剧集").forEach { (key, label) ->
-                                FilterChip(
-                                    selected = filter == key,
-                                    onClick = { filter = key },
-                                    label = { Text(label, fontSize = 13.sp) },
-                                    shape = CircleShape,
-                                    border = null,
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = ink.copy(if (light) .07f else .09f),
-                                        labelColor = ink.copy(.84f),
-                                        selectedContainerColor = ink,
-                                        selectedLabelColor = MaterialTheme.colorScheme.background
-                                    )
-                                )
+                                MovieFilter(filter == key, label) { filter = key }
                             }
                             if (items != null) {
                                 Spacer(Modifier.weight(1f))
@@ -224,7 +187,7 @@ internal fun GlobalSearchOverlay(
                                                     Row(
                                                         Modifier
                                                             .weight(1f)
-                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .clip(MaterialTheme.shapes.small)
                                                             .background(ink.copy(if (light) .065f else .08f))
                                                             .clickable {
                                                                 keyboard?.hide()
@@ -236,7 +199,7 @@ internal fun GlobalSearchOverlay(
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
                                                         Glyph(icon, ink, Modifier.size(17.dp))
-                                                        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                                        Text(label, style = MaterialTheme.typography.labelMedium)
                                                         Spacer(Modifier.weight(1f))
                                                         Glyph("next", ink.copy(.5f), Modifier.size(14.dp))
                                                     }
@@ -299,7 +262,7 @@ private fun SearchResultRow(item: JSONObject, light: Boolean, onClick: () -> Uni
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.small)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -307,7 +270,7 @@ private fun SearchResultRow(item: JSONObject, light: Boolean, onClick: () -> Uni
     ) {
         Box(
             Modifier.size(44.dp, 66.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(MaterialTheme.shapes.extraSmall)
                 .background(ink.copy(if (light) .08f else .12f)),
             contentAlignment = Alignment.Center
         ) {
@@ -315,12 +278,12 @@ private fun SearchResultRow(item: JSONObject, light: Boolean, onClick: () -> Uni
             else Artwork(item.text("poster"), Modifier.fillMaxSize())
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(item.text("title"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.text("title"), style = listTitleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val original = item.text("original_title")
             if (original.isNotBlank() && !original.equals(item.text("title"), ignoreCase = true)) {
-                Text(original, fontSize = 12.sp, color = ink.copy(.58f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(original, style = MaterialTheme.typography.bodySmall, color = ink.copy(.58f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(meta, fontSize = 12.sp, color = ink.copy(.66f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(meta, style = MaterialTheme.typography.bodySmall, color = ink.copy(.66f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (item.text("rating").isNotBlank()) {
             Text(

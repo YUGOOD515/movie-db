@@ -5,20 +5,26 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -27,6 +33,7 @@ import org.json.JSONObject
 private const val DISCOVERY = "/manager/discovery"
 private const val JOBS = "/manager/association/jobs"
 private const val DRIVES = "/manager/drives/"
+private val associationFilters = listOf("all" to "待关联", "ready" to "可确认", "review" to "待核对", "unknown" to "未识别")
 private val imdbId = Regex("tt[0-9]+")
 
 private fun Exception.feedback(): String {
@@ -85,28 +92,133 @@ private data class SourceRecord(val data: JSONObject, val files: List<JSONObject
     val state = recognition?.text("status").orEmpty().ifBlank { "unknown" }
 }
 
+private enum class SourceSection(val title: String, val icon: String) {
+    Files("文件关联", "link"),
+    Linked("已关联文件", "film"),
+    Roots("扫描目录", "folder"),
+    Drives("网盘", "hard-drive"),
+    Ignored("已忽略", "eye-off")
+}
+
 @Composable
-internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
+private fun SourcePicker(filters: Map<String, String>, source: String, select: (String) -> Unit) {
+    if (filters.size <= 1) return
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        MovieFilter(source != "/", filters[source] ?: "全部来源", dropdown = true) { expanded = true }
+        DropdownMenu(expanded, { expanded = false }, modifier = Modifier.widthIn(max = 420.dp),
+            shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            filters.forEach { (path, label) ->
+                DropdownMenuItem({ Text(label) }, onClick = { select(path); expanded = false },
+                    trailingIcon = if (path == source) { { Glyph("check", MaterialTheme.colorScheme.onSurface) } } else null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceSidebar(active: SourceSection, files: Int, roots: Int, drives: Int, ignored: Int,
+                          running: Boolean, scanFailed: Boolean, missing: Boolean, select: (SourceSection) -> Unit) {
+    Pane("元数据") {
+        items(SourceSection.entries.filter { it != SourceSection.Ignored || ignored > 0 }) { entry ->
+            val hint = when (entry) {
+                SourceSection.Files -> if (files > 0) files.toString() else ""
+                SourceSection.Linked -> ""
+                SourceSection.Roots -> when {
+                    running -> "扫描中"
+                    scanFailed -> "扫描失败"
+                    roots > 0 -> roots.toString()
+                    else -> ""
+                }
+                SourceSection.Drives -> when {
+                    missing && drives > 0 -> "部分未连接"
+                    missing -> "未连接"
+                    drives > 0 -> drives.toString()
+                    else -> ""
+                }
+                SourceSection.Ignored -> ignored.toString()
+            }
+            ManagementItem(entry.icon, entry.title, active == entry, select = { select(entry) }) {
+                val warning = entry == SourceSection.Drives && missing || entry == SourceSection.Roots && scanFailed
+                if (hint.isNotBlank()) Text(hint, style = MaterialTheme.typography.labelMedium,
+                    color = if (warning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceEmpty(icon: String, title: String, message: String = "", action: String, click: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 36.dp, horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Glyph(icon, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(36.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Button(click) { Text(action) }
+    }
+}
+
+@Composable
+private fun AssociationRow(entry: SourceRecord, title: String, label: String, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 54.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MovieLayout.gap)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = listTitleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.path, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(label, style = MaterialTheme.typography.labelMedium)
+            Muted("${entry.files.size} 个文件")
+        }
+        Glyph("next", MaterialTheme.colorScheme.onSurface.copy(.52f), Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun ScanStatus(scan: JSONObject, running: Boolean, pollError: String, compact: Boolean = false) {
+    if (running) {
+        Muted("扫描 ${scan.optInt("done")}/${scan.optInt("total")}  ·  识别 ${scan.optInt("recognized")}/${scan.optInt("to_recognize")}")
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+    if (scan.text("status") == "cancelled") Muted("扫描已停止")
+    if (scan.text("error").isNotBlank()) Text(scan.text("error"), color = MaterialTheme.colorScheme.error)
+    scan.strings("warnings").take(if (compact) 1 else 5).forEach { Muted(it) }
+    if (pollError.isNotBlank()) Muted(pollError)
+}
+
+@Composable
+internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean, split: Boolean, onEditor: (Boolean) -> Unit) {
     val types = remember(page) { page.rows("types") }
     val drives = remember(page) { page.rows("drives") }
     val enabled = drives.filter { it.optBoolean("enabled") }
     val lists = rememberSaveableStateHolder()
+    var section by rememberSaveable { mutableStateOf(SourceSection.Files) }
+    val filesState = rememberLazyListState()
+    val linkedState = rememberLazyListState()
+    val focus = LocalFocusManager.current
     var subpage by rememberSaveable { mutableStateOf("") }
     var kind by remember { mutableStateOf("") }
     var mount by remember { mutableStateOf("") }
     var record by remember { mutableStateOf<SourceRecord?>(null) }
     var source by rememberSaveable { mutableStateOf("/") }
     var tab by rememberSaveable { mutableStateOf("all") }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var scan by remember(page) { mutableStateOf(page.optJSONObject("scan")) }
     var remove by remember { mutableStateOf("") }
     val close = { subpage = ""; kind = ""; mount = ""; record = null }
     val type = types.find { it.text("kind") == kind }
+    val fullLinked = !split && section == SourceSection.Linked
+    SideEffect { onEditor(type != null || subpage.isNotEmpty() || record != null || fullLinked) }
     if (type != null) {
         Drive(type, drives.find { it.text("mount") == mount }, actions,
             back = { kind = ""; mount = "" }, saved = { connected ->
+                val added = mount.isEmpty()
                 close()
                 if (setup && connected) subpage = "tmdb"
+                else if (connected && added) section = SourceSection.Roots
                 actions.refresh()
             })
         return
@@ -144,7 +256,13 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
         val initial = enabled.singleOrNull()?.text("source_path")?.takeIf { it.startsWith('/') } ?: "/"
         Browser(initial, scan?.rows("roots").orEmpty(), actions,
             back = { if (firstRoot) actions.open(SOURCES) else close() },
-            added = { if (!firstRoot) close(); source = "/"; rescan() })
+            added = {
+                if (!firstRoot) close()
+                section = SourceSection.Files
+                source = "/"; tab = "all"; query = ""
+                filesState.requestScrollToItem(0)
+                rescan()
+            })
         return
     }
     if (subpage == "tmdb") {
@@ -153,10 +271,6 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
             if (Uri.parse(next).getQueryParameter("add_root") == "1") subpage = "firstRoot"
             else actions.open(SOURCES)
         }
-        return
-    }
-    if (subpage == "linked") {
-        LinkedFiles(source, drives, actions, close)
         return
     }
     record?.let { Match(it, actions, close); return }
@@ -181,38 +295,139 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
             scan = actions.api.request(DISCOVERY)
         } catch (e: Exception) { pollError = e.feedback() }
     }
-    val roots = current?.rows("roots").orEmpty()
-    val ignored = current?.rows("ignored").orEmpty()
-    val records = remember(current, source, drives, pending) {
+    val roots = remember(current) { current?.rows("roots").orEmpty() }
+    val ignored = remember(current) { current?.rows("ignored").orEmpty() }
+    val filters = remember(drives, roots) {
+        linkedMapOf("/" to "全部来源").apply {
+            drives.forEach { put(it.text("source_path"), it.text("display_name")) }
+            roots.filterNot { it.optBoolean("auto") }.forEach { put(it.text("path"), it.text("path")) }
+        }
+    }
+    LaunchedEffect(filters, ignored.isEmpty(), running) {
+        if (running) return@LaunchedEffect
+        if (source !in filters) source = "/"
+        if (section == SourceSection.Ignored && ignored.isEmpty()) section = SourceSection.Files
+    }
+    fun selectSource(path: String) {
+        source = path
+        filesState.requestScrollToItem(0)
+        linkedState.requestScrollToItem(0)
+    }
+    val records = remember(current, drives, pending) {
         current?.rows("records").orEmpty().mapNotNull { entry ->
             val files = entry.rows("files").filter {
-                it.text("path") !in pending && matchesSource(it.text("path"), source, drives)
+                it.text("path") !in pending
             }
             if (files.isEmpty()) null else SourceRecord(entry, files)
         }
     }
-    val visible = records.filter { entry ->
-        (tab == "all" || entry.state == tab) && listOf(entry.path, entry.data.text("name"),
-            entry.title?.text("name").orEmpty()).any { it.contains(query.trim(), true) }
+    val scoped = remember(records, source, drives) {
+        if (source == "/") records else records.mapNotNull { entry ->
+            val files = entry.files.filter { matchesSource(it.text("path"), source, drives) }
+            if (files.isEmpty()) null else entry.copy(files = files)
+        }
     }
-    val ready = visible.filter { it.state == "ready" && it.title != null }
+    val matching = remember(scoped, query) {
+        val term = query.trim()
+        if (term.isBlank()) scoped else scoped.filter { entry ->
+            entry.path.contains(term, true) || entry.data.text("name").contains(term, true) ||
+                entry.title?.text("name")?.contains(term, true) == true
+        }
+    }
+    val visible = remember(matching, tab) { if (tab == "all") matching else matching.filter { it.state == tab } }
+    val ready = remember(visible) { visible.filter { it.state == "ready" && it.title != null } }
     val picked = remember(source, tab, query, current?.text("status")) { mutableStateListOf<String>() }
     var batch by remember { mutableStateOf<List<SourceRecord>>(emptyList()) }
-    lists.SaveableStateProvider("main") {
+    val tablet = split && !setup && current != null
+    val showFilters = records.isNotEmpty() || running || query.isNotEmpty() || source != "/" || tab != "all"
+    @Composable
+    fun ConnectDrive() {
+        val missing = page.strings("missing")
+        SourceEmpty("hard-drive", "尚未连接网盘",
+            if (missing.isEmpty()) "连接网盘后即可扫描视频文件" else "请连接 " + missing.joinToString("、") + " 后再扫描",
+            if (drives.isEmpty()) "添加网盘" else "管理网盘") {
+            if (drives.isEmpty()) subpage = "add" else section = SourceSection.Drives
+        }
+    }
+    @Composable
+    fun LinkedPanel() {
+        lists.SaveableStateProvider("linked") {
+            LinkedFiles(source, drives, actions, linkedState, if (tablet) null else ({ section = SourceSection.Files })) {
+                SourcePicker(filters, source, ::selectSource)
+            }
+        }
+    }
+    if (fullLinked) {
+        LinkedPanel()
+        return
+    }
+    lists.SaveableStateProvider(if (tablet) section.name else "main") {
         val menu = buildList {
             add(MenuAction("添加网盘", "cloud-upload") { subpage = "add" })
             if (current != null) {
-                add(MenuAction("添加扫描目录", "folder") { subpage = "browse" })
-                add(MenuAction("已关联文件", "film") { subpage = "linked" })
-                if (!running && enabled.isNotEmpty()) add(MenuAction("扫描全部", "refresh") {
-                    actions.post(DISCOVERY) { scan = it }
-                })
+                if (enabled.isNotEmpty()) add(MenuAction("添加扫描目录", "folder") { subpage = "browse" })
+                if (!tablet) add(MenuAction("已关联文件", "film") { section = SourceSection.Linked })
+                if (!running && enabled.isNotEmpty()) {
+                    add(MenuAction("扫描全部", "refresh") { actions.post(DISCOVERY) { scan = it } })
+                    if (tablet) add(MenuAction("全量重扫", "refresh") { actions.post("$DISCOVERY?refresh=1") { scan = it } })
+                }
             }
             add(MenuAction("刷新列表", "refresh", run = actions.refresh))
             add(MenuAction("任务中心", "/tasks") { actions.open("/tasks") })
         }
-        Pane(if (setup) "添加片源" else "元数据", if (setup) ({ actions.open(HOME) }) else null, menu) {
-            item { Block("网盘") {
+        @Composable
+        fun AssociationFilters() {
+            val counts = remember(matching) { matching.groupingBy { it.state }.eachCount() }
+            Options {
+                if (tablet) SourcePicker(filters, source, ::selectSource)
+                associationFilters.forEach { (key, label) ->
+                    val count = if (key == "all") matching.size else counts[key] ?: 0
+                    MovieFilter(tab == key, if (tablet) "$label $count" else label) {
+                        tab = key
+                        if (tablet) filesState.requestScrollToItem(0)
+                    }
+                }
+            }
+            if (!running && ready.isNotEmpty()) {
+                val chosen = ready.filter { it.path in picked }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({
+                        picked.clear()
+                        if (chosen.size < ready.size) picked.addAll(ready.map { it.path })
+                    }) { Text(if (chosen.size == ready.size) "取消全选" else "全选可确认项") }
+                    Spacer(Modifier.weight(1f))
+                    Button({ batch = chosen }, enabled = chosen.isNotEmpty() && !actions.busy) {
+                        Text(if (chosen.isEmpty()) "批量关联" else "关联 ${chosen.size} 项")
+                    }
+                }
+            }
+        }
+        fun LazyListScope.associationRows() {
+            items(visible) { entry ->
+                val label = when (entry.state) { "ready" -> "可确认"; "review" -> "待核对"; else -> "未识别" }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (!running && entry.state == "ready" && entry.title != null) Checkbox(entry.path in picked, {
+                        if (it) picked.add(entry.path) else picked.remove(entry.path)
+                    }) else if (tablet && !running && ready.isNotEmpty()) Spacer(Modifier.width(MovieLayout.touch))
+                    val title = entry.title?.displayTitle() ?: entry.data.text("name")
+                    if (tablet) {
+                        AssociationRow(entry, title, label) { record = entry }
+                    } else Link(title, "$label · ${entry.files.size} 个文件\n${entry.path}") { record = entry }
+                }
+            }
+        }
+        fun LazyListScope.ignoredRows() {
+            items(ignored) { entry ->
+                Link(entry.text("name"), "恢复并重新扫描 · ${entry.text("path")}") {
+                    actions.run {
+                        actions.api.request("$DISCOVERY/ignore", json("path" to entry.text("path"), "name" to entry.text("name"), "ignored" to false))
+                        scan = actions.api.request(DISCOVERY, JSONObject())
+                    }
+                }
+            }
+        }
+        fun LazyListScope.drivePanel() {
+            item { Block(if (tablet) "" else "网盘") {
                 drives.forEach { drive ->
                     Link(drive.text("display_name"), drive.text("summary")) {
                         mount = drive.text("mount"); kind = drive.text("kind")
@@ -222,8 +437,13 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
                 Link("添加网盘") { subpage = "add" }
                 if (setup && enabled.isNotEmpty()) Button({ subpage = "tmdb" }) { Text("使用已连接的网盘") }
             } }
-            if (current == null) return@Pane
-            item { Block("扫描目录") {
+        }
+        fun LazyListScope.rootPanel(current: JSONObject) {
+            if (tablet && enabled.isEmpty() && roots.isEmpty() && !running) {
+                item { ConnectDrive() }
+                return
+            }
+            item { Block(if (tablet) "" else "扫描目录") {
                 roots.forEach { root ->
                     val path = root.text("path")
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -232,20 +452,16 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
                         else TextButton({ remove = path }, enabled = !actions.busy) { Text("移除") }
                     }
                 }
-                Link("添加目录", "选择目录后自动扫描其中的视频和子目录") { subpage = "browse" }
-                if (running) {
-                    Muted("扫描 ${current.optInt("done")}/${current.optInt("total")}  ·  识别 ${current.optInt("recognized")}/${current.optInt("to_recognize")}")
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (enabled.isNotEmpty()) Link("添加目录", "选择目录后自动扫描其中的视频和子目录") { subpage = "browse" }
+                else if (tablet) Link("连接网盘", "连接后可添加扫描目录") {
+                    if (drives.isEmpty()) subpage = "add" else section = SourceSection.Drives
                 }
-                if (current.text("status") == "cancelled") Muted("扫描已停止")
-                if (current.text("error").isNotBlank()) Text(current.text("error"), color = MaterialTheme.colorScheme.error)
-                current.strings("warnings").take(5).forEach { Muted(it) }
-                if (pollError.isNotBlank()) Muted(pollError)
-                Options {
+                ScanStatus(current, running, pollError)
+                if (running || enabled.isNotEmpty()) Options {
                     if (running) TextButton({ actions.post(DISCOVERY, json("action" to "cancel")) { scan = it } }) { Text("停止扫描") }
                     else {
-                        Button({ actions.post(DISCOVERY) { scan = it } }, enabled = enabled.isNotEmpty()) { Text("扫描全部") }
-                        TextButton({ actions.post("$DISCOVERY?refresh=1") { scan = it } }, enabled = enabled.isNotEmpty()) { Text("全量重扫") }
+                        Button({ actions.post(DISCOVERY) { scan = it } }) { Text("扫描全部") }
+                        TextButton({ actions.post("$DISCOVERY?refresh=1") { scan = it } }) { Text("全量重扫") }
                     }
                     TextButton({ actions.refresh() }) {
                         Text("刷新列表", color = MaterialTheme.colorScheme.onSurface.copy(.72f))
@@ -253,55 +469,83 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean) {
                 }
                 if (pending.isNotEmpty() || running) Link("查看任务") { actions.open("/tasks") }
             } }
+        }
+        if (tablet) {
+            val notice = current.text("error").ifBlank { pollError }
+                .ifBlank { current.strings("warnings").firstOrNull().orEmpty() }
+            val stopped = current.text("status") == "cancelled"
+            ManagementColumns(split = true, showList = true, sidebar = {
+                SourceSidebar(section, records.size, roots.size, enabled.size, ignored.size,
+                    running, current.text("error").isNotBlank(), page.strings("missing").isNotEmpty()) {
+                    focus.clearFocus()
+                    section = it
+                }
+            }) {
+                when (section) {
+                    SourceSection.Linked -> LinkedPanel()
+                    SourceSection.Drives -> Pane(section.title, menu = menu) { drivePanel() }
+                    SourceSection.Roots -> Pane(section.title, menu = menu) { rootPanel(current) }
+                    SourceSection.Ignored -> Pane(section.title, menu = menu) { ignoredRows() }
+                    SourceSection.Files -> Pane(section.title, menu = menu, state = filesState,
+                        search = if (!showFilters) null else { modifier ->
+                            SearchField(query, "搜索片名或目录", modifier) {
+                                query = it
+                                filesState.requestScrollToItem(0)
+                            }
+                        },
+                        toolbar = {
+                            if (showFilters) AssociationFilters()
+                            if (running) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { ScanStatus(current, true, pollError, compact = true) }
+                                TextButton({ actions.post(DISCOVERY, json("action" to "cancel")) { scan = it } },
+                                    enabled = !actions.busy) { Text("停止扫描") }
+                            }
+                        }) {
+                        if (!running && showFilters && (notice.isNotBlank() || stopped)) item {
+                            Column { ScanStatus(current, false, pollError, compact = true) }
+                        }
+                        if (visible.isEmpty() && !running) item {
+                            when {
+                                showFilters ->
+                                    SourceEmpty("search", "没有匹配的文件", action = "清除筛选") {
+                                        query = ""; tab = "all"; selectSource("/")
+                                    }
+                                pending.isNotEmpty() -> SourceEmpty("hourglass", "正在关联文件", action = "查看任务") {
+                                    actions.open("/tasks")
+                                }
+                                enabled.isEmpty() -> ConnectDrive()
+                                notice.isNotBlank() || stopped -> SourceEmpty("folder",
+                                    if (stopped) "扫描已停止" else "扫描提示", notice, "查看扫描目录") {
+                                    section = SourceSection.Roots
+                                }
+                                roots.isEmpty() -> SourceEmpty("folder", "选择要扫描的目录",
+                                    "添加后自动扫描目录和子目录中的视频", "添加目录") { subpage = "browse" }
+                                else -> SourceEmpty("check", "没有待关联的文件",
+                                    "已添加 ${roots.size} 个扫描目录", "扫描全部") {
+                                    actions.post(DISCOVERY) { scan = it }
+                                }
+                            }
+                        }
+                        associationRows()
+                    }
+                }
+            }
+            return@SaveableStateProvider
+        }
+        Pane(if (setup) "添加片源" else "元数据", if (setup) ({ actions.open(HOME) }) else null, menu) {
+            drivePanel()
+            if (current == null) return@Pane
+            if (enabled.isNotEmpty() || roots.isNotEmpty() || running) rootPanel(current)
             item { Block("文件关联") {
-                val filters = linkedMapOf("/" to "全部来源")
-                drives.forEach { filters[it.text("source_path")] = it.text("display_name") }
-                roots.filterNot { it.optBoolean("auto") }.forEach { filters[it.text("path")] = it.text("path") }
-                var expanded by remember { mutableStateOf(false) }
-                Box {
-                    Link(filters[source] ?: source, "筛选来源") { expanded = true }
-                    DropdownMenu(expanded, { expanded = false }) {
-                        filters.forEach { (path, label) ->
-                            DropdownMenuItem({ Text(label) }, { source = path; expanded = false })
-                        }
-                    }
-                }
-                Link("已关联文件") { subpage = "linked" }
-                Input("搜索片名或目录", query) { query = it }
-                Options {
-                    listOf("all" to "待关联", "ready" to "可确认", "review" to "待核对", "unknown" to "未识别").forEach { (key, label) ->
-                        FilterChip(tab == key, { tab = key }, { Text(label) })
-                    }
-                }
-                if (!running && ready.isNotEmpty()) {
-                    val chosen = ready.filter { it.path in picked }
-                    Options {
-                        TextButton({ picked.clear(); if (chosen.size < ready.size) picked.addAll(ready.map { it.path }) }) {
-                            Text(if (chosen.size == ready.size) "取消全选" else "全选可确认项")
-                        }
-                        Button({ batch = chosen }, enabled = chosen.isNotEmpty() && !actions.busy) { Text("关联 ${chosen.size} 项") }
-                    }
-                }
+                if (filters.size > 1) SourcePicker(filters, source, ::selectSource)
+                Link("已关联文件") { section = SourceSection.Linked }
+                SearchField(query, "搜索片名或目录", Modifier.fillMaxWidth()) { query = it }
+                AssociationFilters()
                 if (visible.isEmpty() && !running) Muted(if (query.isBlank()) "当前范围没有待处理的文件" else "没有匹配的结果")
             } }
-            items(visible) { entry ->
-                val label = when (entry.state) { "ready" -> "可确认"; "review" -> "待核对"; else -> "未识别" }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!running && entry.state == "ready" && entry.title != null) Checkbox(entry.path in picked, {
-                        if (it) picked.add(entry.path) else picked.remove(entry.path)
-                    })
-                    Link(entry.title?.displayTitle() ?: entry.data.text("name"), "$label · ${entry.files.size} 个文件\n${entry.path}") { record = entry }
-                }
-            }
+            associationRows()
             if (ignored.isNotEmpty()) item { Muted("已忽略 · 全部来源") }
-            items(ignored) { entry ->
-                Link(entry.text("name"), "恢复并重新扫描 · ${entry.text("path")}") {
-                    actions.run {
-                        actions.api.request("$DISCOVERY/ignore", json("path" to entry.text("path"), "name" to entry.text("name"), "ignored" to false))
-                        scan = actions.api.request(DISCOVERY, JSONObject())
-                    }
-                }
-            }
+            ignoredRows()
         }
     }
     if (remove.isNotEmpty()) Confirm("移出扫描范围？", remove, { remove = "" }) {
@@ -542,15 +786,16 @@ private fun Drive(type: JSONObject, existing: JSONObject?, actions: Actions, bac
 }
 
 @Composable
-private fun LinkedFiles(source: String, drives: List<JSONObject>, actions: Actions, close: () -> Unit) {
+private fun LinkedFiles(source: String, drives: List<JSONObject>, actions: Actions,
+                        state: LazyListState, close: (() -> Unit)?,
+                        filter: @Composable () -> Unit) {
     var data by remember { mutableStateOf<JSONObject?>(null) }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var selectedId by rememberSaveable { mutableStateOf("") }
-    val holder = rememberSaveableStateHolder()
     val form = sourceForm()
     fun load() = form.run { data = actions.api.request("/manager/association/linked") }
     LaunchedEffect(Unit) { load() }
-    val records = remember(data, source) {
+    val records = remember(data, source, drives) {
         data?.rows("records").orEmpty().mapNotNull { title ->
             val files = title.rows("files").filter { matchesSource(it.text("path"), source, drives) }
             if (files.isEmpty()) null else SourceRecord(title, files)
@@ -571,25 +816,26 @@ private fun LinkedFiles(source: String, drives: List<JSONObject>, actions: Actio
         return
     }
     val term = query.trim()
-    val filtered = records.filter { entry ->
-        entry.data.text("name").contains(term, true) || entry.data.text("title_id").contains(term, true) ||
-            entry.files.any { it.text("path").contains(term, true) }
+    val filtered = remember(records, term) {
+        if (term.isEmpty()) records else records.filter { entry ->
+            entry.data.text("name").contains(term, true) || entry.data.text("title_id").contains(term, true) ||
+                entry.files.any { it.text("path").contains(term, true) }
+        }
     }
-    holder.SaveableStateProvider("linked") {
-        Pane("已关联文件", close) {
-            item {
-                Input("搜索片名、IMDb ID 或路径", query) { query = it }
-                TextButton({ load() }, enabled = !form.busy) { Text("刷新列表") }
-                Feedback(form)
-                if (data != null && filtered.isEmpty()) Muted("当前范围没有匹配的已关联文件")
+    Pane("已关联文件", close, listOf(MenuAction("刷新列表", "refresh") { load() }),
+        state = if (data == null) null else state, search = { modifier ->
+            SearchField(query, "搜索片名、IMDb ID 或路径", modifier) {
+                query = it
+                state.requestScrollToItem(0)
             }
-            items(filtered) { entry ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(Uri.decode(entry.data.text("poster").removePrefix("/static/")), Modifier.size(52.dp, 78.dp).clip(RoundedCornerShape(7.dp)))
-                    Spacer(Modifier.width(14.dp))
-                    Link(entry.data.displayTitle(), "${entry.files.size} 个文件 · ${entry.data.text("title_id")}") { selectedId = entry.data.text("title_id") }
-                }
-            }
+        }, toolbar = { filter(); Feedback(form) }) {
+        if (data != null && filtered.isEmpty()) item { Muted("当前范围没有匹配的已关联文件") }
+        items(filtered) { entry ->
+            val id = entry.data.text("title_id")
+            Link(entry.data.displayTitle(), "${entry.files.size} 个文件 · $id", leading = {
+                Artwork(Uri.decode(entry.data.text("poster").removePrefix("/static/")),
+                    Modifier.size(52.dp, 78.dp).clip(MaterialTheme.shapes.extraSmall))
+            }) { selectedId = id }
         }
     }
 }
@@ -803,7 +1049,7 @@ private fun Match(record: SourceRecord, actions: Actions, close: () -> Unit) {
                 }, enabled = (season.isNotBlank() || offset.isNotBlank()) && (season.isBlank() || (season.toIntOrNull() ?: -1) in 0..99999) &&
                     (offset.isBlank() || (offset.toIntOrNull() ?: Int.MIN_VALUE) in -99999..99999)) { Text("调整 ${targets.size} 个文件") }
                 TextButton({ fill(selected) }) { Text("恢复推测") }
-                FilterChip(issuesOnly, { issuesOnly = !issuesOnly }, { Text("只看问题") })
+                MovieFilter(issuesOnly, "只看问题") { issuesOnly = !issuesOnly }
             }
         } }
         item { Options {

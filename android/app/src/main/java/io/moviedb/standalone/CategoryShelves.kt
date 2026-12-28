@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -13,8 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -28,7 +25,7 @@ internal fun ShelfRow(shelf: JSONObject, edge: Dp, open: (String) -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = edge), verticalAlignment = Alignment.CenterVertically) {
-            Text(shelf.text("title"), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(shelf.text("title"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextButton({ open(shelf.text("url")) }) {
                 Text("全部 · ${cards.size}", color = ink.copy(.75f), fontSize = 13.sp)
                 Glyph("next", ink.copy(.75f), Modifier.size(14.dp))
@@ -45,14 +42,10 @@ internal fun ShelfRow(shelf: JSONObject, edge: Dp, open: (String) -> Unit) {
 @Composable
 internal fun ShelfGrid(page: JSONObject, open: (String) -> Unit, back: () -> Unit) {
     val cards = remember(page) { page.rows("shelves").firstOrNull()?.rows("cards").orEmpty() }
-    val ink = MaterialTheme.colorScheme.onSurface
+    val edge = LocalPageEdge.current
     Column {
-        Box(Modifier.fillMaxWidth().padding(16.dp, 8.dp).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-            IconButton(back, Modifier.align(Alignment.CenterStart).semantics { contentDescription = "返回" },
-                colors = IconButtonDefaults.iconButtonColors(containerColor = ink.copy(.09f))) { Glyph("back", ink) }
-            Text(page.text("title"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        }
-        LazyVerticalGrid(GridCells.Adaptive(172.dp), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, LocalListBottom.current + 16.dp),
+        PageHeader(page.text("title"), back = back)
+        LazyVerticalGrid(GridCells.Adaptive(172.dp), contentPadding = PaddingValues(edge, 8.dp, edge, LocalListBottom.current + 16.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(cards, key = { it.text("url") }) { card -> PosterFan(card, Modifier.fillMaxWidth(), open) }
         }
@@ -66,7 +59,7 @@ private fun PosterFan(card: JSONObject, modifier: Modifier, open: (String) -> Un
     Column(modifier.clickable { open(card.text("url")) }, horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(129.dp), contentAlignment = Alignment.Center) {
             val width = minOf(68.dp, maxWidth * .37f)
-            val shape = RoundedCornerShape(7.dp)
+            val shape = MaterialTheme.shapes.extraSmall
             // Draw the centre poster last so its title stays readable.
             val order = when (images.size) {
                 3 -> listOf(1 to -1f, 2 to 1f, 0 to 0f)

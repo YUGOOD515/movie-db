@@ -182,6 +182,22 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             setOnClickListener { controls(true); action() }
         }
 
+    private fun skipButton(seconds: Int) = FrameLayout(this).apply {
+        val forward = seconds > 0
+        val arrow = if (forward) R.drawable.lucide_rotate_cw else R.drawable.lucide_rotate_ccw
+        val label = (if (forward) "前进" else "后退") + " ${abs(seconds)} 秒"
+        val control = icon(label, arrow, 28) { seekTo(position + seconds * 1000L) }
+        layoutParams = control.layoutParams
+        addView(control, FrameLayout.LayoutParams(-1, -1))
+        addView(TextView(context).apply {
+            text = abs(seconds).toString()
+            setTextColor(Color.WHITE)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 10f)
+            gravity = Gravity.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(-1, -1))
+    }
+
     private fun fade(top: Boolean) = GradientDrawable(
         if (top) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
         intArrayOf(0xdb000000.toInt(), 0x80000000.toInt(), Color.TRANSPARENT)
@@ -191,7 +207,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         background = fade(true)
         val edge = dp(if (spacious) 24 else 8)
         setPadding(edge, edge / 2, edge, edge)
-        addView(icon("返回", R.drawable.player_back) { finish() })
+        addView(icon("返回", R.drawable.lucide_chevron_left) { finish() })
         addView(TextView(context).apply {
             text = title
             textSize = if (spacious) 20f else 16f
@@ -200,8 +216,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             setSingleLine()
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (canPip) addView(icon("小窗", R.drawable.player_pip, action = ::smallWindow))
-        addView(icon("旋转", R.drawable.player_rotate, action = ::rotate))
+        if (canPip) addView(icon("小窗", R.drawable.lucide_picture_in_picture_2, action = ::smallWindow))
+        addView(icon("旋转", R.drawable.lucide_rotate_cw_square, action = ::rotate))
     }
 
     private fun landscapePanel() = LinearLayout(this).apply {
@@ -219,17 +235,17 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         addView(seek, LinearLayout.LayoutParams(-1, dp(44)))
         addView(row().apply {
             setPadding(0, 0, 0, 0)
-            playIcon = icon("暂停", R.drawable.player_pause, 26, ::togglePause).apply {
+            playIcon = icon("暂停", R.drawable.lucide_pause, 26, ::togglePause).apply {
                 background = android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x44000000),
                     GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }, null)
             }
             addView(playIcon)
             if (resources.configuration.screenWidthDp >= 540) {
-                addView(icon("后退 10 秒", R.drawable.player_rewind, 28) { seekTo(position - 10000) }.apply {
+                addView(skipButton(-10).apply {
                     (layoutParams as LinearLayout.LayoutParams).marginStart = dp(if (spacious) 16 else 4)
                 })
-                addView(icon("前进 10 秒", R.drawable.player_forward, 28) { seekTo(position + 10000) })
+                addView(skipButton(10))
             }
             clock.textSize = if (spacious) 16f else 13f
             clock.fontFeatureSettings = "tnum"
@@ -247,8 +263,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
                     setPadding(dp(16), 0, dp(16), 0)
                 }) else addView(icon(label, image) { selectTrack(type) })
             }
-            track("音轨", R.drawable.player_audio, "audio")
-            track("字幕", R.drawable.player_subs, "sub")
+            track("音轨", R.drawable.lucide_audio_lines, "audio")
+            track("字幕", R.drawable.lucide_captions, "sub")
         })
     }
 
@@ -256,7 +272,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         val label = if (replay) "重播" else if (paused) "继续" else "暂停"
         if (landscape) {
             playIcon.contentDescription = label
-            playIcon.setImageResource(if (paused || replay) R.drawable.player_play else R.drawable.player_pause)
+            playIcon.setImageResource(if (paused || replay) R.drawable.lucide_play else R.drawable.lucide_pause)
         } else pause.text = label
     }
 

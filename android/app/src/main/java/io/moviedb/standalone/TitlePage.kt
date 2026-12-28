@@ -31,7 +31,7 @@ import org.json.JSONObject
 
 @Composable
 private fun SectionTitle(label: String) {
-    Text(label, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 5.dp))
+    Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 5.dp))
 }
 
 @Composable
@@ -56,7 +56,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 620.dp
-        val edge = if (wide) 20.dp else 16.dp
+        val edge = LocalPageEdge.current
         val short = maxHeight < 360.dp
         val hero = when {
             short -> maxHeight.coerceAtLeast(248.dp)
@@ -164,7 +164,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                         listOf(Color.Black.copy(if (wide) .6f else .28f), Color.Transparent))))
                     DetailBack(back)
                     MenuButton(Modifier.align(Alignment.TopEnd).statusBarsPadding()
-                        .padding(top = 8.dp, end = edge), overImage = true, actions = menu)
+                        .padding(top = MovieLayout.actionTop, end = edge - MovieLayout.touchInset), overImage = true, actions = menu)
                     val inset = 66.dp + WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
                     if (wide) {
                         Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = edge)
@@ -194,10 +194,10 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                     val seasonsState = rememberLazyListState(seasons.indexOf(season).coerceAtLeast(0))
                     LazyRow(state = seasonsState, contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(seasons) { entry ->
-                            FilterChip(entry == season, {
+                            MovieFilter(entry == season, entry.text("season_name")) {
                                 seasonNumber = entry.optInt("season_number")
                                 episodeId = ""
-                            }, { Text(entry.text("season_name")) }, shape = CircleShape)
+                            }
                         }
                     }
                 }
@@ -212,12 +212,12 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             itemsIndexed(episodes, key = { _, ep -> ep.text("episode_id") }) { index, ep ->
                                 val active = ep == current
-                                Column(Modifier.width(cardWidth).clip(RoundedCornerShape(14.dp)).clickable {
+                                Column(Modifier.width(cardWidth).clip(MaterialTheme.shapes.small).clickable {
                                     episodeId = ep.text("episode_id")
                                     scope.launch { rail.animateScrollToItem(index, -centerOffset) }
                                 }) {
-                                    Box(Modifier.fillMaxWidth().aspectRatio(16f/9).clip(RoundedCornerShape(14.dp))
-                                        .background(ink.copy(.1f)).then(if (active) Modifier.border(2.dp, ink, RoundedCornerShape(14.dp)) else Modifier)) {
+                                    Box(Modifier.fillMaxWidth().aspectRatio(16f/9).clip(MaterialTheme.shapes.small)
+                                        .background(ink.copy(.1f)).then(if (active) Modifier.border(2.dp, ink, MaterialTheme.shapes.small) else Modifier)) {
                                         if (ep.text("image").isBlank()) Text("第 ${ep.text("episode_number")} 集", Modifier.align(Alignment.Center))
                                         else Artwork(ep.text("image"), Modifier.fillMaxSize())
                                         if (ep.optDouble("progress", 0.0) > 0) Box(Modifier.align(Alignment.BottomStart)
@@ -272,7 +272,11 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                         .filter { it.isNotBlank() }.joinToString("  ·  "), color = ink.copy(.72f))
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         media.rows("external_links").forEach { link ->
-                            TextButton({ external(link.text("url")) }) { Text(link.text("label") + " ↗") }
+                            TextButton({ external(link.text("url")) }) {
+                                Text(link.text("label"))
+                                Spacer(Modifier.width(5.dp))
+                                Glyph("external", ink, Modifier.size(14.dp))
+                            }
                         }
                     }
                     if (playable.rows("versions").isNotEmpty()) SectionTitle("媒体版本")
@@ -280,7 +284,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             }
             items(playable.rows("versions"), key = { "file" + it.text("file_id") }) { version ->
                 var expanded by rememberSaveable { mutableStateOf(false) }
-                Column(Modifier.padding(horizontal = edge).clip(RoundedCornerShape(18.dp))
+                Column(Modifier.padding(horizontal = edge).clip(MaterialTheme.shapes.large)
                     .background(ink.copy(.07f)).clickable { expanded = !expanded }.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(version.text("name"), Modifier.weight(1f), maxLines = if (expanded) 6 else 1, overflow = TextOverflow.Ellipsis)
@@ -291,8 +295,12 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                             Text(field.text("label"), Modifier.width(100.dp), color = ink.copy(.62f))
                             Text(field.text("value"))
                         }
-                    } else Text(version.rows("fields").take(5).map { it.text("value") }.filter { it != "未知" }
-                        .joinToString("  ·  ") + "  ⌄", color = ink.copy(.68f), fontSize = 13.sp)
+                    } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(version.rows("fields").take(5).map { it.text("value") }.filter { it != "未知" }
+                            .joinToString("  ·  "), Modifier.weight(1f, fill = false), color = ink.copy(.68f),
+                            style = MaterialTheme.typography.labelMedium)
+                        Glyph("chevron-down", ink.copy(.68f), Modifier.size(14.dp))
+                    }
                 }
             }
         }
@@ -324,7 +332,7 @@ private fun RatingBadge(rating: JSONObject, onClick: () -> Unit) {
 private fun Synopsis(text: String) {
     var expanded by remember(text) { mutableStateOf(false) }
     var overflow by remember(text) { mutableStateOf(false) }
-    Text(text, Modifier.clickable(enabled = overflow || expanded) { expanded = !expanded }, fontSize = 14.sp, lineHeight = 21.sp,
+    Text(text, Modifier.clickable(enabled = overflow || expanded) { expanded = !expanded }, style = MaterialTheme.typography.bodyMedium,
         maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
         onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
     if (overflow || expanded) TextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "展开简介") }

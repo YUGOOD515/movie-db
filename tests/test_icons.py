@@ -1,11 +1,13 @@
-"""Ensure the shipped SVG subset covers real template and viewmodel references."""
+"""Check shipped Lucide resources against web and Android references."""
 
 import ast
 from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
 
 from jinja2 import Environment, nodes
 
+from scripts.build_icons import ANDROID_ICONS, DRAWABLE, android_vector
 from services import settings
 from viewmodels.home import COLLECTION_ICONS, GENRE_ICONS, build_collection_cards
 from viewmodels.media_labels import chip
@@ -13,6 +15,32 @@ from viewmodels.media_labels import chip
 
 ROOT = Path(__file__).resolve().parents[1]
 SPRITE = ROOT / "static/vendor/lucide/sprite.svg"
+
+
+def test_android_lucide_resources_match_web_and_native_references():
+    namespace = "{http://schemas.android.com/apk/res/android}"
+    symbols = {node.attrib["id"]: node for node in ET.parse(SPRITE).getroot()}
+    vectors = {path.stem.removeprefix("lucide_").replace("_", "-"): path
+               for path in DRAWABLE.glob("lucide_*.xml")}
+    assert vectors.keys() == ANDROID_ICONS
+    for name, path in vectors.items():
+        xml = path.read_text(encoding="utf-8")
+        vector = ET.fromstring(xml)
+        assert len(vector) and all(node.get(namespace + "pathData") for node in vector)
+        if name in symbols:
+            assert xml == android_vector(name, symbols[name]).decode()
+
+    source = ROOT / "android/app/src/main/java/io/moviedb/standalone"
+    kotlin = "\n".join(path.read_text(encoding="utf-8") for path in source.glob("*.kt"))
+    referenced = {name.replace("_", "-") for name in re.findall(r"R\.drawable\.lucide_(\w+)", kotlin)}
+    assert referenced == ANDROID_ICONS
+    names = (source / "Icons.kt").read_text(encoding="utf-8")
+    keys = set(re.findall(r'"([^"\n]+)"', names))
+    actions = set(re.findall(r'Glyph\("([^"]+)"|MenuAction\("[^"\n]+", "([^"]+)"', kotlin))
+    assert {a or b for a, b in actions} <= keys
+    for section in settings.SECTIONS:
+        assert section.icon in keys
+        assert all(group.icon in keys for group in section.groups if group.id != "app")
 
 
 def test_template_and_viewmodel_icons_are_shipped():

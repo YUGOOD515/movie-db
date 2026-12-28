@@ -15,7 +15,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,7 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
@@ -50,75 +48,55 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
     val scope = rememberCoroutineScope()
     fun resetScroll() { scope.launch { grid.scrollToItem(0) } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 740.dp
-        val showCount = maxWidth >= 360.dp
-        val gap = if (wide) 20.dp else 12.dp
-        val margin = if (wide) 26.dp else 16.dp
+        val margin = LocalPageEdge.current
+        val gap = if (maxWidth >= MovieLayout.wide) MovieLayout.wideEdge else MovieLayout.gap
         val columns = when {
             maxWidth >= 1240.dp -> 4
             maxWidth >= 900.dp -> 3
             maxWidth >= 336.dp -> 2
             else -> 1
         }
-        LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,
-            contentPadding = PaddingValues(margin, 8.dp, margin, LocalListBottom.current + 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                @Composable fun search(modifier: Modifier) {
-                    OutlinedTextField(query, { query = it; resetScroll() }, modifier, singleLine = true,
-                        placeholder = { Text("搜索片名、IMDb 或 TMDB 编号", fontSize = 14.sp) },
-                        leadingIcon = { Glyph("search", ink.copy(.65f)) },
-                        trailingIcon = if (query.isBlank()) null else { {
-                            IconButton({ query = ""; resetScroll() }, Modifier.semantics { contentDescription = "清空搜索" }) {
-                                Glyph("close", ink)
-                            }
-                        } }, shape = RoundedCornerShape(17.dp))
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val leading = (LocalTopLeadingSpace.current - margin).coerceAtLeast(0.dp)
-                        if (leading > 0.dp) Spacer(Modifier.width(leading))
-                        Text("个性化", fontSize = if (wide) 22.sp else 21.sp, fontWeight = FontWeight.Bold)
-                        if (showCount) Muted("${results.size} 部作品")
-                        Spacer(Modifier.weight(1f))
-                        if (wide) search(Modifier.width(330.dp))
-                        MenuButton(actions = listOf(
-                            MenuAction("刷新评分", "star") { actions.post("/manager/ratings/refresh") { actions.open("/tasks") } },
-                            MenuAction("查看失效作品", "folder") { query = ""; mode = "失效"; resetScroll() },
-                            MenuAction("清除筛选", "refresh") { mode = "全部"; query = ""; resetScroll() },
-                            MenuAction("任务中心", "/tasks") { actions.open("/tasks") }
-                        ))
-                    }
-                    if (!wide) search(Modifier.fillMaxWidth())
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
+            PageHeader("个性化", count = results.size, menu = listOf(
+                MenuAction("刷新评分", "star") { actions.post("/manager/ratings/refresh") { actions.open("/tasks") } },
+                MenuAction("查看失效作品", "folder") { query = ""; mode = "失效"; resetScroll() },
+                MenuAction("清除筛选", "refresh") { mode = "全部"; query = ""; resetScroll() },
+                MenuAction("任务中心", "/tasks") { actions.open("/tasks") }
+            )) { modifier ->
+                SearchField(query, "搜索片名、IMDb 或 TMDB 编号", modifier) { query = it; resetScroll() }
+            }
+            LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize(), state = grid,
+                contentPadding = PaddingValues(margin, 0.dp, margin, LocalListBottom.current + 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(MovieLayout.gap)) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(MovieLayout.controlGap)) {
                         listOf("全部", "电影", "剧集", "失效").forEach { label ->
-                            FilterChip(mode == label, { mode = label; resetScroll() }, { Text(label) }, shape = CircleShape)
+                            MovieFilter(mode == label, label) { mode = label; resetScroll() }
                         }
                     }
                 }
-            }
-            if (results.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                    if (entries.isEmpty()) TextButton({ actions.open(SOURCES) }) { Text("前往元数据添加作品") }
-                    else Muted("没有匹配的作品")
-                }
-            }
-            items(results, key = { it.text("media_id") }) { entry ->
-                Column(Modifier.clip(RoundedCornerShape(16.dp)).clickable {
-                    focus.clearFocus()
-                    selected = entry
-                }) {
-                    ArtworkPair(entry.text("backdrop_path"), entry.text("logo_path"), entry.text("poster_path"))
-                    Row(Modifier.padding(top = 9.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(entry.text("name"), Modifier.weight(1f), fontSize = if (wide) 15.sp else 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Glyph("pencil", ink.copy(.6f), Modifier.size(16.dp))
+                if (results.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                        if (entries.isEmpty()) TextButton({ actions.open(SOURCES) }) { Text("前往元数据添加作品") }
+                        else Muted("没有匹配的作品")
                     }
-                    val meta = listOf(entry.text("type_label"), entry.text("year"),
-                        if (entry.optInt("missing") > 0) "失效" else "").filter(String::isNotBlank)
-                    Text(meta.joinToString(" · "), Modifier.padding(start = 2.dp, bottom = 6.dp),
-                        fontSize = 13.sp, color = ink.copy(.62f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                items(results, key = { it.text("media_id") }) { entry ->
+                    Column(Modifier.clickable {
+                        focus.clearFocus()
+                        selected = entry
+                    }) {
+                        ArtworkPair(entry.text("backdrop_path"), entry.text("logo_path"), entry.text("poster_path"))
+                        Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(entry.text("name"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Glyph("pencil", ink.copy(.6f), Modifier.size(16.dp))
+                        }
+                        val meta = listOf(entry.text("type_label"), entry.text("year"),
+                            if (entry.optInt("missing") > 0) "失效" else "").filter(String::isNotBlank)
+                        Text(meta.joinToString(" · "), Modifier.padding(bottom = 6.dp),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -128,18 +106,18 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
 
 @Composable
 private fun ArtworkPair(backdrop: String, logo: String, poster: String) {
-    val radius = RoundedCornerShape(13.dp)
-    val tile = Modifier.clip(radius).background(Color(0xff292a2d))
+    val radius = MaterialTheme.shapes.small
+    val tile = Modifier.clip(radius).background(MaterialTheme.colorScheme.surfaceContainerHighest)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.weight(8f).aspectRatio(16f / 9).then(tile), contentAlignment = Alignment.Center) {
             Artwork(backdrop.ifBlank { poster }, Modifier.fillMaxSize())
             if (logo.isNotBlank()) {
                 Box(Modifier.matchParentSize().background(Color.Black.copy(.24f)))
                 Artwork(logo, Modifier.fillMaxSize(.64f), true)
-            } else if (backdrop.isBlank() && poster.isBlank()) Glyph("image", Color.White.copy(.5f))
+            } else if (backdrop.isBlank() && poster.isBlank()) Glyph("image", MaterialTheme.colorScheme.onSurface.copy(.45f))
         }
         Box(Modifier.weight(3f).aspectRatio(2f / 3).then(tile), contentAlignment = Alignment.Center) {
-            if (poster.isBlank()) Glyph("image", Color.White.copy(.5f))
+            if (poster.isBlank()) Glyph("image", MaterialTheme.colorScheme.onSurface.copy(.45f))
             else Artwork(poster, Modifier.fillMaxSize())
         }
     }
@@ -167,11 +145,10 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
     Dialog(onDismissRequest = { if (!actions.busy) close() },
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.padding(14.dp).widthIn(max = 600.dp).fillMaxWidth().heightIn(max = 700.dp),
-            shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(media.text("name"), Modifier.weight(1f), fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(media.text("name"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     IconButton(close, enabled = !actions.busy, modifier = Modifier.semantics { contentDescription = "关闭编辑" }) {
                         Glyph("close", ink)
                     }
@@ -199,7 +176,7 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
                             items(images) { image ->
                                 val pos = image.optInt("image_position")
                                 val active = pos == (choices[kind.field] ?: 1)
-                                val radius = RoundedCornerShape(12.dp)
+                                val radius = MaterialTheme.shapes.small
                                 val poster = kind == ArtworkKind.Poster
                                 Box(Modifier.width(if (poster) 92.dp else 158.dp)
                                     .aspectRatio(if (poster) 2f/3 else 16f/9).clip(radius)

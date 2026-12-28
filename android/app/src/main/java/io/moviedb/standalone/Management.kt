@@ -7,15 +7,15 @@ import org.json.JSONArray
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,7 +45,8 @@ internal class Actions(val api: LocalService, private val scope: CoroutineScope,
 @Composable
 internal fun Management(path: String, service: LocalService, host: MainActivity,
                         open: (String) -> Unit, back: () -> Unit, toast: (String) -> Unit,
-                        themeMode: String = "system", onThemeChange: (String) -> Unit = {},
+                        split: Boolean, onSourceEditor: (Boolean) -> Unit,
+                        themeMode: String, onThemeChange: (String) -> Unit,
                         changed: () -> Unit) {
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
@@ -76,9 +77,9 @@ internal fun Management(path: String, service: LocalService, host: MainActivity,
             failure -> Button({ revision++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
             page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             path == "/media" -> ArtworkEditor(page, actions, host)
-            path == "/settings" -> Preferences(page, actions, themeMode, onThemeChange)
+            path == "/settings" -> Preferences(page, actions, themeMode, onThemeChange, split)
             path == "/tasks" -> TaskList(page, actions)
-            else -> Sources(page, actions, path == SETUP)
+            else -> Sources(page, actions, path == SETUP, split, onSourceEditor)
         }
         if (actions.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
@@ -86,52 +87,47 @@ internal fun Management(path: String, service: LocalService, host: MainActivity,
 
 @Composable
 internal fun Pane(title: String, back: (() -> Unit)? = null, menu: List<MenuAction> = emptyList(),
-                  leadingReserve: Boolean = back == null,
+                  state: LazyListState? = null, search: (@Composable (Modifier) -> Unit)? = null,
+                  toolbar: (@Composable ColumnScope.() -> Unit)? = null,
                   content: LazyListScope.() -> Unit) {
     if (back != null) BackHandler { back() }
-    val targetLeading = LocalTopLeadingSpace.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val sideInset = ((maxWidth - 890.dp) / 2).coerceAtLeast(0.dp)
-        val leading = if (leadingReserve) (targetLeading - sideInset - 16.dp).coerceAtLeast(0.dp) else 0.dp
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.widthIn(max = 890.dp).fillMaxWidth().padding(16.dp, 8.dp).heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (back != null) IconButton(back, Modifier.semantics { contentDescription = "返回" }) {
-                    Glyph("back", MaterialTheme.colorScheme.onSurface)
-                } else if (leading > 0.dp) {
-                    Spacer(Modifier.width(leading))
-                }
-                Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, maxLines = 2)
-                if (back == null) MenuButton(actions = menu)
-            }
-            key(title) {
-                LazyColumn(Modifier.widthIn(max = 890.dp).fillMaxWidth(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, LocalListBottom.current + 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
-            }
+    val edge = LocalPageEdge.current
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        PageHeader(title, back, menu, search = search)
+        if (toolbar != null) Column(Modifier.widthIn(max = MovieLayout.panelWidth).fillMaxWidth()
+            .padding(horizontal = edge), content = toolbar)
+        key(title) {
+            LazyColumn(Modifier.widthIn(max = MovieLayout.panelWidth).fillMaxWidth(), state = state ?: rememberLazyListState(),
+                contentPadding = PaddingValues(edge, MovieLayout.controlGap, edge, LocalListBottom.current + 28.dp),
+                verticalArrangement = Arrangement.spacedBy(MovieLayout.gap), content = content)
         }
     }
 }
 
 @Composable
 internal fun Block(title: String, icon: String = "", content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(21.dp))
-        .background(MaterialTheme.colorScheme.onSurface.copy(.065f)).padding(17.dp),
+    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+        .background(MaterialTheme.colorScheme.surfaceContainer).padding(MovieLayout.panelInset),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (title.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (icon.isNotBlank()) Glyph(icon, MaterialTheme.colorScheme.onSurface)
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 19.sp)
+            Text(title, style = MaterialTheme.typography.titleMedium)
         }
         content()
     }
 }
 
 @Composable
-internal fun Link(label: String, note: String = "", action: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = action).heightIn(min = 50.dp).padding(vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+internal fun Link(label: String, note: String = "", leading: (@Composable () -> Unit)? = null, action: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = action).heightIn(min = 50.dp)
+        .padding(vertical = if (leading == null) 5.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(MovieLayout.gap))
+        }
         Column(Modifier.weight(1f)) {
-            Text(label, fontWeight = FontWeight.Medium)
+            Text(label, style = listTitleStyle)
             if (note.isNotBlank()) Muted(note)
         }
         Glyph("next", MaterialTheme.colorScheme.onSurface.copy(.52f), Modifier.size(17.dp))
@@ -140,13 +136,13 @@ internal fun Link(label: String, note: String = "", action: () -> Unit) {
 
 @Composable
 internal fun Muted(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.onSurface.copy(.66f), fontSize = 14.sp, lineHeight = 20.sp)
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
 internal fun Input(label: String, value: String, secret: Boolean = false, update: (String) -> Unit) {
     OutlinedTextField(value, update, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text(label) }, shape = RoundedCornerShape(15.dp),
+        label = { Text(label) }, shape = MaterialTheme.shapes.small,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
 }
 
@@ -193,49 +189,70 @@ internal fun Confirm(title: String, message: String, cancel: () -> Unit, confirm
 }
 
 @Composable
-private fun Preferences(page: JSONObject, actions: Actions, themeMode: String, onThemeChange: (String) -> Unit) {
+internal fun ManagementColumns(
+    split: Boolean, showList: Boolean, sidebar: @Composable () -> Unit, detail: @Composable () -> Unit
+) {
+    if (!split) {
+        if (showList) sidebar() else detail()
+        return
+    }
+    Row(Modifier.fillMaxSize()) {
+        Box(Modifier.width(MovieLayout.sidebar)) { sidebar() }
+        VerticalDivider(color = MaterialTheme.colorScheme.onSurface.copy(.08f))
+        Box(Modifier.weight(1f)) {
+            CompositionLocalProvider(LocalIslandSlot provides IslandSlot.None, content = detail)
+        }
+    }
+}
+
+@Composable
+internal fun ManagementItem(
+    icon: String, title: String, selected: Boolean, note: String = "", warning: Boolean = false,
+    select: () -> Unit, trailing: @Composable () -> Unit = {}
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val tint = if (warning) MaterialTheme.colorScheme.error else ink
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+        .background(if (selected) ink.copy(.12f) else Color.Transparent)
+        .selectable(selected, onClick = select).heightIn(min = MovieLayout.touch)
+        .padding(horizontal = MovieLayout.gap),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MovieLayout.gap)) {
+        Glyph(icon, tint)
+        Column(Modifier.weight(1f).padding(vertical = MovieLayout.controlGap)) {
+            Text(title, color = tint, style = listTitleStyle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (note.isNotBlank()) Muted(note)
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun Preferences(page: JSONObject, actions: Actions, themeMode: String, onThemeChange: (String) -> Unit, wide: Boolean) {
     val state = page.getJSONObject("state")
     var section by rememberSaveable { mutableStateOf("") }
     val appearance = remember {
         json("id" to "appearance", "title" to "外观", "description" to "深浅色主题", "icon" to "theme")
     }
     val sections = remember(page) { listOf(appearance) + page.rows("sections") }
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val wide = maxWidth >= 760.dp && maxHeight >= 410.dp
-        val active = section.ifEmpty { if (wide) sections.first().text("id") else "" }
-        val selected = sections.find { it.text("id") == active }
-        Row(Modifier.widthIn(max = 1160.dp).fillMaxSize()) {
-            if (wide || selected == null) {
-                Column(if (wide) Modifier.width(284.dp) else Modifier.fillMaxWidth()) {
-                    Pane("设置") {
-                        items(sections) { group ->
-                            val id = group.text("id")
-                            val ink = MaterialTheme.colorScheme.onSurface
-                            val chosen = id == active
-                            val tint = if (id == "reset") MaterialTheme.colorScheme.error else ink
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                .background(if (chosen) ink.copy(.12f) else androidx.compose.ui.graphics.Color.Transparent)
-                                .clickable { section = id }.padding(horizontal = 12.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Glyph(group.text("icon"), tint, Modifier.size(21.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(group.text("title"), color = tint, fontWeight = FontWeight.SemiBold)
-                                    if (!wide) Muted(group.text("description"))
-                                }
-                                if (!wide) Glyph("next", ink.copy(.55f), Modifier.size(16.dp))
-                            }
-                        }
-                    }
+    val active = section.ifEmpty { if (wide) sections.first().text("id") else "" }
+    val selected = sections.find { it.text("id") == active }
+    ManagementColumns(wide, selected == null, sidebar = {
+        Pane("设置") {
+            items(sections) { group ->
+                val id = group.text("id")
+                ManagementItem(group.text("icon"), group.text("title"), id == active,
+                    note = if (wide) "" else group.text("description"),
+                    warning = id == "reset", select = { section = id }) {
+                    if (!wide) Glyph("next", MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(16.dp))
                 }
             }
-            if (wide) VerticalDivider(color = MaterialTheme.colorScheme.onSurface.copy(.08f))
-            if (selected != null) key(active) {
-                if (active == "appearance") {
-                    AppearanceSection(themeMode, onThemeChange, if (wide) null else ({ section = "" }))
-                } else {
-                    SettingsSection(state, selected, actions, if (wide) null else ({ section = "" }))
-                }
+        }
+    }) {
+        if (selected != null) key(active) {
+            if (active == "appearance") {
+                AppearanceSection(themeMode, onThemeChange, if (wide) null else ({ section = "" }))
+            } else {
+                SettingsSection(state, selected, actions, if (wide) null else ({ section = "" }))
             }
         }
     }
@@ -249,7 +266,7 @@ private fun AppearanceSection(themeMode: String, onThemeChange: (String) -> Unit
         "light" to "浅色",
         "dark" to "深色"
     )
-    Pane("外观", back, leadingReserve = false) {
+    Pane("外观", back) {
         item {
             Block("主题模式", "theme") {
                 Muted("默认跟随设备系统外观自动切换。")
@@ -304,7 +321,7 @@ private fun SettingsSection(state: JSONObject, selected: JSONObject, actions: Ac
             put(name, changes[name] ?: values.text(name))
         }
     }
-    Pane(selected.text("title"), back, leadingReserve = false) {
+    Pane(selected.text("title"), back) {
         if (section == "reset") item {
             val info = state.getJSONObject("data")
             var confirm by remember { mutableStateOf("") }
