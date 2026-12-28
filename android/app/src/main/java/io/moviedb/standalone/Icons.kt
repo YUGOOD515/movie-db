@@ -39,9 +39,6 @@ private fun iconResource(name: String) = when (name) {
     "cloud-upload" -> R.drawable.lucide_cloud_upload
     "chart-column" -> R.drawable.lucide_chart_column
     "image" -> R.drawable.lucide_image
-    "type" -> R.drawable.lucide_type
-    "download" -> R.drawable.lucide_download
-    "triangle-alert" -> R.drawable.lucide_triangle_alert
     "circle-play" -> R.drawable.lucide_circle_play
     "hourglass" -> R.drawable.lucide_hourglass
     "theme" -> R.drawable.lucide_moon
