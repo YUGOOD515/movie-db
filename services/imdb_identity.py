@@ -1,10 +1,10 @@
 """IMDb 本地库：单集编号与评分共用一次下载、一个数据库和一个更新状态；后台更新与定时检查。"""
 
+from contextlib import contextmanager
 import logging
 import os
 from pathlib import Path
 import shutil
-import tempfile
 from threading import Event, RLock, Thread
 import time
 import uuid
@@ -76,6 +76,21 @@ def _download_all(path, folder, previous, conditional):
     return results
 
 
+@contextmanager
+def _update_folder(parent):
+    folder = parent / f".imdb-update-{uuid.uuid4().hex}"
+    # Windows 同卷替换会保留临时文件的 ACL。用默认权限继承 imdb 目录，
+    # 避免 TemporaryDirectory 的仅所有者权限随索引一起发布。
+    folder.mkdir(mode=0o777 if os.name == "nt" else 0o700)
+    try:
+        yield folder
+    finally:
+        try:
+            shutil.rmtree(folder)
+        except OSError:
+            logger.warning("IMDb 临时目录清理失败，下次更新时重试：%s", folder, exc_info=True)
+
+
 def _refresh(path, database):
     previous = store.info(path) or {}
     try:
@@ -83,8 +98,7 @@ def _refresh(path, database):
         # 上次更新中途退出时留下的临时目录（同一时间只有一个更新任务，可以直接删）
         for stale in (*path.parent.glob(".imdb-update-*"), *path.parent.glob(".episodes-update-*")):
             shutil.rmtree(stale, ignore_errors=True)
-        with tempfile.TemporaryDirectory(prefix=".imdb-update-", dir=path.parent) as folder:
-            folder = Path(folder)
+        with _update_folder(path.parent) as folder:
             results = _download_all(path, folder, previous, conditional=True)
             now = time.time()
             if all(result["unchanged"] for result in results.values()):
@@ -110,6 +124,10 @@ def _refresh(path, database):
         _progress(path, phase="complete", message="IMDb 数据已更新", finished_at=time.time())
         if database is not None:
             _apply(database)
+    except PermissionError:
+        logger.exception("无法访问 IMDb 索引目录：%s", path.parent)
+        message = "无法读写 IMDb 索引，请检查 imdb 目录的权限或文件是否被占用后重试。"
+        _progress(path, phase="failed", error=message, message=message, finished_at=time.time())
     except (OSError, ValueError, requests.RequestException) as error:
         logger.warning("IMDb 数据更新失败：%s", type(error).__name__)
         message = str(error) if isinstance(error, ValueError) else "IMDb 数据更新失败，请检查网络和磁盘后重试。"

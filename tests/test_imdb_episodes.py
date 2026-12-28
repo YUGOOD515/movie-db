@@ -1,6 +1,7 @@
 """IMDb 本地库（单集 + 评分）：真实 SQLite、条件下载、原子更新和元数据回退。"""
 
 import gzip
+import os
 import sqlite3
 from unittest.mock import MagicMock, Mock
 
@@ -183,6 +184,29 @@ def test_successful_update_publishes_ratings_and_episodes_together(tmp_path, mon
     assert not legacy.exists()
     refresh.assert_called_once_with("library.db")
     scan.assert_called_once_with("library.db")
+
+
+def test_update_folder_inherits_windows_permissions_and_stays_private_on_posix(tmp_path, monkeypatch):
+    mkdir = Mock(wraps=os.mkdir)
+    monkeypatch.setattr(os, "mkdir", mkdir)
+    with identity._update_folder(tmp_path) as folder:
+        assert folder.parent == tmp_path
+        mkdir.assert_called_once_with(folder, 0o777 if os.name == "nt" else 0o700)
+    assert not folder.exists()
+
+
+def test_publish_denied_reports_permissions_and_preserves_index(tmp_path, monkeypatch):
+    path = existing(tmp_path)
+    original = path.read_bytes()
+    monkeypatch.setattr(remote, "download", fake_download())
+    monkeypatch.setattr(store, "publish", Mock(side_effect=PermissionError("access denied")))
+    scan = run_refresh(monkeypatch)
+    state = identity.status()
+    assert state["phase"] == "failed" and not state["running"]
+    assert "权限" in state["error"] and state["message"] == state["error"]
+    assert path.read_bytes() == original
+    assert not list(path.parent.glob(".imdb-update-*"))
+    scan.assert_not_called()
 
 
 def test_one_changed_file_downloads_both_again(tmp_path, monkeypatch):
