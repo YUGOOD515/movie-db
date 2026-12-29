@@ -448,97 +448,6 @@ class LibraryIntegrationTest(unittest.TestCase):
                 play.assert_called_once_with(3)
                 self.assertTrue(native_library.play("/title/tt6226232/resume"))
                 play.assert_called_with(14)
-        with patch.dict(movie_app.app.config, ANDROID_APP=True), patch.dict(
-            movie_app.app.jinja_env.globals, native_navigation=True
-        ):
-            manager = self.client.get("/media").get_data(as_text=True)
-            self.assertIn("data-native-navigation", manager)
-            self.assertNotIn('class="phone-nav"', manager)
-            self.assertIn("data-phone-back", self.client.get("/title/tt6226232").get_data(as_text=True))
-
-    def test_android_navigation_and_filters_are_runtime_only(self):
-        url = "/catalog?type=movie&genre=Sci-Fi&rating=8&language=en&sort=rating"
-        with closing(self.connect()) as db:
-            db.execute(
-                "UPDATE title_basic SET overview = ?, douban_rating = ? WHERE title_id = ?",
-                ("一段测试简介", 8.9, "tt0816692"),
-            )
-            db.commit()
-        with patch.dict(movie_app.app.config, ANDROID_APP=True):
-            home = self.client.get("/").get_data(as_text=True)
-            self.assertIn("phone-hero-slide", home)
-            self.assertIn("phone-hero-heading", home)
-            self.assertIn('phone-hero-overview mb-0">一段测试简介', home)
-            self.assertIn('豆瓣 8.9', home)
-            tabs = home.split('class="phone-tabs phone-surface"')[1].split('class="dropup"')[0]
-            self.assertIn('href="/media/sources"', tabs)
-            self.assertNotIn('data-task-orb', tabs)
-            self.assertIn('data-orb-summary', home)
-            self.assertIn('data-orb-stack', home)
-            self.assertIn('data-task-center hidden', home)
-            self.assertIn('aria-controls="task-island-list" hidden', home)
-            self.assertEqual(home.count('data-task-orb'), 1)
-            self.assertIn('class="phone-tab tablet-only"', tabs)
-            self.assertIn('data-phone-src=', home)
-            self.assertNotIn("home-hero-overview", home)
-            self.assertNotIn("home-hero-tagline", home)
-            self.assertNotIn("embla-carousel", home)
-            self.assertNotIn("motion-reveal", home)
-            self.assertNotIn("motion.min.js", home)
-            self.assertNotIn("effects.js", home)
-            self.assertNotIn("电影类别", home)
-            self.assertIn('action="/play/3"', home)
-            series = self.client.get("/title/tt6226232").get_data(as_text=True)
-            self.assertLess(series.index("detail-action-row"), series.index("season-nav"))
-            self.assertLess(series.index("season-nav"), series.index("phone-story"))
-            self.assertIn("data-episode-target", series)
-            self.assertIn("data-episode-hero-control", series)
-            self.assertIn("phone-story-toggle", series)
-            manager = self.client.get("/media").get_data(as_text=True)
-            self.assertEqual(manager.count('id="artwork-picker"'), 1)
-            self.assertIn('data-open-type="posters"', manager)
-            self.assertIn('data-open-type="backdrops"', manager)
-            self.assertIn('data-artwork-tab="logos"', manager)
-            self.assertIn('data-artwork-option', manager)
-            self.assertIn('android-artwork.js', manager)
-            self.assertNotIn('artwork-menu-btn', manager)
-            self.assertEqual(manager.count('data-rating-refresh'), 1)
-            catalog = self.client.get(url).get_data(as_text=True)
-            self.assertIn("android.css", catalog)
-            self.assertIn("android.js", catalog)
-            self.assertIn('aria-controls="phone-more-menu"', catalog)
-            self.assertIn('id="phone-more-menu"', catalog)
-            self.assertNotIn('id="site-sidebar"', catalog)
-            for path in ["/recent", "/unwatched", "/top", "/media", "/media/sources", "/settings"]:
-                self.assertIn(f'href="{path}"', catalog)
-            self.assertIn('id="phone-filters"', catalog)
-            self.assertIn('value="Sci-Fi" selected', catalog)
-            self.assertIn('value="8" selected', catalog)
-            self.assertIn('value="rating" selected', catalog)
-            self.assertIn("星际穿越", catalog)
-            self.assertNotIn("data-auto-submit", catalog)
-            self.assertNotIn("site-menu-toggle", catalog)
-            detail = self.client.get("/title/tt0816692").get_data(as_text=True)
-            self.assertIn("data-phone-back", detail)
-            with patch.object(movie_app, "_library_ready", return_value=False):
-                setup = self.client.get("/setup").get_data(as_text=True)
-            self.assertIn("data-setup-back", setup)
-            self.assertNotIn("phone-nav", setup)
-            settings = self.client.get("/settings").get_data(as_text=True)
-            self.assertNotIn("PLAYER_PATH", settings)
-            self.assertNotIn("FFPROBE_PATH", settings)
-            self.assertIn("FFPROBE_TIMEOUT", settings)
-
-        desktop = self.client.get(url, headers={"User-Agent": "MovieDB-Android/1"}).get_data(as_text=True)
-        self.assertIn("site-menu-toggle", desktop)
-        self.assertIn('data-filter-set="sort"', desktop)
-        self.assertNotIn("phone-nav", desktop)
-        self.assertNotIn("phone-more-menu", desktop)
-        self.assertNotIn("android.css", desktop)
-        self.assertNotIn("android.js", desktop)
-        self.assertNotIn("data-phone-src", desktop)
-        self.assertEqual(desktop.count('data-task-orb'), 1)
-        self.assertNotIn('data-orb-summary', desktop)
 
     def test_native_android_library_navigation(self):
         from android.app.src.main.python import native_library
@@ -704,6 +613,10 @@ class LibraryIntegrationTest(unittest.TestCase):
         home = self.client.get("/").get_data(as_text=True)
         self.assertIn("data-home-hero", home)
         self.assertIn("1 / 3：星际穿越", home)
+        # 共享转场按原图路径匹配，不能拿列表里的缩略图地址与详情大图比较。
+        self.assertIn('data-transition-src="imdb.png"', home)
+        movie = self.client.get("/title/tt0816692").get_data(as_text=True)
+        self.assertIn('data-hero-src="imdb.png"', movie)
         self.assertIn('action="/play/3"', home)
         self.assertIn("vendor/embla-carousel.umd.js", home)
         self.assertIn("library-section--after-hero", home)
@@ -725,6 +638,7 @@ class LibraryIntegrationTest(unittest.TestCase):
             "/catalog?type=movie&genre=Sci-Fi&rating=8&language=en&sort=rating"
         ).get_data(as_text=True)
         self.assertIn("星际穿越", catalog)
+        self.assertNotIn("data-transition-src=", catalog)
         self.assertNotIn("后室海报", catalog)
         self.assertIn("segmented-control", catalog)
         self.assertIn("genre-pills", catalog)

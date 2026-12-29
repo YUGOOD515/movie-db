@@ -194,7 +194,6 @@ def stream(token, name):
 def inject_read_only():
     return {
         "read_only": app.config["READ_ONLY"],
-        "android_app": app.config.get("ANDROID_APP", False),
         "snapshot_at": app.config["SNAPSHOT_AT"],
     }
 
@@ -524,7 +523,7 @@ def image_tone(path: str | None) -> dict | None:
 
 @app.get("/")
 def index():
-    raw = query_home(get_db(), portrait=app.config.get("ANDROID_APP", False))
+    raw = query_home(get_db())
     page = build_home_viewmodel(raw)
     return render_template("index.html", page=page)
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -23,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -47,7 +49,11 @@ internal fun Artwork(path: String, modifier: Modifier, logo: Boolean = false, al
     if (!path.startsWith("images/") || ".." in path || '\\' in path) return
     val file = remember(path) { File(context.filesDir, "library/static/$path") }
     if (!logo || align != Alignment.CenterStart) {
-        AsyncImage(file, null, modifier, alignment = align, contentScale = if (logo) ContentScale.Fit else ContentScale.Crop)
+        val animate = motionEnabled() && !logo
+        val request = remember(file, animate) {
+            coil.request.ImageRequest.Builder(context).data(file).crossfade(if (animate) 140 else 0).build()
+        }
+        AsyncImage(request, null, modifier, alignment = align, contentScale = if (logo) ContentScale.Fit else ContentScale.Crop)
         return
     }
     // Only brighten dark lettering on the shaded hero. Keep artwork previews and exports unchanged.
@@ -112,7 +118,7 @@ internal fun Welcome(ready: Boolean, short: Boolean, start: () -> Unit) {
             drawRect(Brush.radialGradient(listOf(Color(0xff819acc).copy(.20f), Color.Transparent),
                 Offset(size.width * .5f, size.height * .37f), size.minDimension * .76f))
         }
-        MenuButton(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp))
+        MenuButton(Modifier.align(Alignment.TopEnd).topSafePadding().padding(12.dp))
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = LocalListBottom.current)
             .padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (!short) {
@@ -121,14 +127,15 @@ internal fun Welcome(ready: Boolean, short: Boolean, start: () -> Unit) {
                 Spacer(Modifier.height(32.dp))
             }
             Text(if (ready) "媒体库还是空的" else "MovieDB", fontSize = if (ready) 30.sp else 43.sp,
-                letterSpacing = if (ready) 0.sp else (-1.6).sp, fontWeight = FontWeight.Bold, color = ink)
+                lineHeight = if (ready) 36.sp else 48.sp,
+                letterSpacing = if (ready) (-0.4).sp else (-1.6).sp, fontWeight = FontWeight.Bold, color = ink)
             Spacer(Modifier.height(10.dp))
             Text(if (ready) "前往元数据，关联你的第一部作品。" else "连接网盘，建立你的电影和剧集库。",
-                color = ink.copy(.72f), fontSize = 16.sp, textAlign = TextAlign.Center)
+                color = ink.copy(.72f), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             Spacer(Modifier.height(28.dp))
             Button(start, Modifier.height(52.dp).widthIn(min = 184.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = background)) {
-                Text(if (ready) "前往元数据" else "添加片源", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(if (ready) "前往元数据" else "添加片源", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(10.dp))
                 Glyph("next", background, Modifier.size(17.dp))
             }
@@ -140,9 +147,11 @@ internal fun Welcome(ready: Boolean, short: Boolean, start: () -> Unit) {
 internal fun LibraryHome(
     home: JSONObject, scroll: LazyListState, width: Dp, height: Dp, bottom: Dp, autoPlay: Boolean,
     service: LocalService, open: (String) -> Unit, play: (String) -> Unit,
+    openArtwork: (String, ArtworkOrigin?) -> Unit,
     onSearch: () -> Unit, onRefresh: () -> Unit, onOpenIsland: () -> Unit
 ) {
     val homeScope = rememberCoroutineScope()
+    var menuOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val homeMenu = remember(service, homeScope, onSearch, onRefresh, onOpenIsland) {
         listOf(
@@ -191,21 +200,21 @@ internal fun LibraryHome(
         if (spotlight.isNotEmpty()) item("hero") {
             key(spotlight.size) {
                 Box {
-                    Hero(spotlight, heroHeight, wide, autoPlay && atTop, open, play)
+                    Hero(spotlight, heroHeight, wide, autoPlay && atTop && !menuOpen, openArtwork, play)
                     Row(
-                        Modifier.align(Alignment.TopEnd).statusBarsPadding()
+                        Modifier.align(Alignment.TopEnd).topSafePadding()
                             .padding(end = margin - MovieLayout.touchInset, top = MovieLayout.actionTop),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (!wide) CircleAction("search", "全局搜索", overImage = true, onClick = onSearch)
-                        MenuButton(overImage = true, actions = homeMenu)
+                        MenuButton(overImage = true, actions = homeMenu, onExpanded = { menuOpen = it })
                     }
                 }
             }
         }
         else item("heading") {
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = margin - MovieLayout.touchInset, vertical = MovieLayout.actionTop)
+            Row(Modifier.fillMaxWidth().topSafePadding().padding(horizontal = margin - MovieLayout.touchInset, vertical = MovieLayout.actionTop)
                 .heightIn(min = MovieLayout.touch), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
                 if (!wide) CircleAction("search", "全局搜索", onClick = onSearch)
@@ -217,7 +226,7 @@ internal fun LibraryHome(
             key(continueWatching.first().text("play_url")) {
                 LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     items(continueWatching) { entry ->
-                        WatchCard(entry, watchWidth, open, play)
+                        WatchCard(entry, watchWidth, openArtwork, play)
                     }
                 }
             }
@@ -272,15 +281,16 @@ private fun Heading(title: String, margin: Dp, open: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(horizontal = margin).padding(top = 7.dp, bottom = 2.dp)
         .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), color = ink, style = MaterialTheme.typography.titleMedium)
-        if (open != null) TextButton(open) { Text("查看全部", color = ink.copy(.75f), fontSize = 13.sp); Glyph("next", ink, Modifier.size(14.dp)) }
+        if (open != null) TextButton(open) { Text("查看全部", color = ink.copy(.75f), style = MaterialTheme.typography.labelMedium); Glyph("next", ink, Modifier.size(14.dp)) }
     }
 }
 
 @Composable
-private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play: (String) -> Unit) {
+private fun WatchCard(entry: JSONObject, width: Dp, open: (String, ArtworkOrigin?) -> Unit, play: (String) -> Unit) {
     val progress = entry.optJSONObject("progress")
-    Column(Modifier.width(width).clickable { open(entry.text("detail_url")) }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainer)) {
+    val (measure, show) = rememberArtworkClick(entry, open)
+    Column(Modifier.width(width).pressable(onClick = show)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).onGloballyPositioned(measure).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainer)) {
             if (entry.text("backdrop").isEmpty()) Landscape(Modifier.fillMaxSize())
             else Artwork(entry.text("backdrop"), Modifier.fillMaxSize())
             Box(Modifier.align(Alignment.Center).size(MovieLayout.touch).clip(CircleShape)
@@ -308,7 +318,7 @@ private fun WatchCard(entry: JSONObject, width: Dp, open: (String) -> Unit, play
 
 @Composable
 private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: Boolean,
-                 open: (String) -> Unit, play: (String) -> Unit) {
+                 open: (String, ArtworkOrigin?) -> Unit, play: (String) -> Unit) {
     val count = items.size
     // Extra cycles keep the last-to-first transition a single swipe in either direction.
     val start = if (count > 1) count * 500 else 0
@@ -332,7 +342,8 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
             val item = items[page % count]
             val title = item.text("title")
             val local = item.text("backdrop").ifEmpty { item.text("poster") }
-            Box(Modifier.fillMaxSize().background(Color.Black).clickable(interactions, null) { open(item.text("detail_url")) }) {
+            val (measure, show) = rememberArtworkClick(item, open)
+            Box(Modifier.fillMaxSize().onGloballyPositioned(measure).background(Color.Black).clickable(interactions, null, onClick = show)) {
                 if (local.isEmpty()) Landscape(Modifier.fillMaxSize())
                 else Artwork(local, Modifier.fillMaxSize(), align = if (wide) androidx.compose.ui.BiasAlignment(0f, -.5f) else Alignment.Center)
                 if (wide) Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
@@ -356,8 +367,9 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                     val facts = listOf(item.text("subtitle"), progress?.text("position_label")?.let { "已观看 $it" }, item.text("year"), item.text("type_label"), item.text("runtime").takeIf { !compact && height > 450.dp },
                         item.text("rating").takeIf { it.isNotEmpty() }?.let { "IMDb $it" },
                         item.text("douban_rating").takeIf { it.isNotEmpty() }?.let { "豆瓣 $it" })
-                        .filterNotNull().filter(String::isNotBlank).joinToString("  ·  ")
-                    Text(facts, Modifier.padding(top = 9.dp), color = Color.White, fontSize = if (wide) 13.sp else 12.sp, lineHeight = 17.sp,
+                        .filterNotNull().filter(String::isNotBlank).joinToString(" · ")
+                    Text(facts, Modifier.padding(top = 9.dp), color = Color.White,
+                        style = (if (wide) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall).tabular,
                         fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (height > 392.dp && item.text("overview").isNotBlank()) Text(item.text("overview"),
                         Modifier.padding(top = 7.dp), color = Color.White.copy(.85f), style = MaterialTheme.typography.bodySmall,
@@ -365,7 +377,7 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                         textAlign = TextAlign.Start, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         val target = item.text("play_url")
-                        if (target.isNotEmpty()) Button({ play(target) }, Modifier.height(if (wide) 40.dp else 46.dp),
+                        if (target.isNotEmpty()) Button({ play(target) }, Modifier.heightIn(min = if (wide) 40.dp else 46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)) {
                             Glyph("play", Color.Black, Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
@@ -374,11 +386,11 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
                                 progress != null || item.text("play_label") == "继续播放" -> "继续观看"
                                 else -> "播放"
                             }
-                            Text(label, fontWeight = FontWeight.Bold, fontSize = if (wide) 13.sp else 14.sp)
+                            Text(label, style = if (wide) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         }
-                        Button({ open(item.text("detail_url")) }, Modifier.height(if (wide) 40.dp else 46.dp),
+                        Button(show, Modifier.heightIn(min = if (wide) 40.dp else 46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(.19f), contentColor = Color.White)) {
-                            Text("详情", fontSize = if (wide) 13.sp else 14.sp)
+                            Text("详情", style = if (wide) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -399,7 +411,8 @@ private fun Hero(items: List<JSONObject>, height: Dp, wide: Boolean, autoPlay: B
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             repeat(items.size) { index ->
                 val selected = index == state.currentPage % count
-                Box(Modifier.size(if (selected) 18.dp else 6.dp, 6.dp).clip(CircleShape)
+                val dotWidth by animateDpAsState(if (selected) 18.dp else 6.dp, tween(170), label = "hero-dot")
+                Box(Modifier.size(dotWidth, 6.dp).clip(CircleShape)
                     .background(MaterialTheme.colorScheme.onSurface.copy(if (selected) 1f else .45f)))
             }
         }

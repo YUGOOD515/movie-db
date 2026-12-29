@@ -27,7 +27,7 @@ internal fun ShelfRow(shelf: JSONObject, edge: Dp, open: (String) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = edge), verticalAlignment = Alignment.CenterVertically) {
             Text(shelf.text("title"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextButton({ open(shelf.text("url")) }) {
-                Text("全部 · ${cards.size}", color = ink.copy(.75f), fontSize = 13.sp)
+                Text("全部 · ${cards.size}", color = ink.copy(.75f), style = MaterialTheme.typography.labelMedium.tabular)
                 Glyph("next", ink.copy(.75f), Modifier.size(14.dp))
             }
         }
@@ -79,7 +79,7 @@ private fun PosterFan(card: JSONObject, modifier: Modifier, open: (String) -> Un
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(card.text("label"), Modifier.weight(1f, fill = false), fontSize = 14.sp, lineHeight = 19.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(card.text("count") + " 部", fontSize = 12.sp, color = ink.copy(.58f))
+            Text(card.text("count") + " 部", style = MaterialTheme.typography.bodySmall.tabular, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

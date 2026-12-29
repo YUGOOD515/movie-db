@@ -43,9 +43,9 @@
 
     function renderCard(item, mediaType) {
         const card = document.createElement("div");
-        card.className = "squircle-card border d-flex align-items-start gap-3 p-3";
+        card.className = "title-search-card border d-flex align-items-start gap-3 p-3";
         const artwork = document.createElement("div");
-        artwork.className = "title-search-artwork squircle-card bg-body-tertiary flex-shrink-0 d-flex align-items-center justify-content-center";
+        artwork.className = "title-search-artwork bg-body-tertiary flex-shrink-0 d-flex align-items-center justify-content-center";
         artwork.textContent = "暂无海报";
         if (item.localized_poster_url || item.poster_url) {
             const poster = document.createElement("img");
@@ -54,7 +54,7 @@
             poster.width = 72;
             poster.height = 108;
             poster.loading = "lazy";
-            poster.className = "squircle-card object-fit-cover flex-shrink-0";
+            poster.className = "object-fit-cover flex-shrink-0";
             artwork.replaceChildren(poster);
             poster.addEventListener("error", () => {
                 if (item.poster_url && poster.getAttribute("src") !== item.poster_url) poster.src = item.poster_url;

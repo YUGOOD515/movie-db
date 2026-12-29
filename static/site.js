@@ -18,7 +18,7 @@ window.appIcon = (name, classes = '') => {
                 fallback?.classList.add("d-flex");
             };
             image.addEventListener("error", failed);
-            if (image.complete && !image.naturalWidth && !image.hasAttribute("data-phone-src")) failed();
+            if (image.complete && !image.naturalWidth) failed();
         });
         root.querySelectorAll("[data-media-logo]:not([data-fallback-bound])").forEach((logo) => {
             logo.setAttribute("data-fallback-bound", "");
@@ -27,7 +27,7 @@ window.appIcon = (name, classes = '') => {
                 logo.parentElement?.querySelector("[data-logo-fallback]")?.classList.remove("visually-hidden");
             };
             logo.addEventListener("error", failed);
-            if (logo.complete && !logo.naturalWidth && !logo.hasAttribute("data-phone-src")) failed();
+            if (logo.complete && !logo.naturalWidth) failed();
         });
     }
 
@@ -111,7 +111,12 @@ window.appIcon = (name, classes = '') => {
             const nextTheme = document.documentElement.dataset.bsTheme === "dark"
                 ? "light"
                 : "dark";
+            document.documentElement.dataset.themeSwitching = "";
             document.documentElement.dataset.bsTheme = nextTheme;
+            void document.documentElement.offsetHeight;
+            requestAnimationFrame(() => {
+                delete document.documentElement.dataset.themeSwitching;
+            });
             try {
                 localStorage.setItem("media-theme", nextTheme);
             } catch {
@@ -146,6 +151,22 @@ window.appIcon = (name, classes = '') => {
     // actions share the same queue so notifications never overlap.
     const appToastQueue = [];
     let appToastActive = false;
+    let appToastTimer = 0;
+    let appToastNextTimer = 0;
+
+    function finishAppToast() {
+        clearTimeout(appToastTimer);
+        clearTimeout(appToastNextTimer);
+        appToastTimer = 0;
+        const toast = document.querySelector(".save-toast");
+        toast?.classList.remove("save-toast--show");
+        const delay = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 150;
+        appToastNextTimer = window.setTimeout(() => {
+            appToastNextTimer = 0;
+            appToastActive = false;
+            showNextAppToast();
+        }, delay);
+    }
 
     function renderAppToast(notification) {
         let toast = document.querySelector(".save-toast");
@@ -170,7 +191,7 @@ window.appIcon = (name, classes = '') => {
             button.className = "btn btn-sm chip-btn save-toast-action";
             button.textContent = notification.action.label;
             button.addEventListener("click", () => {
-                toast.classList.remove("save-toast--show");
+                finishAppToast();
                 notification.action.run();
             }, { once: true });
             toast.append(button);
@@ -194,6 +215,8 @@ window.appIcon = (name, classes = '') => {
     }
 
     function showNextAppToast() {
+        clearTimeout(appToastTimer);
+        clearTimeout(appToastNextTimer);
         const notification = appToastQueue.shift();
         if (!notification) {
             appToastActive = false;
@@ -207,13 +230,7 @@ window.appIcon = (name, classes = '') => {
         void toast.offsetWidth;
         toast.classList.add("save-toast--show");
         const isUrgent = ["danger", "error", "warning"].includes(notification.category);
-        window.setTimeout(() => {
-            toast.classList.remove("save-toast--show");
-            window.setTimeout(() => {
-                appToastActive = false;
-                showNextAppToast();
-            }, 220);
-        }, isUrgent || notification.action ? 5000 : 2200);
+        appToastTimer = window.setTimeout(finishAppToast, isUrgent || notification.action ? 5000 : 2200);
     }
 
     window.showAppToast = showAppToast;

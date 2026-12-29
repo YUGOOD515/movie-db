@@ -92,7 +92,7 @@ internal fun DriveImport(actions: Actions, back: () -> Unit) {
                 DriveLogo(row)
                 Spacer(Modifier.width(MovieLayout.gap))
                 Column(Modifier.weight(1f)) {
-                    Text(mount + " · " + row.text("label"))
+                    Text(mount + " · " + row.text("label"), style = listTitleStyle)
                     Muted(listOf(row.text("reason"), row.text("note")).filter(String::isNotBlank).joinToString(" · "))
                 }
             }

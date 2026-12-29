@@ -55,8 +55,10 @@ def test_show_window_endpoint_without_window(client):
 
 def test_initial_geometry_uses_saved_size_or_default():
     default = {"width": 1440, "height": 900, "x": None, "y": None}
+    assert desktop_window.MIN_SIZE[0] >= 992
     assert desktop_window.initial_geometry({}) == default
     assert desktop_window.initial_geometry({"width": 500, "height": 400, "x": 1, "y": 2}) == default
+    assert desktop_window.initial_geometry({"width": 960, "height": 600, "x": 1, "y": 2}) == default
     assert desktop_window.initial_geometry({"width": True, "height": 900}) == default
     saved = {"width": 1200.0, "height": 800, "x": -20, "y": 40}
     assert desktop_window.initial_geometry(saved, "win32") == {"width": 1200, "height": 800, "x": -20, "y": 40}

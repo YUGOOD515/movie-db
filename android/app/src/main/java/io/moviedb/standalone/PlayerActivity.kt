@@ -1,70 +1,140 @@
 package io.moviedb.standalone
 
-import android.app.Activity
-import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.net.Uri
-import android.os.*
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.util.Rational
-import android.view.*
-import android.widget.*
+import android.view.PixelCopy
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import dev.jdtech.mpv.MPVLib
 import org.json.JSONArray
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
-class PlayerActivity : Activity(), SurfaceHolder.Callback {
+private data class TrackOption(val id: String, val title: String, val detail: String = "")
+private enum class PlayerSheet { Speed, Audio, Sub }
+
+// 只认上下对称且边界明显的黑边。跳过字幕常在的中段，黑场或不确定时沿用上次结果。
+private fun Bitmap.pictureAspect(original: Float): Float? {
+    val row = IntArray(width)
+    fun edge(bottom: Boolean): Int? {
+        for (depth in 0..height / 4) {
+            getPixels(row, 0, width, 0, if (bottom) height - 1 - depth else depth, width, 1)
+            var lit = 0
+            for (x in row.indices) {
+                if (x in width / 4 until 3 * width / 4) continue
+                if ((row[x] and 0x00f8f8f8) != 0 && ++lit >= width / 16) return depth
+            }
+        }
+        return null
+    }
+    val top = edge(false) ?: return null
+    val bottom = edge(true) ?: return null
+    val border = minOf(top, bottom)
+    if (border < 3) return original
+    if (abs(top - bottom) > 2) return null
+    return original * height / (height - 2 * border)
+}
+
+class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
     private lateinit var media: Playback
+    private lateinit var surface: SurfaceView
     private var player: MPVLib? = null
     private val timer = Handler(Looper.getMainLooper())
     private var position = 0L
     private var duration = 0L
     private var lastSave = 0L
-    private var dragging = false
     private var speed = 1.0
     private var volume = 100.0
     private var paused = false
     private var loaded = false
     private val tracks = mutableMapOf<String, String>()
-    private lateinit var seek: SeekBar
-    private lateinit var pause: Button
-    private lateinit var clock: TextView
-    private lateinit var hint: TextView
-    private lateinit var panel: LinearLayout
-    private lateinit var header: LinearLayout
-    private lateinit var speedButton: Button
-    private lateinit var stage: FrameLayout
-    private lateinit var playIcon: ImageButton
-    private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    private val hide = Runnable { controls(false) }
-    private val clearHint = Runnable { hint.visibility = View.GONE }
     private val canPip get() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-    private fun dp(size: Int) = (size * resources.displayMetrics.density).toInt()
+    private var videoAspect = 0f
+    private var pipAspect = 0f
+    private var sampling = false
+    private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    private fun button(label: String, click: () -> Unit) = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-        text = label
-        setTextColor(Color.WHITE)
-        textSize = 14f
-        minWidth = 0
-        minimumWidth = 0
-        setPadding(dp(9), 0, dp(9), 0)
-        setOnClickListener { controls(true); click() }
+    // Compose UI states
+    private var titleText by mutableStateOf("")
+    private var controlsShown by mutableStateOf(true)
+    private var inPip by mutableStateOf(false)
+    private var isLandscape by mutableStateOf(false)
+    private var isPaused by mutableStateOf(false)
+    private var isEof by mutableStateOf(false)
+    private var isLoaded by mutableStateOf(false)
+    private var positionMs by mutableLongStateOf(0L)
+    private var durationMs by mutableLongStateOf(0L)
+    private var dragging by mutableStateOf(false)
+    private var dragPositionMs by mutableLongStateOf(0L)
+    private var currentSpeed by mutableDoubleStateOf(1.0)
+    private var hintText by mutableStateOf("正在加载…")
+    private var hintLoading by mutableStateOf(true)
+    private var activeSheet by mutableStateOf<PlayerSheet?>(null)
+    private var sheetOptions by mutableStateOf<List<TrackOption>>(emptyList())
+    private var sheetSelected by mutableStateOf("")
+    private var stageHeightPx by mutableIntStateOf(0)
+    private var panelHeightPx by mutableIntStateOf(0)
+    private var controlsAlpha = 1f
+
+    private val hide = Runnable { controls(false) }
+    private val clearHint = Runnable {
+        hintLoading = !loaded
+        hintText = if (loaded) "" else "正在加载…"
     }
-
-    private fun row() = LinearLayout(this).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(6), 0, dp(6), 0)
-    }
-
-    private fun shade(top: Boolean) = GradientDrawable(
-        if (top) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
-        intArrayOf(0xe6000000.toInt(), 0x66000000)
-    )
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -72,23 +142,47 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         media = selection
         Backend.pending = null
         position = media.startMs
-        val surface = SurfaceView(this)
+        positionMs = position
+        titleText = Uri.parse(media.url).lastPathSegment.orEmpty()
+        isLandscape = landscape
+
+        // 视频画面全屏出血延展到刘海区域，仅由 Compose 控制层做安全区避让
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        @Suppress("DEPRECATION")
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+
+        surface = SurfaceView(this)
         surface.holder.addCallback(this)
-        hint = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setBackgroundColor(0xBB111111.toInt())
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            text = "正在加载…"
+
+        val overlay = ComposeView(this).apply {
+            setContent {
+                MovieTheme(light = false) {
+                    PlayerOverlay()
+                }
+            }
         }
-        stage = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
             addView(surface, FrameLayout.LayoutParams(-1, -1))
-            addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            addView(overlay, FrameLayout.LayoutParams(-1, -1))
         }
-        buildControls()
-        showContent(stage)
+        setContentView(root)
+
         PlayerGestures(this, surface, { position }, ::seekTo, ::message,
-            { controls(panel.visibility != View.VISIBLE) }, ::togglePause) {
+            {
+                if (activeSheet != null) {
+                    activeSheet = null
+                    controls(true)
+                } else controls(!controlsShown)
+            }, ::togglePause) {
             volume = it.toDouble()
             player?.setPropertyDouble("volume", volume)
         }
@@ -97,214 +191,57 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
-        if (!::panel.isInitialized) return
-        val visible = panel.visibility == View.VISIBLE
-        stage.removeView(header)
-        stage.removeView(panel)
+        isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
         dragging = false
-        buildControls()
-        controls(visible)
+        syncSystemBars(controlsShown)
+        placeSubtitles()
     }
 
     private fun rotate() {
         requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-    }
-
-    private fun buildControls() {
-        val title = Uri.parse(media.url).lastPathSegment.orEmpty()
-        header = if (landscape) landscapeHeader(title) else row().apply {
-            background = shade(true)
-            addView(button("返回") { finish() })
-            addView(TextView(context).apply {
-                text = title
-                setSingleLine()
-                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-                setTextColor(Color.WHITE)
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (canPip) addView(button("小窗") { smallWindow() })
-            addView(button("旋转", ::rotate))
-        }
-        pause = button("暂停") { togglePause() }
-        clock = TextView(this).apply { setTextColor(Color.WHITE); textSize = 12f }
-        seek = SeekBar(this).apply {
-            max = 10000
-            contentDescription = "播放进度"
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onStartTrackingTouch(view: SeekBar) {
-                    dragging = true
-                    timer.removeCallbacks(hide)
-                }
-                override fun onProgressChanged(view: SeekBar, value: Int, user: Boolean) {
-                    if (user) clock.text = getString(R.string.playback_time, time(duration * value / max), time(duration))
-                }
-                override fun onStopTrackingTouch(view: SeekBar) {
-                    seekTo(duration * view.progress / max)
-                    dragging = false
-                    controls(true)
-                }
-            })
-        }
-        speedButton = button(speed.toString().removeSuffix(".0") + "×") { speeds() }
-        panel = if (landscape) landscapePanel() else LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = shade(false)
-            addView(row().apply {
-                addView(seek, LinearLayout.LayoutParams(0, dp(40), 1f))
-                addView(clock)
-                setPadding(0, 0, dp(16), 0)
-            })
-            addView(row().apply {
-                for (item in listOf(pause, speedButton, button("音轨") { selectTrack("audio") },
-                        button("字幕") { selectTrack("sub") })) {
-                    addView(item, LinearLayout.LayoutParams(0, dp(48), 1f))
-                }
-            })
-        }
-        updatePlayButton()
-        stage.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        stage.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        panel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeSubtitles() }
-    }
-
-    private val spacious get() = resources.configuration.screenWidthDp >= 840 &&
-        resources.configuration.screenHeightDp >= 480
-
-    private fun icon(label: String, image: Int, size: Int = 24, action: () -> Unit) =
-        ImageButton(this, null, android.R.attr.borderlessButtonStyle).apply {
-            contentDescription = label
-            setImageResource(image)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            val box = if (spacious) 56 else 48
-            val inset = dp((box - size) / 2)
-            setPadding(inset, inset, inset, inset)
-            layoutParams = LinearLayout.LayoutParams(dp(box), dp(box))
-            setOnClickListener { controls(true); action() }
-        }
-
-    private fun skipButton(seconds: Int) = FrameLayout(this).apply {
-        val forward = seconds > 0
-        val arrow = if (forward) R.drawable.lucide_rotate_cw else R.drawable.lucide_rotate_ccw
-        val label = (if (forward) "前进" else "后退") + " ${abs(seconds)} 秒"
-        val control = icon(label, arrow, 28) { seekTo(position + seconds * 1000L) }
-        layoutParams = control.layoutParams
-        addView(control, FrameLayout.LayoutParams(-1, -1))
-        addView(TextView(context).apply {
-            text = abs(seconds).toString()
-            setTextColor(Color.WHITE)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 10f)
-            gravity = Gravity.CENTER
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(-1, -1))
-    }
-
-    private fun fade(top: Boolean) = GradientDrawable(
-        if (top) GradientDrawable.Orientation.TOP_BOTTOM else GradientDrawable.Orientation.BOTTOM_TOP,
-        intArrayOf(0xdb000000.toInt(), 0x80000000.toInt(), Color.TRANSPARENT)
-    )
-
-    private fun landscapeHeader(title: String) = row().apply {
-        background = fade(true)
-        val edge = dp(if (spacious) 24 else 8)
-        setPadding(edge, edge / 2, edge, edge)
-        addView(icon("返回", R.drawable.lucide_chevron_left) { finish() })
-        addView(TextView(context).apply {
-            text = title
-            textSize = if (spacious) 20f else 16f
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            setTextColor(Color.WHITE)
-            setSingleLine()
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        if (canPip) addView(icon("小窗", R.drawable.lucide_picture_in_picture_2, action = ::smallWindow))
-        addView(icon("旋转", R.drawable.lucide_rotate_cw_square, action = ::rotate))
-    }
-
-    private fun landscapePanel() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = fade(false)
-        val edge = dp(if (spacious) 40 else 16)
-        setPadding(edge, edge / 2, edge, if (spacious) dp(28) else dp(8))
-        seek.setPadding(dp(6), 0, dp(6), 0)
-        seek.thumb = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.WHITE)
-            setSize(dp(12), dp(12))
-        }
-        seek.thumbOffset = dp(6)
-        addView(seek, LinearLayout.LayoutParams(-1, dp(44)))
-        addView(row().apply {
-            setPadding(0, 0, 0, 0)
-            playIcon = icon("暂停", R.drawable.lucide_pause, 26, ::togglePause).apply {
-                background = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x44000000),
-                    GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }, null)
-            }
-            addView(playIcon)
-            if (resources.configuration.screenWidthDp >= 540) {
-                addView(skipButton(-10).apply {
-                    (layoutParams as LinearLayout.LayoutParams).marginStart = dp(if (spacious) 16 else 4)
-                })
-                addView(skipButton(10))
-            }
-            clock.textSize = if (spacious) 16f else 13f
-            clock.fontFeatureSettings = "tnum"
-            clock.setPadding(dp(if (spacious) 16 else 6), 0, 0, 0)
-            clock.setSingleLine()
-            addView(clock, LinearLayout.LayoutParams(0, -2, 1f))
-            speedButton.textSize = if (spacious) 18f else 15f
-            speedButton.contentDescription = "播放速度"
-            addView(speedButton, LinearLayout.LayoutParams(-2, dp(48)))
-            fun track(label: String, image: Int, type: String) {
-                if (spacious) addView(button(label) { selectTrack(type) }.apply {
-                    setCompoundDrawablesWithIntrinsicBounds(image, 0, 0, 0)
-                    compoundDrawablePadding = dp(8)
-                    textSize = 16f
-                    setPadding(dp(16), 0, dp(16), 0)
-                }) else addView(icon(label, image) { selectTrack(type) })
-            }
-            track("音轨", R.drawable.lucide_audio_lines, "audio")
-            track("字幕", R.drawable.lucide_captions, "sub")
-        })
-    }
-
-    private fun updatePlayButton(replay: Boolean = player?.getPropertyBoolean("eof-reached") == true) {
-        val label = if (replay) "重播" else if (paused) "继续" else "暂停"
-        if (landscape) {
-            playIcon.contentDescription = label
-            playIcon.setImageResource(if (paused || replay) R.drawable.lucide_play else R.drawable.lucide_pause)
-        } else pause.text = label
+        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
     private fun controls(visible: Boolean) {
         timer.removeCallbacks(hide)
         val show = visible && !isInPictureInPictureMode
-        header.visibility = if (show) View.VISIBLE else View.GONE
-        panel.visibility = header.visibility
-        placeSubtitles()
-        if (show && !paused && !dragging) timer.postDelayed(hide, 3600)
-        if (Build.VERSION.SDK_INT >= 30 && !isInPictureInPictureMode) {
+        controlsShown = show
+        if (show && !paused && !dragging && activeSheet == null) {
+            timer.postDelayed(hide, 3600)
+        }
+        syncSystemBars(show)
+    }
+
+    private fun syncSystemBars(show: Boolean) {
+        if (isInPictureInPictureMode) return
+        if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.apply {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (show && !landscape) show(WindowInsets.Type.systemBars()) else hide(WindowInsets.Type.systemBars())
+                if (show && !isLandscape) show(android.view.WindowInsets.Type.systemBars())
+                else hide(android.view.WindowInsets.Type.systemBars())
             }
-        } else if (Build.VERSION.SDK_INT < 30) {
-            window.decorView.systemUiVisibility = if (landscape) View.SYSTEM_UI_FLAG_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (isLandscape || !show) {
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            } else 0
         }
     }
 
     private fun placeSubtitles() {
         val offset = when {
-            panel.visibility != View.VISIBLE -> 100
-            !landscape -> 84
-            stage.height == 0 -> 80
-            else -> (100 - panel.height * 100 / stage.height).coerceIn(45, 100)
+            stageHeightPx <= 0 -> if (isLandscape) 80 else 84
+            panelHeightPx <= 0 -> 96
+            else -> (100 - panelHeightPx * 100 / stageHeightPx).coerceIn(45, 96)
         }
-        player?.setPropertyInt("sub-pos", offset)
+        val bottom = if (inPip) ceil(50f * (1f - 1f / surface.scaleY)).toInt()
+            else ((100 - offset) * controlsAlpha).toInt()
+        player?.setPropertyInt("sub-pos", 100 - bottom)
     }
 
-    private fun time(ms: Long): String {
+    private fun formatTime(ms: Long): String {
         val seconds = ms.coerceAtLeast(0) / 1000
         return if (seconds < 3600) "%02d:%02d".format(seconds / 60, seconds % 60)
         else "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60)
@@ -312,8 +249,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
 
     private fun message(text: String) {
         if (isInPictureInPictureMode) return
-        hint.text = text
-        hint.visibility = View.VISIBLE
+        hintLoading = false
+        hintText = text
         timer.removeCallbacks(clearHint)
         timer.postDelayed(clearHint, 1100)
     }
@@ -324,14 +261,16 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             seekTo(0)
             paused = true
         }
-        setPaused(!paused)
+        applyPaused(!paused)
+        message(if (paused) "暂停" else "播放")
         controls(true)
     }
 
-    private fun setPaused(value: Boolean) {
+    private fun applyPaused(value: Boolean) {
         paused = value
+        isPaused = value
         player?.setPropertyBoolean("pause", value)
-        updatePlayButton(value && player?.getPropertyBoolean("eof-reached") == true)
+        isEof = value && player?.getPropertyBoolean("eof-reached") == true
         if (value) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             save()
@@ -341,61 +280,170 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     private fun seekTo(target: Long) {
         if (duration <= 0) return
         val ms = target.coerceIn(0L, duration - 1)
+        position = ms
+        positionMs = ms
         player?.command(arrayOf("seek", (ms / 1000.0).toString(), "absolute+exact"))
-        message(time(ms))
+        message(formatTime(ms))
     }
 
-    private fun speeds() {
+    private fun openSpeedSheet() {
         val options = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)
-        val labels = options.map { it.toString().removeSuffix(".0") + "×" }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("播放速度")
-            .setSingleChoiceItems(labels, options.indexOf(speed)) { dialog, which ->
-                speed = options[which]
-                player?.setPropertyDouble("speed", speed)
-                speedButton.text = labels[which]
-                dialog.dismiss()
-                controls(true)
-            }.show()
+        sheetOptions = options.map { value ->
+            val label = value.toString().removeSuffix(".0") + "×"
+            TrackOption(value.toString(), label, if (value == 1.0) "默认" else "")
+        }
+        sheetSelected = speed.toString()
+        activeSheet = PlayerSheet.Speed
+        controls(true)
     }
 
-    private fun selectTrack(type: String) {
+    private fun openTrackSheet(type: String) {
         val mpv = player ?: return
         val subtitle = type == "sub"
         val key = if (subtitle) "sid" else "aid"
-        val list = mutableListOf<Pair<String, String>>()
-        if (subtitle) list.add("no" to "关闭字幕")
+        val list = mutableListOf<TrackOption>()
+        if (subtitle) list.add(TrackOption("no", "关闭字幕"))
         for (i in 0 until (mpv.getPropertyInt("track-list/count") ?: 0)) {
             val path = "track-list/$i/"
             if (mpv.getPropertyString(path + "type") != type) continue
             val id = mpv.getPropertyInt(path + "id")?.toString() ?: continue
-            val label = listOf("title", "lang", "codec").mapNotNull { mpv.getPropertyString(path + it) }
-                .filter { it.isNotBlank() && it != "und" }.joinToString(" · ")
-            list.add(id to "$id    $label")
+            val name = mpv.getPropertyString(path + "title")?.takeIf { it.isNotBlank() }
+            val lang = mpv.getPropertyString(path + "lang")?.takeIf { it.isNotBlank() && it != "und" }
+            val codec = mpv.getPropertyString(path + "codec")?.takeIf { it.isNotBlank() }?.uppercase()
+            val primary = name ?: lang ?: if (subtitle) "字幕 $id" else "音轨 $id"
+            val detail = listOfNotNull(
+                if (name != null) lang else null,
+                codec,
+                "#$id"
+            ).joinToString(" · ")
+            list.add(TrackOption(id, primary, detail))
         }
         if (list.size <= (if (subtitle) 1 else 0)) {
             message(if (subtitle) "没有可用字幕" else "没有可用音轨")
             return
         }
-        val current = mpv.getPropertyString(key)
-        AlertDialog.Builder(this).setTitle(if (subtitle) "字幕" else "音轨")
-            .setSingleChoiceItems(list.map { it.second }.toTypedArray(), list.indexOfFirst { it.first == current }) { dialog, index ->
-                tracks[key] = list[index].first
-                mpv.setPropertyString(key, list[index].first)
-                dialog.dismiss()
-                controls(true)
-            }.show()
+        sheetOptions = list
+        sheetSelected = mpv.getPropertyString(key).orEmpty()
+        activeSheet = if (subtitle) PlayerSheet.Sub else PlayerSheet.Audio
+        controls(true)
+    }
+
+    private fun applySheetSelection(sheet: PlayerSheet, option: TrackOption) {
+        when (sheet) {
+            PlayerSheet.Speed -> {
+                val value = option.id.toDoubleOrNull() ?: return
+                speed = value
+                currentSpeed = value
+                player?.setPropertyDouble("speed", value)
+            }
+            PlayerSheet.Audio -> {
+                tracks["aid"] = option.id
+                player?.setPropertyString("aid", option.id)
+            }
+            PlayerSheet.Sub -> {
+                tracks["sid"] = option.id
+                player?.setPropertyString("sid", option.id)
+            }
+        }
+        activeSheet = null
+        controls(true)
     }
 
     private fun smallWindow() {
-        if (!canPip || isInPictureInPictureMode || !loaded) return
-        val options = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
-        if (!runCatching { enterPictureInPictureMode(options) }.getOrDefault(false)) message("请允许画中画权限")
+        if (!canPip || isInPictureInPictureMode || !loaded || sampling) return
+        val mpv = player ?: return
+        val width = mpv.getPropertyInt("dwidth") ?: 0
+        val height = mpv.getPropertyInt("dheight") ?: 0
+        val rotation = mpv.getPropertyInt("video-out-params/rotate") ?: 0
+        videoAspect = when {
+            width <= 0 || height <= 0 -> 0f
+            rotation % 180 == 0 -> width.toFloat() / height
+            else -> height.toFloat() / width
+        }
+        samplePicture { aspect ->
+            pipAspect = aspect ?: videoAspect
+            if (!runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false)) {
+                message("请允许画中画权限")
+            }
+        }
+    }
+
+    private fun pipParams(): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+        if (pipAspect > 0f) {
+            val ratio = Rational((pipAspect * 10000).roundToInt(), 10000)
+            builder.setAspectRatio(ratio.coerceIn(Rational(100, 239), Rational(239, 100)))
+        }
+        return builder.build()
+    }
+
+    // 只读视频层，不包含 Compose 控件。取样范围排除播放器因适配屏幕产生的黑边。
+    private fun samplePicture(done: (Float?) -> Unit) {
+        val w = surface.width
+        val h = surface.height
+        if (videoAspect <= 0f || w == 0 || h == 0 || !surface.holder.surface.isValid) {
+            done(null)
+            return
+        }
+        val x = ((w - h * videoAspect) / 2).roundToInt().coerceAtLeast(0)
+        val y = ((h - w / videoAspect) / 2).roundToInt().coerceAtLeast(0)
+        val bitmap = Bitmap.createBitmap(192, 144, Bitmap.Config.ARGB_8888)
+        val current = player
+        sampling = true
+        try {
+            PixelCopy.request(surface, Rect(x, y, w - x, h - y), bitmap, { result ->
+                sampling = false
+                val aspect = if (result == PixelCopy.SUCCESS) bitmap.pictureAspect(videoAspect) else null
+                bitmap.recycle()
+                if (current === player && !isFinishing && !isDestroyed) done(aspect)
+            }, timer)
+        } catch (_: IllegalArgumentException) {
+            sampling = false
+            bitmap.recycle()
+            done(null)
+        }
+    }
+
+    // 只裁去已确认的对称黑边，超过系统小窗比例上限时保留余下的黑边。
+    private fun fitPicture() {
+        val zoom = if (inPip && videoAspect > 0f && surface.height > 0) {
+            (minOf(pipAspect, surface.width.toFloat() / surface.height) / videoAspect).coerceAtLeast(1f)
+        } else 1f
+        surface.scaleX = zoom
+        surface.scaleY = zoom
+        placeSubtitles()
+    }
+
+    private val checkPicture = object : Runnable {
+        override fun run() {
+            if (!inPip) return
+            if (loaded && !paused && !sampling) samplePicture { aspect ->
+                if (isInPictureInPictureMode && aspect != null && abs(aspect - pipAspect) > .04f) {
+                    pipAspect = aspect
+                    fitPicture()
+                    // 厂商窗口管理器可能拒绝在播放中改变小窗比例，此时保留当前窗口。
+                    try {
+                        setPictureInPictureParams(pipParams())
+                    } catch (error: IllegalArgumentException) {
+                        Log.w("MovieDB", "画中画比例调整失败", error)
+                    }
+                }
+            }
+            timer.postDelayed(this, 1500)
+        }
     }
 
     override fun onPictureInPictureModeChanged(small: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(small, config)
-        if (!::panel.isInitialized) return
-        if (small) hint.visibility = View.GONE
+        inPip = small
+        timer.removeCallbacks(checkPicture)
+        fitPicture()
+        if (small) {
+            timer.postDelayed(checkPicture, 1500)
+            activeSheet = null
+            hintText = ""
+            hintLoading = false
+        }
         controls(!small)
     }
 
@@ -407,6 +455,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         }
         player = mpv
         loaded = false
+        isLoaded = false
         mpv.setOptionString("config", "no")
         mpv.setOptionString("msg-level", "all=no")
         mpv.setOptionString("vo", "gpu")
@@ -430,7 +479,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         mpv.attachSurface(holder.surface)
         mpv.setPropertyDouble("speed", speed)
         mpv.setPropertyDouble("volume", volume)
-        setPaused(paused)
+        applyPaused(paused)
         mpv.command(arrayOf("loadfile", media.url))
         timer.post(tick)
     }
@@ -443,7 +492,11 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             if (pos != null && length != null && length > 0.0) {
                 if (!loaded) {
                     loaded = true
-                    hint.visibility = View.GONE
+                    isLoaded = true
+                    if (hintLoading) {
+                        hintText = ""
+                        hintLoading = false
+                    }
                     val subs = JSONArray(media.subtitles)
                     for (i in 0 until subs.length()) {
                         mpv.command(arrayOf("sub-add", subs.getString(i), if (i == 0) "select" else "auto"))
@@ -453,12 +506,10 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
                 }
                 position = (pos * 1000).toLong()
                 duration = (length * 1000).toLong()
-                if (!dragging) {
-                    seek.progress = (10000 * pos / length).toInt()
-                    clock.text = getString(R.string.playback_time, time(position), time(duration))
-                }
+                positionMs = position
+                durationMs = duration
                 if (mpv.getPropertyBoolean("eof-reached") == true && !paused) {
-                    setPaused(true)
+                    applyPaused(true)
                     controls(true)
                 }
                 if (abs(position - lastSave) >= 3000) {
@@ -484,21 +535,29 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onStop() {
-        if (player != null) setPaused(true)
+        if (player != null) applyPaused(true)
         super.onStop()
     }
 
     override fun onStart() {
         super.onStart()
-        if (::panel.isInitialized && paused) controls(true)
+        if (paused) controls(true)
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         player?.setPropertyString("android-surface-size", "${width}x${height}")
-        placeSubtitles()
+        // 暂停时没有下一帧刷新 EGL 缓冲区，等尺寸稳定后用空 OSD 触发重绘，不重新读流。
+        timer.removeCallbacks(refreshPausedSurface)
+        if (loaded && paused) timer.postDelayed(refreshPausedSurface, 100)
+        fitPicture()
+    }
+
+    private val refreshPausedSurface = Runnable {
+        if (paused) player?.command(arrayOf("show-text", " ", "1"))
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        timer.removeCallbacks(refreshPausedSurface)
         timer.removeCallbacks(tick)
         save()
         val mpv = player
@@ -510,5 +569,489 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     override fun onDestroy() {
         timer.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    // ------------------------------------------------------------------
+    // Jetpack Compose 沉浸式控制层
+    // ------------------------------------------------------------------
+
+    @Composable
+    private fun PlayerOverlay() {
+        val animate = motionEnabled()
+        val showBars = controlsShown && !inPip
+        val alphaProgress by animateFloatAsState(
+            targetValue = if (showBars) 1f else 0f,
+            animationSpec = tween(if (!animate) 0 else if (showBars) 150 else 110),
+            label = "controls-alpha"
+        )
+        LaunchedEffect(alphaProgress, panelHeightPx, stageHeightPx, isLandscape) {
+            controlsAlpha = alphaProgress
+            placeSubtitles()
+        }
+
+        BackHandler(enabled = activeSheet != null) {
+            activeSheet = null
+            controls(true)
+        }
+
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .onSizeChanged { stageHeightPx = it.height }
+        ) {
+            val spacious = maxWidth >= 840.dp && maxHeight >= 480.dp
+            val showSkip = maxWidth >= 540.dp
+            val edge = if (spacious) 28.dp else 16.dp
+            val enterDur = if (animate) 150 else 0
+            val exitDur = if (animate) 110 else 0
+
+            // 顶部沉浸栏：与底部控制栏严格共享同一左右边距 edge
+            AnimatedVisibility(
+                visible = showBars,
+                modifier = Modifier.align(Alignment.TopCenter),
+                enter = fadeIn(tween(enterDur)) + slideInVertically(tween(enterDur)) { -it / 5 },
+                exit = fadeOut(tween(exitDur)) + slideOutVertically(tween(exitDur)) { -it / 5 }
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(.78f),
+                                .62f to Color.Black.copy(.34f),
+                                1f to Color.Transparent
+                            )
+                        )
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .topSafePadding()
+                        .padding(horizontal = edge, vertical = if (spacious) 14.dp else 8.dp)
+                        .padding(bottom = 18.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PlayerIconButton("back", "返回", spacious) { finish() }
+                        Text(
+                            titleText,
+                            Modifier.weight(1f),
+                            color = Color.White,
+                            style = if (spacious) MaterialTheme.typography.titleMedium else listTitleStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.MiddleEllipsis
+                        )
+                        if (canPip) {
+                            PlayerIconButton("pip", "画中画", spacious, enabled = isLoaded) {
+                                controls(true)
+                                smallWindow()
+                            }
+                        }
+                        PlayerIconButton("rotate", "旋转屏幕", spacious) {
+                            controls(true)
+                            rotate()
+                        }
+                    }
+                }
+            }
+
+            // 底部沉浸控制栏
+            AnimatedVisibility(
+                visible = showBars,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = fadeIn(tween(enterDur)) + slideInVertically(tween(enterDur)) { it / 5 },
+                exit = fadeOut(tween(exitDur)) + slideOutVertically(tween(exitDur)) { it / 5 }
+            ) {
+                val activePos = if (dragging) dragPositionMs else positionMs
+                val ratio = if (durationMs > 0L) (activePos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                val totalLabel = if (durationMs > 0) formatTime(durationMs) else "--:--"
+                val speedLabel = currentSpeed.toString().removeSuffix(".0") + "×"
+
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { panelHeightPx = it.height }
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                .35f to Color.Black.copy(.42f),
+                                1f to Color.Black.copy(.84f)
+                            )
+                        )
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        .padding(horizontal = edge)
+                        .padding(top = 24.dp, bottom = if (spacious) 20.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (spacious) 8.dp else 4.dp)
+                ) {
+                    // 细轨进度条 + 窄屏时间行
+                    if (!showSkip) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                formatTime(activePos),
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall.tabular,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                totalLabel,
+                                color = Color.White.copy(.72f),
+                                style = MaterialTheme.typography.bodySmall.tabular
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value = ratio,
+                        onValueChange = { value ->
+                            if (durationMs <= 0L) return@Slider
+                            if (!dragging) {
+                                dragging = true
+                                timer.removeCallbacks(hide)
+                            }
+                            dragPositionMs = (durationMs * value.toDouble()).roundToLong()
+                        },
+                        onValueChangeFinished = {
+                            if (dragging) {
+                                seekTo(dragPositionMs)
+                                dragging = false
+                                controls(true)
+                            }
+                        },
+                        enabled = durationMs > 0L,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .semantics { contentDescription = "播放进度" },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(.28f),
+                            disabledThumbColor = Color.White.copy(.45f),
+                            disabledActiveTrackColor = Color.White.copy(.35f),
+                            disabledInactiveTrackColor = Color.White.copy(.18f)
+                        )
+                    )
+
+                    // 主操作栏
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (spacious) 10.dp else 6.dp)
+                    ) {
+                        // 正圆白色播放 / 暂停主钮（播放三角光学右移 1.5dp）
+                        val showPlay = isPaused || isEof
+                        val playLabel = if (isEof) "重播" else if (isPaused) "继续" else "暂停"
+                        val playSize = if (spacious) 48.dp else 44.dp
+                        Box(
+                            Modifier
+                                .size(MovieLayout.touch)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) { togglePause() }
+                                .semantics { contentDescription = playLabel },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                Modifier.size(playSize).clip(CircleShape).background(Color.White),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Glyph(
+                                    if (showPlay) "play" else "pause",
+                                    Color.Black,
+                                    Modifier.size(if (spacious) 22.dp else 20.dp)
+                                        .offset(x = if (showPlay) 1.5.dp else 0.dp)
+                                )
+                            }
+                        }
+
+                        if (showSkip) {
+                            PlayerSkipButton(-10, spacious) {
+                                controls(true)
+                                seekTo(position - 10_000L)
+                            }
+                            PlayerSkipButton(10, spacious) {
+                                controls(true)
+                                seekTo(position + 10_000L)
+                            }
+                            Text(
+                                "${formatTime(activePos)} / $totalLabel",
+                                Modifier.padding(start = if (spacious) 8.dp else 4.dp),
+                                color = Color.White.copy(.92f),
+                                style = (if (spacious) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall).tabular,
+                                maxLines = 1
+                            )
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        PlayerPillButton(
+                            label = speedLabel,
+                            description = "播放速度 $speedLabel",
+                            spacious = spacious,
+                            tabular = true
+                        ) {
+                            controls(true)
+                            openSpeedSheet()
+                        }
+
+                        if (spacious) {
+                            PlayerPillButton(label = "音轨", icon = "audio", description = "切换音轨", spacious = true) {
+                                controls(true)
+                                openTrackSheet("audio")
+                            }
+                            PlayerPillButton(label = "字幕", icon = "captions", description = "切换字幕", spacious = true) {
+                                controls(true)
+                                openTrackSheet("sub")
+                            }
+                        } else {
+                            PlayerIconButton("audio", "音轨", spacious = false) {
+                                controls(true)
+                                openTrackSheet("audio")
+                            }
+                            PlayerIconButton("captions", "字幕", spacious = false) {
+                                controls(true)
+                                openTrackSheet("sub")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 中央手势与加载反馈毛玻璃胶囊（tnum + 圆角）
+            AnimatedVisibility(
+                visible = !inPip && hintText.isNotEmpty(),
+                modifier = Modifier.align(Alignment.Center),
+                enter = fadeIn(tween(if (animate) 120 else 0)),
+                exit = fadeOut(tween(if (animate) 120 else 0))
+            ) {
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xff212529).copy(.88f))
+                        .border(Dp.Hairline, Color.White.copy(.16f), CircleShape)
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (hintLoading) {
+                        CircularProgressIndicator(
+                            Modifier.size(16.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    Text(
+                        hintText,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.tabular,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // 倍速 / 音轨 / 字幕选择浮层（严格同心圆角：外 24dp - padding 16dp = 内 8dp）
+            val sheet = activeSheet
+            AnimatedVisibility(
+                visible = !inPip && sheet != null,
+                enter = fadeIn(tween(if (animate) 150 else 0)),
+                exit = fadeOut(tween(if (animate) 110 else 0))
+            ) {
+                if (sheet != null) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(.48f))
+                            .clickable(remember { MutableInteractionSource() }, null) {
+                                activeSheet = null
+                                controls(true)
+                            }
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val sheetTitle = when (sheet) {
+                            PlayerSheet.Speed -> "播放速度"
+                            PlayerSheet.Audio -> "音轨"
+                            PlayerSheet.Sub -> "字幕"
+                        }
+                        Column(
+                            Modifier
+                                .widthIn(max = 360.dp)
+                                .fillMaxWidth()
+                                .heightIn(max = 420.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color(0xff212529).copy(.96f))
+                                .border(Dp.Hairline, Color.White.copy(.14f), RoundedCornerShape(24.dp))
+                                .clickable(remember { MutableInteractionSource() }, null) {}
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    sheetTitle,
+                                    Modifier.weight(1f),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Box(
+                                    Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(.10f))
+                                        .clickable(role = Role.Button) {
+                                            activeSheet = null
+                                            controls(true)
+                                        }
+                                        .semantics { contentDescription = "关闭" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Glyph("close", Color.White, Modifier.size(16.dp))
+                                }
+                            }
+                            HorizontalDivider(thickness = Dp.Hairline, color = Color.White.copy(.10f))
+                            Column(
+                                Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                sheetOptions.forEach { option ->
+                                    val selected = option.id == sheetSelected
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (selected) Color.White.copy(.14f) else Color.Transparent)
+                                            .clickable { applySheetSelection(sheet, option) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                option.title,
+                                                color = Color.White,
+                                                style = if (sheet == PlayerSheet.Speed) MaterialTheme.typography.bodyMedium.tabular
+                                                else MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (option.detail.isNotBlank()) {
+                                                Text(
+                                                    option.detail,
+                                                    color = Color.White.copy(.68f),
+                                                    style = MaterialTheme.typography.bodySmall.mono,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (selected) {
+                                            Glyph("check", Color.White, Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PlayerIconButton(
+        icon: String,
+        label: String,
+        spacious: Boolean,
+        enabled: Boolean = true,
+        onClick: () -> Unit
+    ) {
+        val touchSize = if (spacious) 52.dp else MovieLayout.touch
+        val circleSize = if (spacious) 44.dp else 40.dp
+        Box(
+            Modifier
+                .size(touchSize)
+                .clip(CircleShape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .size(circleSize)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(if (enabled) .12f else .05f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Glyph(icon, Color.White.copy(if (enabled) 1f else .4f), Modifier.size(20.dp))
+            }
+        }
+    }
+
+    @Composable
+    private fun PlayerSkipButton(seconds: Int, spacious: Boolean, onClick: () -> Unit) {
+        val forward = seconds > 0
+        val label = (if (forward) "前进" else "后退") + " ${abs(seconds)} 秒"
+        val touchSize = if (spacious) 52.dp else MovieLayout.touch
+        val numSize = with(LocalDensity.current) { 9.dp.toSp() }
+        Box(
+            Modifier
+                .size(touchSize)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center
+        ) {
+            Glyph(if (forward) "skip-forward" else "skip-back", Color.White, Modifier.size(26.dp))
+            Text(
+                abs(seconds).toString(),
+                Modifier.offset(y = 1.dp),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall.tabular.copy(
+                    fontSize = numSize,
+                    lineHeight = numSize,
+                    fontWeight = FontWeight.Bold
+                )
+            )
+        }
+    }
+
+    @Composable
+    private fun PlayerPillButton(
+        label: String,
+        description: String,
+        spacious: Boolean,
+        icon: String = "",
+        tabular: Boolean = false,
+        onClick: () -> Unit
+    ) {
+        Row(
+            Modifier
+                .heightIn(min = if (spacious) 42.dp else 38.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(.14f))
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = if (spacious) 14.dp else 12.dp, vertical = 8.dp)
+                .semantics { contentDescription = description },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (icon.isNotBlank()) {
+                Glyph(icon, Color.White, Modifier.size(18.dp))
+            }
+            Text(
+                label,
+                color = Color.White,
+                style = if (tabular) MaterialTheme.typography.labelLarge.tabular else MaterialTheme.typography.labelLarge,
+                maxLines = 1
+            )
+        }
     }
 }

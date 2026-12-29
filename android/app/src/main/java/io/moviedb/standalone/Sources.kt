@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -545,7 +546,7 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean, split: 
         }
         return
     }
-    ManagementColumns(split, showTree, sidebar = { Sidebar() }) {
+    ManagementColumns(split, showTree, listOf(source, detailPath, showIgnored, selectedId), sidebar = { Sidebar() }) {
         val selected = associated.find { selectedId.isNotBlank() && it.data.text("title_id") == selectedId }
         when {
             detail != null -> key(detailPath) {
@@ -941,7 +942,8 @@ private fun Match(record: SourceRecord, actions: Actions, close: () -> Unit) {
     val valid = selected != null && included.isNotEmpty() && issues.isEmpty() && !form.busy
     Pane("关联作品", close) {
         item { Block(record.data.text("name")) {
-            Muted(record.path)
+            Text(record.path, style = MaterialTheme.typography.bodySmall.mono,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
             recognition?.strings("issues")?.forEach { Muted(it) }
             Options {
                 TextButton({ form.run {
@@ -1011,7 +1013,9 @@ private fun Match(record: SourceRecord, actions: Actions, close: () -> Unit) {
                 }
                 Input("自定义规则", rule) { rule = it; ruleStatus = "" }
                 Muted("用 {集} 标记集号，{季} 标记季号，* 匹配任意内容。还可用 {数字}、{文字}、{空格} 和 {分隔}。")
-                if (targets.isNotEmpty()) Muted("示例文件  " + targets.first().text("name"))
+                if (targets.isNotEmpty()) Text("示例文件  " + targets.first().text("name"),
+                    style = MaterialTheme.typography.bodySmall.mono, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 TextButton({ form.run {
                     val names = JSONArray(targets.map { it.text("name") })
                     val raw = nativeCall("match_filenames", rule, names.toString()).toString()
@@ -1060,8 +1064,9 @@ private fun Match(record: SourceRecord, actions: Actions, close: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(path !in excluded, { if (it) excluded.remove(path) else excluded[path] = true })
                 Column(Modifier.weight(1f)) {
-                    Text(file.text("name"))
-                    Muted(path.substringBeforeLast('/'))
+                    Text(file.text("name"), style = MaterialTheme.typography.bodyMedium.mono, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                    Text(path.substringBeforeLast('/'), style = MaterialTheme.typography.bodySmall.mono,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     if (selected != null && tv && path !in excluded) {
                         Input("季号-集号，例如 1-3", positions[path].orEmpty()) { positions[path] = it }
                         val pos = mappings[path]

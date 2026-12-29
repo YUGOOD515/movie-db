@@ -1,5 +1,7 @@
 package io.moviedb.standalone
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,7 +55,7 @@ internal fun FrostedSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val tint = if (light) Color(0xfffafafc) else Color(0xff202126)
+    val tint = if (light) Color(0xffffffff) else Color(0xff2b3035)
     val borderColor = if (light && backdrop != null) Color.White.copy(.65f) else ink.copy(borderAlpha)
     val rootPos = LocalRootPosition.current
     var position by remember { mutableStateOf(Offset.Zero) }
@@ -84,18 +86,22 @@ internal fun FrostedSurface(
 }
 
 @Composable
-internal fun MenuButton(modifier: Modifier = Modifier, overImage: Boolean = false, actions: List<MenuAction> = emptyList()) {
+internal fun MenuButton(modifier: Modifier = Modifier, overImage: Boolean = false, actions: List<MenuAction> = emptyList(),
+                        onExpanded: (Boolean) -> Unit = {}) {
     if (actions.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }
-    val show: () -> Unit = { expanded = true }
+    if (expanded) DisposableEffect(Unit) {
+        onExpanded(true)
+        onDispose { onExpanded(false) }
+    }
     Box(modifier) {
-        CircleAction("menu", "打开菜单", overImage, show)
-        if (expanded) DropdownMenu(true, { expanded = false }, Modifier.widthIn(min = 200.dp, max = 300.dp),
+        CircleAction("menu", "打开菜单", overImage) { expanded = true }
+        DropdownMenu(expanded, { expanded = false }, Modifier.widthIn(min = 200.dp, max = 300.dp),
             shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             val color = MaterialTheme.colorScheme.onSurface
             actions.forEachIndexed { index, action ->
                 if (action.section.isNotBlank()) {
-                    if (index > 0) HorizontalDivider(color = color.copy(.12f))
+                    if (index > 0) HorizontalDivider(thickness = Dp.Hairline, color = color.copy(.12f))
                     Text(action.section, Modifier.padding(start = 16.dp, top = 8.dp),
                         color = color.copy(.6f), style = MaterialTheme.typography.bodySmall)
                 }
@@ -126,13 +132,20 @@ internal fun NativeDock(
         .fillMaxWidth()
         .height(height)
     FrostedSurface(light, backdrop, CircleShape, surfaceModifier) {
+        val index by animateFloatAsState(mainTabs.indexOf(active).coerceAtLeast(0).toFloat(),
+            tween(180), label = "dock")
+        Box(Modifier.fillMaxSize().padding(4.dp).drawBehind {
+            val width = size.width / mainTabs.size
+            drawRoundRect(ink.copy(if (light) .13f else .22f), Offset(index * width, 0f),
+                androidx.compose.ui.geometry.Size(width, size.height),
+                androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+        })
         Row(Modifier.fillMaxSize().padding(4.dp).selectableGroup()) {
             mainTabs.forEach { tab ->
                 val selected = active == tab
                 val color = ink.copy(if (selected) 1f else .87f)
                 val label = labels.getValue(tab)
-                val fill = if (selected) ink.copy(if (light) .13f else .22f) else Color.Transparent
-                Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(fill)
+                Box(Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
                     .selectable(selected, role = Role.Tab) { open(tab) }
                     .semantics { if (fontScale > 1.6f) contentDescription = label },
                     contentAlignment = Alignment.Center) {
@@ -172,7 +185,7 @@ internal fun SearchFab(
     ) {
         Box(
             Modifier.size(height)
-                .clickable(role = Role.Button, onClick = onClick)
+                .pressable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = "全局搜索" },
             contentAlignment = Alignment.Center
         ) {

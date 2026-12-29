@@ -56,7 +56,13 @@ internal class PlayerGestures(
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (axis == 0 && maxOf(abs(dx), abs(dy)) > slop) {
-                        axis = if (abs(dx) > abs(dy)) 1 else if (x < view.width / 2) 2 else 3
+                        val edges = if (android.os.Build.VERSION.SDK_INT >= 30)
+                            view.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemGestures()) else null
+                        axis = when {
+                            abs(dy) >= abs(dx) -> if (x < view.width / 2) 2 else 3
+                            edges != null && (x < edges.left || x >= view.width - edges.right) -> -1
+                            else -> 1
+                        }
                     }
                     when (axis) {
                         1 -> {
@@ -77,6 +83,7 @@ internal class PlayerGestures(
                     }
                 }
                 MotionEvent.ACTION_UP -> if (axis == 1) seek(target)
+                MotionEvent.ACTION_CANCEL -> axis = 0
             }
             true
         }

@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -21,7 +22,7 @@ internal fun JSONObject.strings(key: String): List<String> = optJSONArray(key)?.
 
 @Composable
 internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, back: () -> Unit,
-                         play: (String) -> Unit, toast: (String) -> Unit, edit: (String) -> Unit = {}) {
+                         play: (String) -> Unit, toast: (String) -> Unit, motion: TitleMotion? = null, edit: (String) -> Unit = {}) {
     var filters by rememberSaveable { mutableStateOf("") }
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -41,10 +42,13 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
     val detail = path.startsWith("/title/")
     Box(Modifier.fillMaxSize()) {
         when {
-            failed -> Button({ retry++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
+            failed -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), Alignment.Center) {
+                Button({ retry++ }) { Text("加载失败，重试") }
+            }
             page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            detail -> key(page.text("media_id")) { TitlePage(page, play, toast, back, edit) }
+            detail -> key(page.text("media_id")) { TitlePage(page, play, toast, back, edit, requireNotNull(motion)) }
             path.startsWith("/shelves/") && page.has("shelves") -> ShelfGrid(page, open, back)
+            path == "/top" -> TopMovies(page, open, back)
             else -> PosterLibrary(page, path, { filters = it }, open, back)
         }
         if (failed || (detail && page == null)) DetailBack(back)
@@ -53,7 +57,7 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
 
 @Composable
 internal fun DetailBack(back: () -> Unit) {
-    Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+    Box(Modifier.topSafePadding()
         .padding(start = LocalPageEdge.current - MovieLayout.touchInset, top = MovieLayout.actionTop)) {
         CircleAction("back", "返回", overImage = true, onClick = back)
     }
@@ -94,7 +98,7 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
     val currentSort = filters?.text("sort") ?: order
     val currentType = filters?.text("type") ?: type
     val actions = buildList {
-        val choices = listOf("added" to (if (path == "/top") "默认排序" else "添加日期"),
+        val choices = listOf("added" to "添加日期",
             "year" to "发行年份", "name" to "片名", "rating" to "IMDb 评分")
         choices.forEach { (key, label) ->
             add(MenuAction(label, if (currentSort.ifBlank { "added" } == key) "check" else "list",
@@ -167,7 +171,7 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                                 }
                             }
                         }
-                        if (results.isEmpty()) Text("没有符合条件的作品", color = ink.copy(.62f))
+                        if (results.isEmpty()) Text("没有符合条件的作品", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (showShelves) {
@@ -184,13 +188,13 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             Artwork(item.text("poster"), Modifier.size(48.dp, 72.dp).clip(MaterialTheme.shapes.extraSmall))
                             Column(Modifier.weight(1f)) {
-                                Text(item.text("title"), style = listTitleStyle)
+                                Text(item.text("title"), style = listTitleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Muted(listOf(item.text("type_label"), item.text("year")).filter(String::isNotBlank).joinToString(" · "))
                             }
                             if (item.text("rating").isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Glyph("star", ink, Modifier.size(14.dp))
-                                Text(item.text("rating"), style = MaterialTheme.typography.labelMedium)
+                                Text(item.text("rating"), style = MaterialTheme.typography.labelMedium.tabular)
                             }
                             Glyph("next", ink.copy(.54f), Modifier.size(16.dp))
                         }

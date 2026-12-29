@@ -58,7 +58,6 @@ def start(bridge, files, bundle, token, smoke, native=False):
 
     from app import app, _setup_guard
     app.config["ANDROID_APP"] = True
-    app.jinja_env.globals["native_navigation"] = native
     # Compose reads local artwork directly. Keep the authenticated portrait endpoint for clients.
     from android_posters import register_posters
     register_posters(app, root.parent / "cache" / "portraits")
@@ -84,18 +83,6 @@ def start(bridge, files, bundle, token, smoke, native=False):
         if request.endpoint != "stream" and not secrets.compare_digest(
                 request.cookies.get("moviedb", "").encode(), token.encode()):
             abort(403)
-
-    @app.post("/android/theme")
-    def save_theme():
-        denied = _setup_guard()
-        if denied is not None:
-            return denied
-        theme = request.form.get("theme")
-        if theme not in ("system", "light", "dark"):
-            abort(400)
-        theme_file.write_text(theme, encoding="utf-8")
-        app.jinja_env.globals["android_theme"] = theme
-        return "", 204
 
     @app.post("/android/login/qr")
     def save_login_image():

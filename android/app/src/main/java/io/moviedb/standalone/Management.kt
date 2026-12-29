@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
@@ -93,7 +94,7 @@ internal fun Pane(title: String, back: (() -> Unit)? = null, menu: List<MenuActi
     if (back != null) BackHandler { back() }
     val edge = LocalPageEdge.current
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        PageHeader(title, back, menu, search = search)
+        PageHeader(title, back, menu, modifier = Modifier.widthIn(max = MovieLayout.panelWidth), search = search)
         if (toolbar != null) Column(Modifier.widthIn(max = MovieLayout.panelWidth).fillMaxWidth()
             .padding(horizontal = edge), content = toolbar)
         key(title) {
@@ -106,7 +107,7 @@ internal fun Pane(title: String, back: (() -> Unit)? = null, menu: List<MenuActi
 
 @Composable
 internal fun Block(title: String, icon: String = "", content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+    Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.extraLarge)
         .background(MaterialTheme.colorScheme.surfaceContainer).padding(MovieLayout.panelInset),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (title.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically,
@@ -135,14 +136,14 @@ internal fun Link(label: String, note: String = "", leading: (@Composable () -> 
 }
 
 @Composable
-internal fun Muted(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+internal fun Muted(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
 internal fun Input(label: String, value: String, secret: Boolean = false, update: (String) -> Unit) {
     OutlinedTextField(value, update, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text(label) }, shape = MaterialTheme.shapes.small,
+        label = { Text(label) }, shape = MaterialTheme.shapes.extraSmall,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
 }
 
@@ -190,16 +191,18 @@ internal fun Confirm(title: String, message: String, cancel: () -> Unit, confirm
 
 @Composable
 internal fun ManagementColumns(
-    split: Boolean, showList: Boolean, sidebar: @Composable () -> Unit, detail: @Composable () -> Unit
+    split: Boolean, showList: Boolean, page: Any, sidebar: @Composable () -> Unit, detail: @Composable () -> Unit
 ) {
     if (!split) {
-        if (showList) sidebar() else detail()
+        Box(Modifier.fillMaxSize().paneEntrance(showList to page, false)) {
+            if (showList) sidebar() else detail()
+        }
         return
     }
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.width(MovieLayout.sidebar)) { sidebar() }
-        VerticalDivider(color = MaterialTheme.colorScheme.onSurface.copy(.08f))
-        Box(Modifier.weight(1f)) {
+        VerticalDivider(thickness = Dp.Hairline, color = MaterialTheme.colorScheme.onSurface.copy(.08f))
+        Box(Modifier.weight(1f).paneEntrance(page, true)) {
             CompositionLocalProvider(LocalIslandSlot provides IslandSlot.None, content = detail)
         }
     }
@@ -236,7 +239,7 @@ private fun Preferences(page: JSONObject, actions: Actions, themeMode: String, o
     val sections = remember(page) { listOf(appearance) + page.rows("sections") }
     val active = section.ifEmpty { if (wide) sections.first().text("id") else "" }
     val selected = sections.find { it.text("id") == active }
-    ManagementColumns(wide, selected == null, sidebar = {
+    ManagementColumns(wide, selected == null, active, sidebar = {
         Pane("设置") {
             items(sections) { group ->
                 val id = group.text("id")
@@ -284,7 +287,7 @@ private fun AppearanceSection(themeMode: String, onThemeChange: (String) -> Unit
                         Box(
                             Modifier
                                 .weight(1f)
-                                .height(42.dp)
+                                .heightIn(min = 42.dp)
                                 .clip(androidx.compose.foundation.shape.CircleShape)
                                 .background(if (active) ink else androidx.compose.ui.graphics.Color.Transparent)
                                 .clickable { onThemeChange(key) },
@@ -293,7 +296,7 @@ private fun AppearanceSection(themeMode: String, onThemeChange: (String) -> Unit
                             Text(
                                 label,
                                 color = if (active) MaterialTheme.colorScheme.background else ink,
-                                fontSize = 14.sp,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                             )
                         }
@@ -332,7 +335,7 @@ private fun SettingsSection(state: JSONObject, selected: JSONObject, actions: Ac
                     val id = part.text("id")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(id in parts, { if (it) parts.add(id) else parts.remove(id) })
-                        Column { Text(part.text("label")); Muted(part.text("hint")) }
+                        Column { Text(part.text("label"), style = listTitleStyle); Muted(part.text("hint")) }
                     }
                 }
                 Input("输入“" + info.text("confirm") + "”确认", confirm) { confirm = it }

@@ -36,10 +36,13 @@
     const cached = read('tasks-state');
     let state = Array.isArray(cached.tasks) ? {tasks: cached.tasks, services: cached.services || [], active: !!cached.active} : {tasks: [], services: [], active: false};
     let etag = null, timer = null, inFlight = false, requested = false, stopped = false, stale = false;
-    let open = false, expandedId = null, ready = false, liveTimer = null, hiding = null;
+    let open = false, openSeq = 0, expandedId = null, ready = false, liveTimer = null, arriveMomentTimer = null, hiding = null, showingAnim = null;
     let incoming = new Set();  // 正在飞进来的任务：它们的圆形海报等落地再显示，不播淡入
-    const rows = new Map(), stackNodes = new Map(), local = new Map(), placeholders = new Map(), leaving = new Map(), pending = new Set(), errors = new Map();
+    const rows = new Map(), stackNodes = new Map(), local = new Map(), placeholders = new Map(), leaving = new Map(), leaveAnims = new Map(), stackAnims = new Map(), pending = new Set(), errors = new Map();
     const signatures = new Map();
+    const activeFlyers = new Set();
+    let activeFlySettle = null;
+    const MAX_FLIGHTS = 3;
     // 关联任务的逐集详情：只在展开时读取，之后随轮询更新（ETag 不变就不重画）
     const details = new Map(), loadingDetails = new Set(), picked = new Map();
 
@@ -143,7 +146,18 @@
                 } else { dismissed[task.id] = fingerprint(task); changed = true; }
             }
             if (wasActive && problem(task)) moment(task.name, task.state === 'failed' ? (task.kind === 'import' ? '关联失败' : '失败') : '需处理', task.state === 'failed' ? 'danger' : 'warning');
-            if (!active(task) && leaving.has(task.id) && problem(task)) { clearTimeout(leaving.get(task.id)); leaving.delete(task.id); }
+            if (active(task) && leaveAnims.has(task.id)) {
+                leaveAnims.get(task.id).forEach(anim => anim.cancel());
+                leaveAnims.delete(task.id);
+                clearTimeout(leaving.get(task.id));
+                leaving.delete(task.id);
+            }
+            if (!active(task) && leaving.has(task.id) && problem(task)) {
+                leaveAnims.get(task.id)?.forEach(anim => anim.cancel());
+                leaveAnims.delete(task.id);
+                clearTimeout(leaving.get(task.id));
+                leaving.delete(task.id);
+            }
             // 记的是界面上的状态：写入后仍在补海报的关联也记成完成，免得每次轮询都再判一次“刚完成”
             seen[task.id] = active(task) || problem(task) ? task.state : 'complete';
         }
@@ -154,20 +168,40 @@
     // 向右滑出：列表打开时是那张卡片（之后收起高度）；收起时是叠放里的那张海报，后面的往右接上。
     function leave(id, commit = () => { const task = all().find(item => item.id === id); if (task) dismiss(task); }) {
         clearTimeout(leaving.get(id));
-        const finish = () => { leaving.delete(id); commit(); if (expandedId === id) expandedId = null; render(); };
+        leaveAnims.get(id)?.forEach(anim => anim.cancel());
+        leaveAnims.delete(id);
+        rows.get(id)?.resizeAnimation?.cancel();
+        let settled = false;
+        const finish = () => {
+            if (settled) return;
+            settled = true;
+            leaveAnims.delete(id);
+            leaving.delete(id);
+            commit();
+            if (expandedId === id) expandedId = null;
+            render();
+        };
         const card = rows.get(id)?.node, poster = stackNodes.get(id);
         const target = open ? card : poster;
         if (reduced() || root.hidden || !target?.isConnected) return finish();
+        const anims = [];
+        leaveAnims.set(id, anims);
         const animation = target.animate([
-            {transform: 'translateX(0) scale(1)', opacity: 1, filter: 'blur(0px)'},
-            {transform: `translateX(${open ? '3rem' : '1.75rem'}) scale(${open ? 0.98 : 0.8})`, opacity: 0, filter: 'blur(3px)'},
-        ], {duration: 360, easing: 'cubic-bezier(0.55, 0, 0.75, 0.3)', fill: 'forwards'});
+            {transform: 'translateX(0) scale(1)', opacity: 1},
+            {transform: `translateX(${open ? '2.25rem' : '1.5rem'}) scale(${open ? 0.98 : 0.84})`, opacity: 0},
+        ], {duration: 240, easing: 'ease-out', fill: 'forwards'});
+        anims.push(animation);
         animation.finished.then(() => {
+            if (leaveAnims.get(id) !== anims) return;
             // 收起时：先保留这张透明的海报，让重画时记下其余海报的旧位置，再一起往右平移接上
-            if (!open) return finish();
-            card.animate([{height: `${card.offsetHeight}px`, marginBottom: '0px'}, {height: '0px', marginBottom: '-0.5rem'}], {duration: 200, easing: 'ease-out', fill: 'forwards'})
-                .finished.then(() => { rows.delete(id); card.remove(); finish(); }, finish);
-        }, finish);
+            if (!open || target !== card || !card.isConnected) return finish();
+            const collapse = card.animate([{height: `${card.offsetHeight}px`, marginBottom: '0px'}, {height: '0px', marginBottom: '-0.5rem'}], {duration: 160, easing: 'ease-out', fill: 'forwards'});
+            anims.push(collapse);
+            collapse.finished.then(() => {
+                if (leaveAnims.get(id) !== anims) return;
+                rows.delete(id); card.remove(); finish();
+            }, () => {});
+        }, () => {});
     }
 
     // ---- 收起状态：圆钮 -----------------------------------------------------
@@ -219,9 +253,16 @@
             const from = before.get(id);
             if (from === undefined) continue;
             const delta = from - node.getBoundingClientRect().left;
-            if (Math.abs(delta) > 0.5) node.animate([{transform: `translateX(${delta}px)`}, {transform: 'translateX(0)'}], {duration: 420, easing: SPRING});
+            if (Math.abs(delta) > 0.5) {
+                stackAnims.get(id)?.cancel();
+                stackAnims.set(id, node.animate([{transform: `translateX(${delta}px)`}, {transform: 'translateX(0)'}], {duration: 320, easing: SPRING}));
+            }
         }
-        fresh.filter(node => !incoming.has(node.dataset.id)).forEach(node => node.animate([{opacity: 0, transform: 'translateX(-0.75rem) scale(0.6)'}, {opacity: 1, transform: 'none'}], {duration: 380, easing: SPRING}));
+        fresh.filter(node => !incoming.has(node.dataset.id)).forEach(node => {
+            const id = node.dataset.id;
+            stackAnims.get(id)?.cancel();
+            stackAnims.set(id, node.animate([{opacity: 0, transform: 'translateX(-0.625rem) scale(0.75)'}, {opacity: 1, transform: 'none'}], {duration: 280, easing: SPRING}));
+        });
     }
 
     function headline(tasks) {
@@ -274,14 +315,18 @@
             if (orb.hidden) {
                 orb.hidden = false;
                 if (summary && ready) moment(title, text);
-                if (ready && !reduced()) (summary ? root : orb).animate([{opacity: 0, transform: 'scale(0.4)'}, {opacity: 1, transform: 'scale(1)'}], {duration: 420, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)'});
+                if (ready && !reduced()) {
+                    showingAnim?.cancel();
+                    showingAnim = (summary ? root : orb).animate([{opacity: 0, transform: 'scale(0.84)'}, {opacity: 1, transform: 'scale(1)'}], {duration: 220, easing: SPRING});
+                }
             }
             renderStack(tasks);
         } else if (!orb.hidden && !hiding) {
             if (open) return setOpen(false, {focus: false});
-            const done = () => { hiding = null; orb.hidden = true; root.hidden = true; stack.replaceChildren(); stackNodes.clear(); };
+            const done = () => { hiding = null; orb.hidden = true; root.hidden = true; stack.replaceChildren(); stackNodes.clear(); stackAnims.clear(); };
             if (!ready || reduced()) return done();
-            hiding = (summary ? root : orb).animate([{opacity: 1, transform: 'scale(1)'}, {opacity: 0, transform: 'scale(0.6)'}], {duration: 240, easing: 'ease-in', fill: 'forwards'});
+            showingAnim?.cancel(); showingAnim = null;
+            hiding = (summary ? root : orb).animate([{opacity: 1, transform: 'scale(1)'}, {opacity: 0, transform: 'scale(0.9)'}], {duration: 160, easing: 'ease-out', fill: 'forwards'});
             hiding.finished.then(() => { hiding?.cancel(); done(); }, () => {});
         }
     }
@@ -292,7 +337,7 @@
         const value = ratio(task);
         track.className = `task-progress${value === null ? ' is-indeterminate' : ''}`;
         const percent = Math.round((value ?? 0) * 100);
-        track.style.setProperty('--progress', value === null ? '25%' : `${percent}%`);
+        track.style.setProperty('--progress-scale', value === null ? '0.25' : String(percent / 100));
         track.setAttribute('role', 'progressbar');
         track.setAttribute('aria-label', task.name);
         track.setAttribute('aria-valuetext', caption(task));
@@ -361,7 +406,10 @@
             const stepState = index < step.index ? 'done' : index === step.index ? 'active' : 'pending';
             const item = el('li', 'island-step'); item.dataset.state = stepState;
             const bar = el('span', 'island-step-bar');
-            if (stepState === 'active') bar.style.setProperty('--part', `${Math.max(6, Math.round(step.part * 100))}%`);
+            if (stepState === 'active') {
+                const clamped = Math.max(6, Math.round(step.part * 100));
+                bar.style.setProperty('--part-scale', String(clamped / 100));
+            }
             // “获取链接”“读取参数”按文件计数，标在步骤名下面
             const count = (index === 1 || index === 2) && stepState !== 'pending' && task.files > 1 ?
                 (stepState === 'done' ? countLabel(task.files, task.files) : step.count || countLabel(0, task.files)) : '';
@@ -585,7 +633,10 @@
         const finished = resize(() => { expandedId = expandedId === id ? null : id; render(); });
         const row = expandedId && rows.get(expandedId);
         const reveal = () => row?.node.scrollIntoView({block: 'nearest', behavior: reduced() ? 'auto' : 'smooth'});
-        if (row && !reduced()) row.detail.animate([{opacity: 0, transform: 'translateY(-0.25rem)'}, {opacity: 1, transform: 'none'}], {duration: 260, delay: 80, easing: 'ease-out', fill: 'backwards'});
+        if (row && !reduced()) {
+            row.detailAnimation?.cancel();
+            row.detailAnimation = row.detail.animate([{opacity: 0, transform: 'translateY(-0.2rem)'}, {opacity: 1, transform: 'none'}], {duration: 180, delay: 40, easing: 'ease-out', fill: 'backwards'});
+        }
         finished.then(reveal, () => {});
         if (expandedId) loadDetail(expandedId);
     }
@@ -655,46 +706,68 @@
     }
 
     // ---- 唤出 / 收起 -------------------------------------------------------
-    // 卡片从圆钮下方依次落下（轻微缩放 + 模糊散开），收起时反向收回圆钮。
+    // 只中断面板自己的动画，保留任务进度、倒计时和内容的局部过渡。
+    let panelAnimations = [];
 
     function setOpen(value, {focus = true} = {}) {
         if (open === value) return;
+        const token = ++openSeq;
         open = value;
         orb.setAttribute('aria-expanded', String(value));
-        list.getAnimations({subtree: true}).forEach(animation => animation.cancel());
+        const previous = new Map();
+        for (const animation of panelAnimations) {
+            const node = animation.effect.target;
+            if (node.isConnected && animation.playState !== 'idle') {
+                const style = getComputedStyle(node);
+                previous.set(node, summary ? {height: style.height, opacity: style.opacity}
+                    : {transform: style.transform, opacity: style.opacity});
+            }
+        }
+        panelAnimations.forEach(animation => animation.cancel());
+        panelAnimations = [];
         if (value) {
-            clearTimeout(liveTimer); liveTimer = null; orb.classList.remove('is-live'); delete orb.dataset.moment;
+            clearTimeout(liveTimer); liveTimer = null;
+            clearTimeout(arriveMomentTimer); arriveMomentTimer = null;
+            cancelFlights();
+            orb.classList.remove('is-live'); delete orb.dataset.moment;
             list.hidden = false;
             render();
             if (summary && !reduced()) {
-                list.animate([{height: '0px', opacity: 0}, {height: list.offsetHeight + 'px', opacity: 1}],
-                    {duration: 300, easing: SPRING});
-            } else if (!reduced()) [...list.children].forEach((node, index) => node.animate([
-                {opacity: 0, transform: 'translateY(-0.75rem) scale(0.94)', filter: 'blur(4px)'},
-                {opacity: 1, transform: 'none', filter: 'blur(0px)'},
-            ], {duration: 380, delay: Math.min(index, 6) * 40, easing: SPRING, fill: 'backwards'}));
+                panelAnimations = [list.animate([previous.get(list) || {height: '0px', opacity: 0}, {height: list.offsetHeight + 'px', opacity: 1}],
+                    {duration: 240, easing: SPRING})];
+            } else if (!reduced()) {
+                const desktop = document.documentElement.classList.contains('is-desktop');
+                panelAnimations = [...list.children].map((node, index) => node.animate([
+                    previous.get(node) || {opacity: 0, transform: 'translateY(-0.5rem) scale(0.97)'},
+                    {opacity: 1, transform: 'none'},
+                ], {duration: desktop ? 180 : 240, delay: previous.size ? 0 : Math.min(index, 4) * (desktop ? 12 : 20),
+                    easing: desktop ? 'ease-out' : SPRING, fill: 'backwards'}));
+            }
             if (focus) list.querySelector('.island-card-head')?.focus({preventScroll: true});
             refresh();
             return;
         }
         expandedId = null;
         const done = () => {
-            if (open) return;
+            if (token !== openSeq || open) return;
+            panelAnimations.forEach(animation => animation.cancel());
+            panelAnimations = [];
             list.hidden = true;
             list.replaceChildren(); rows.clear(); signatures.clear();
             render();
         };
-        if (reduced()) done();
-        else if (summary) {
-            list.animate([{height: list.offsetHeight + 'px', opacity: 1}, {height: '0px', opacity: 0}],
-                {duration: 220, easing: SPRING}).finished.then(done, done);
-        } else {
+        if (!reduced()) {
             const nodes = [...list.children];
-            const animations = nodes.map((node, index) => node.animate([
-                {opacity: 1, transform: 'none'}, {opacity: 0, transform: 'translateY(-0.5rem) scale(0.96)'},
-            ], {duration: 180, delay: Math.min(nodes.length - 1 - index, 4) * 20, easing: 'ease-in', fill: 'forwards'}));
-            Promise.all(animations.map(animation => animation.finished)).then(done, done);
+            panelAnimations = summary
+                ? [list.animate([previous.get(list) || {height: list.offsetHeight + 'px', opacity: 1},
+                    {height: '0px', opacity: 0}], {duration: 160, easing: 'ease-out', fill: 'forwards'})]
+                : nodes.map((node, index) => node.animate([
+                    previous.get(node) || {opacity: 1, transform: 'none'},
+                    {opacity: 0, transform: 'translateY(-0.375rem) scale(0.97)'},
+                ], {duration: 140, delay: Math.min(nodes.length - 1 - index, 3) * 14, easing: 'ease-out', fill: 'both'}));
         }
+        if (panelAnimations.length) Promise.allSettled(panelAnimations.map(animation => animation.finished)).then(done);
+        else done();
         render();
         if (focus && !orb.hidden) orb.focus({preventScroll: true});
     }
@@ -711,15 +784,47 @@
     });
 
     // ---- 海报飞入 ---------------------------------------------------------
-    // 沿一条二次贝塞尔曲线（CSS offset-path）飞向圆钮里它将占的那张圆形海报：先轻微抬起，途中加速并带运动模糊与拉伸，
-    // 落点前减速、收成圆形；身后跟两道淡残影。落地时圆钮被“吸”得一鼓再回弹。
+    // 沿二次贝塞尔曲线飞向圆钮里的海报槽位，单项保留一道淡残影，落地时轻微回弹。
 
     const motionPath = CSS.supports?.('offset-path', 'path("M 0 0 L 1 1")');
 
+    // 批量确认时只挑少量代表飞入（最多 MAX_FLIGHTS 张，均匀覆盖首/中/尾），避免满屏副本堆叠。
+    function pickRepresentative(items, max) {
+        if (items.length <= max) return items;
+        if (max <= 1) return [items[0]];
+        const chosen = [];
+        for (let i = 0; i < max; i++) {
+            const idx = Math.round((i * (items.length - 1)) / (max - 1));
+            if (!chosen.includes(items[idx])) chosen.push(items[idx]);
+        }
+        return chosen;
+    }
+
+    function cancelFlights() {
+        for (const entry of activeFlyers) {
+            entry.animation.cancel();
+            entry.clone.remove();
+        }
+        activeFlyers.clear();
+        const settle = activeFlySettle;
+        activeFlySettle = null;
+        settle?.();
+    }
+
     function fly(sources, ids) {
-        const flights = sources.slice(0, 6).filter(({rect}) => rect.width && rect.bottom > 0 && rect.top < innerHeight);
+        cancelFlights();
+        const visibleSources = sources.filter(({rect}) => rect.width && rect.bottom > 0 && rect.top < innerHeight);
+        const flights = pickRepresentative(visibleSources, MAX_FLIGHTS);
         const hidden = new Set();
-        const settle = () => { incoming = new Set(); hidden.forEach(node => { node.style.opacity = ''; }); };
+        let settled = false;
+        const settle = () => {
+            if (settled) return;
+            settled = true;
+            incoming = new Set();
+            hidden.forEach(node => { node.style.opacity = ''; });
+            if (activeFlySettle === settle) activeFlySettle = null;
+        };
+        activeFlySettle = settle;
         if (summary || reduced() || root.hidden || orb.hidden || !flights.length || !stack.firstElementChild) return settle();
         let landed = 0;
         flights.forEach((source, index) => {
@@ -740,17 +845,17 @@
             const endRadius = open ? `${14 / scale}px` : '50%';
             const mid = (1 + scale) / 2;
             const frames = motionPath ? [
-                {offsetDistance: '0%', transform: 'scale(1)', filter: 'blur(0px)', borderRadius: '8px'},
-                {offset: 0.14, offsetDistance: '3%', transform: 'scale(1.06)', filter: 'blur(0px)'},
-                {offset: 0.55, offsetDistance: '58%', transform: `scale(${mid * 0.96}, ${mid * 1.1})`, filter: 'blur(3px)'},
-                {offset: 0.86, offsetDistance: '95%', transform: `scale(${scale * 1.08})`, filter: 'blur(0.8px)'},
-                {offsetDistance: '100%', transform: `scale(${scale})`, filter: 'blur(0px)', borderRadius: endRadius},
+                {offsetDistance: '0%', transform: 'scale(1)', borderRadius: '8px'},
+                {offset: 0.14, offsetDistance: '3%', transform: 'scale(1.05)'},
+                {offset: 0.55, offsetDistance: '58%', transform: `scale(${mid * 0.96}, ${mid * 1.08})`},
+                {offset: 0.88, offsetDistance: '96%', transform: `scale(${scale * 1.06})`},
+                {offsetDistance: '100%', transform: `scale(${scale})`, borderRadius: endRadius},
             ] : [
-                {transform: 'translate(0, 0) scale(1)', filter: 'blur(0px)'},
-                {offset: 0.55, transform: `translate(${(x1 - x0) * 0.5}px, ${(y1 - y0) * 0.5 - 32}px) scale(${mid})`, filter: 'blur(3px)'},
-                {transform: `translate(${x1 - x0}px, ${y1 - y0}px) scale(${scale})`, filter: 'blur(0px)', borderRadius: endRadius},
+                {transform: 'translate(0, 0) scale(1)'},
+                {offset: 0.55, transform: `translate(${(x1 - x0) * 0.5}px, ${(y1 - y0) * 0.5 - 28}px) scale(${mid})`},
+                {transform: `translate(${x1 - x0}px, ${y1 - y0}px) scale(${scale})`, borderRadius: endRadius},
             ];
-            const make = (opacity, extraBlur, delay) => {
+            const make = (opacity, isGhost, delay) => {
                 const clone = el('span', 'island-flyer');
                 if (source.src) { const img = el('img'); img.alt = ''; img.src = source.src; clone.append(img); }
                 else clone.append(icon('film'));
@@ -759,19 +864,23 @@
                 Object.assign(clone.style, {width: `${width}px`, height: `${rect.height}px`, opacity: String(opacity)});
                 if (motionPath) Object.assign(clone.style, {left: '0px', top: '0px', offsetPath: `path("M ${x0} ${y0} Q ${cx} ${cy} ${x1} ${y1}")`, offsetRotate: '0deg', offsetAnchor: 'center'});
                 else Object.assign(clone.style, {left: `${x0 - width / 2}px`, top: `${rect.top}px`});
-                if (extraBlur) clone.classList.add('is-ghost');
+                if (isGhost) clone.classList.add('is-ghost');
                 if (!open) clone.classList.add('is-round');
                 document.body.append(clone);
-                const steps = extraBlur ? frames.map(frame => ({...frame, filter: frame.filter.replace(/blur\(([\d.]+)px\)/, (_, value) => `blur(${Number(value) + extraBlur}px)`)})) : frames;
-                return clone.animate(steps, {duration: 760, delay: index * 80 + delay, easing: 'cubic-bezier(0.45, 0, 0.2, 1)', fill: 'both'}).finished.then(() => clone.remove(), () => clone.remove());
+                const animation = clone.animate(frames, {duration: 560, delay: index * 60 + delay, easing: 'cubic-bezier(0.45, 0, 0.2, 1)', fill: 'both'});
+                const entry = {clone, animation};
+                activeFlyers.add(entry);
+                const cleanup = () => { activeFlyers.delete(entry); clone.remove(); };
+                return animation.finished.then(cleanup, cleanup);
             };
-            make(0.16, 4, 70); make(0.32, 2, 35);
-            make(1, 0, 0).then(() => { if (++landed === flights.length) land(); });
+            // 单项飞入保留一道淡残影；多项批量飞入只飞本体，减少合成层开销。
+            if (flights.length === 1) make(0.24, true, 32);
+            make(1, false, 0).then(() => { if (!settled && ++landed === flights.length) land(); });
         });
         function land() {
             settle();
-            orb.animate([{transform: 'scale(1)'}, {transform: 'scale(1.12, 0.9)', offset: 0.3}, {transform: 'scale(0.97, 1.03)', offset: 0.65}, {transform: 'scale(1)'}], {duration: 460, easing: 'ease-out'});
-            stack.animate([{filter: 'brightness(1.6)'}, {filter: 'brightness(1)'}], {duration: 420, easing: 'ease-out'});
+            orb.animate([{transform: 'scale(1)'}, {transform: 'scale(1.06, 0.96)', offset: 0.35}, {transform: 'scale(1)'}], {duration: 260, easing: 'ease-out'});
+            stack.animate([{filter: 'brightness(1.22)'}, {filter: 'brightness(1)'}], {duration: 240, easing: 'ease-out'});
         }
     }
 
@@ -798,7 +907,14 @@
     }
     function refresh() { clearTimeout(timer); poll(); }
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-    window.addEventListener('pagehide', () => { stopped = true; clearTimeout(timer); clearInterval(clock); });
+    window.addEventListener('pagehide', () => {
+        stopped = true;
+        clearTimeout(timer);
+        clearTimeout(liveTimer);
+        clearTimeout(arriveMomentTimer);
+        clearInterval(clock);
+        cancelFlights();
+    });
     window.addEventListener('pageshow', event => { if (event.persisted) { stopped = false; clock = setInterval(updateClocks, 1000); refresh(); } });
     let clock = setInterval(updateClocks, 1000);
 
@@ -821,7 +937,13 @@
             if (sources.length) incoming = new Set(ids);
             render();
             fly(sources, ids);
-            if (groups.length) setTimeout(() => moment(groups.length > 1 ? `${groups[0].name} 等 ${groups.length} 部` : groups[0].name, '已加入关联'), reduced() ? 0 : 900);
+            if (groups.length) {
+                clearTimeout(arriveMomentTimer);
+                arriveMomentTimer = setTimeout(() => {
+                    arriveMomentTimer = null;
+                    moment(groups.length > 1 ? `${groups[0].name} 等 ${groups.length} 部` : groups[0].name, '已加入关联');
+                }, reduced() ? 0 : 620);
+            }
             refresh();
             setTimeout(() => { if (placeholders.size) { placeholders.clear(); render(); } }, 30000);
         },

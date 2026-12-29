@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 internal fun CircleAction(icon: String, label: String, overImage: Boolean = false, onClick: () -> Unit) {
     val ink = if (overImage) Color.White else MaterialTheme.colorScheme.onSurface
     val fill = if (overImage) Color.Black.copy(.48f) else ink.copy(.08f)
-    Box(Modifier.size(MovieLayout.touch).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
+    Box(Modifier.size(MovieLayout.touch).clip(CircleShape).pressable(role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, Alignment.Center) {
         Box(Modifier.size(MovieLayout.circle).background(fill, CircleShape)
             .border(.7.dp, ink.copy(.12f), CircleShape), Alignment.Center) {
@@ -40,12 +40,13 @@ internal fun CircleAction(icon: String, label: String, overImage: Boolean = fals
 internal fun PageHeader(
     title: String, back: (() -> Unit)? = null, menu: List<MenuAction> = emptyList(),
     count: Int? = null,
+    modifier: Modifier = Modifier,
     search: (@Composable (Modifier) -> Unit)? = null
 ) {
     val edge = LocalPageEdge.current
     val inset = MovieLayout.touchInset
     val slot = LocalIslandSlot.current
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = MovieLayout.headerInset)) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = MovieLayout.headerInset)) {
         val scale = LocalDensity.current.fontScale
         val showCount = maxWidth >= 360.dp && scale <= 1.3f
         val inline = search != null && maxWidth >= MovieLayout.inlineSearch && scale <= 1.3f
@@ -66,7 +67,7 @@ internal fun PageHeader(
                         style = if (back == null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (count != null && showCount) {
-                        Text("$count 部作品", style = MaterialTheme.typography.bodyMedium,
+                        Text("$count 部作品", style = MaterialTheme.typography.bodyMedium.tabular,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
@@ -126,16 +127,16 @@ internal fun MovieFilter(selected: Boolean, label: String, dropdown: Boolean = f
 internal fun PosterCard(poster: String, title: String, facts: String, modifier: Modifier = Modifier,
                         rating: String = "", open: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
-    Column(modifier.clickable(onClick = open)) {
+    Column(modifier.pressable(onClick = open)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(MaterialTheme.shapes.small)
             .background(MaterialTheme.colorScheme.surfaceContainer), Alignment.Center) {
             Glyph("film", ink.copy(.35f))
             Artwork(poster, Modifier.fillMaxSize())
             if (rating.isNotBlank()) {
                 Text(rating, Modifier.align(Alignment.BottomEnd)
-                    .background(Color.Black.copy(.68f), RoundedCornerShape(topStart = 10.dp))
+                    .background(Color.Black.copy(.68f), RoundedCornerShape(topStart = 8.dp))
                     .padding(horizontal = 7.dp, vertical = 3.dp).semantics { contentDescription = "IMDb $rating" },
-                    color = Color.White, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                    color = Color.White, style = MaterialTheme.typography.bodySmall.tabular, fontWeight = FontWeight.Bold)
             }
         }
         MediaCaption(title, facts)
@@ -146,6 +147,6 @@ internal fun PosterCard(poster: String, title: String, facts: String, modifier: 
 internal fun MediaCaption(title: String, facts: String) {
     Text(title, Modifier.padding(top = 7.dp), style = MaterialTheme.typography.titleSmall,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Text(facts, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Text(facts, style = MaterialTheme.typography.bodySmall.tabular, color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

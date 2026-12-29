@@ -13,6 +13,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +38,7 @@ private fun SectionTitle(label: String) {
 }
 
 @Composable
-internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String) -> Unit, back: () -> Unit, edit: (String) -> Unit) {
+internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String) -> Unit, back: () -> Unit, edit: (String) -> Unit, motion: TitleMotion) {
     val seasons = remember(media) { media.rows("seasons") }
     val initial = media.optJSONObject("selected_episode")
     val initialId = initial?.text("episode_id").orEmpty()
@@ -84,7 +87,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             val target = playable.text("play_url")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button({ play(target) }, enabled = target.isNotBlank(),
-                    modifier = Modifier.widthIn(min = 128.dp, max = 210.dp).height(46.dp),
+                    modifier = Modifier.widthIn(min = 128.dp, max = 210.dp).heightIn(min = 46.dp),
                     contentPadding = PaddingValues(horizontal = 24.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
@@ -95,7 +98,8 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                     Glyph("play", if (target.isBlank()) Color.White.copy(.65f) else Color.Black, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(if (target.isBlank()) "暂无片源" else playable.text("play_label").ifBlank { "播放" },
-                        fontSize = if (wide) 14.sp else 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        style = if (wide) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (favorite != null) Surface(onClick = {
                     saving = true
@@ -120,7 +124,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                         Artwork(logo, Modifier.fillMaxSize(), logo = true, align = if (wide) Alignment.CenterStart else Alignment.Center)
                     }
                 } else Text(media.text("name"), color = Color.White, fontSize = 30.sp,
-                    lineHeight = 42.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    lineHeight = 36.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val source = playable.optJSONObject("featured_source")
                 val duration = source?.text("duration_label").orEmpty().ifBlank { playable.text("runtime_label") }
                 val facts = buildList {
@@ -132,14 +136,14 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                     if (wide) add(media.strings("genres").take(5).joinToString(" / "))
                     if (!wide && seasons.isEmpty()) add(duration)
                 }
-                Text(facts.filter(String::isNotBlank).joinToString("  ·  "), color = Color.White.copy(.96f),
-                    fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                Text(facts.filter(String::isNotBlank).joinToString(" · "), color = Color.White.copy(.96f),
+                    style = MaterialTheme.typography.titleSmall.tabular,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (wide) {
                     val file = listOf(if (current != null) "第 ${current.text("episode_number")} 集" else "",
                         duration, source?.text("file_size_label").orEmpty()).filter { it.isNotBlank() && it != "未知" }
-                    if (file.isNotEmpty()) Text(file.joinToString("  ·  "), color = Color.White.copy(.85f),
-                        fontSize = 12.sp, lineHeight = 16.sp)
+                    if (file.isNotEmpty()) Text(file.joinToString(" · "), color = Color.White.copy(.85f),
+                        style = MaterialTheme.typography.bodySmall.tabular)
                 }
                 if (ratings.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(if (wide) 11.dp else 8.dp,
@@ -153,17 +157,27 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = LocalListBottom.current + 24.dp),
+        val from = motion.origin?.takeIf { it.image.isNotBlank() && it.image == image }
+        var heroPixels by remember { mutableIntStateOf(0) }
+        LaunchedEffect(motion) {
+            motion.entered.animateTo(1f, tween(if (from != null) 360 else 230))
+        }
+        val surface = MaterialTheme.colorScheme.background
+        LazyColumn(Modifier.fillMaxSize().graphicsLayer {
+            val p = motion.entered.value
+            alpha = if (from == null) p else ((p - .2f) / .8f).coerceIn(0f, 1f)
+            if (from == null) translationY = (1f - p) * (if (wide) 8.dp else 16.dp).toPx()
+        }.background(surface), state = scroll, contentPadding = PaddingValues(bottom = LocalListBottom.current + 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
-                Box(Modifier.fillMaxWidth().heightIn(min = hero).background(Color.Black)) {
+                Box(Modifier.fillMaxWidth().heightIn(min = hero).onSizeChanged { heroPixels = it.height }.background(Color.Black)) {
                     if (image.isEmpty()) Landscape(Modifier.matchParentSize()) else Artwork(image, Modifier.matchParentSize())
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                         0f to Color.Black.copy(.24f), .3f to Color.Transparent, 1f to Color.Black.copy(.94f))))
                     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
                         listOf(Color.Black.copy(if (wide) .6f else .28f), Color.Transparent))))
                     DetailBack(back)
-                    MenuButton(Modifier.align(Alignment.TopEnd).statusBarsPadding()
+                    MenuButton(Modifier.align(Alignment.TopEnd).topSafePadding()
                         .padding(top = MovieLayout.actionTop, end = edge - MovieLayout.touchInset), overImage = true, actions = menu)
                     val inset = 66.dp + WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
                     if (wide) {
@@ -185,7 +199,7 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             }
             item {
                 Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (!wide && media.strings("genres").isNotEmpty()) Muted(media.strings("genres").joinToString("  ·  "))
+                    if (!wide && media.strings("genres").isNotEmpty()) Muted(media.strings("genres").joinToString(" · "))
                     Synopsis(media.text("overview"))
                 }
             }
@@ -220,11 +234,18 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                                         .background(ink.copy(.1f)).then(if (active) Modifier.border(2.dp, ink, MaterialTheme.shapes.small) else Modifier)) {
                                         if (ep.text("image").isBlank()) Text("第 ${ep.text("episode_number")} 集", Modifier.align(Alignment.Center))
                                         else Artwork(ep.text("image"), Modifier.fillMaxSize())
-                                        if (ep.optDouble("progress", 0.0) > 0) Box(Modifier.align(Alignment.BottomStart)
-                                            .fillMaxWidth((ep.optDouble("progress").toFloat() / 100f).coerceIn(0f, 1f)).height(4.dp).background(Color.White))
+                                        val progressRatio = (ep.optDouble("progress", 0.0).toFloat() / 100f).coerceIn(0f, 1f)
+                                        if (progressRatio > 0f) {
+                                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                                .padding(horizontal = 8.dp, vertical = 6.dp).height(3.dp)
+                                                .clip(CircleShape).background(Color.Black.copy(.42f))) {
+                                                Box(Modifier.fillMaxHeight().fillMaxWidth(progressRatio.coerceAtLeast(.03f))
+                                                    .background(Color.White, CircleShape))
+                                            }
+                                        }
                                     }
                                     Text("第 ${ep.text("episode_number")} 集  " + ep.text("episode_name"), Modifier.padding(top = 8.dp),
-                                        fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         color = if (active) ink else ink.copy(.72f))
                                 }
                             }
@@ -236,8 +257,8 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(listOf("第 ${current.text("episode_number")} 集", current.text("runtime_label"),
                                 current.text("imdb_rating").let { if (it.isBlank()) "" else "IMDb $it" })
-                                .filter(String::isNotBlank).joinToString("  ·  "), Modifier.weight(1f),
-                                color = ink.copy(.72f), fontSize = 14.sp)
+                                .filter(String::isNotBlank).joinToString(" · "), Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium.tabular)
                             if (current.text("play_url").isNotBlank()) TextButton({ play(current.text("play_url")) }) {
                                 Glyph("play", ink, Modifier.size(14.dp)); Text("  播放本集")
                             }
@@ -257,8 +278,8 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                                     Text(person.text("name").take(1), color = ink.copy(.45f))
                                     Artwork(person.text("image"), Modifier.fillMaxSize())
                                 }
-                                Text(person.text("name"), Modifier.padding(top = 8.dp), fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(person.text("character"), color = ink.copy(.62f), fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(person.text("name"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(person.text("character"), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -267,9 +288,9 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             item {
                 Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle("作品信息")
-                    if (media.text("tagline").isNotBlank()) Muted(media.text("tagline"))
+                    if (media.text("tagline").isNotBlank()) Muted(media.text("tagline"), Modifier.widthIn(max = 600.dp))
                     Text(listOf(media.text("original_name"),media.text("date_label"),media.text("media_id"))
-                        .filter { it.isNotBlank() }.joinToString("  ·  "), color = ink.copy(.72f))
+                        .filter { it.isNotBlank() }.joinToString(" · "), Modifier.widthIn(max = 600.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium.tabular)
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
                         media.rows("external_links").forEach { link ->
                             TextButton({ external(link.text("url")) }) {
@@ -284,25 +305,34 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             }
             items(playable.rows("versions"), key = { "file" + it.text("file_id") }) { version ->
                 var expanded by rememberSaveable { mutableStateOf(false) }
-                Column(Modifier.padding(horizontal = edge).clip(MaterialTheme.shapes.large)
+                Column(Modifier.padding(horizontal = edge).widthIn(max = MovieLayout.panelWidth).fillMaxWidth().clip(MaterialTheme.shapes.large)
                     .background(ink.copy(.07f)).clickable { expanded = !expanded }.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(version.text("name"), Modifier.weight(1f), maxLines = if (expanded) 6 else 1, overflow = TextOverflow.Ellipsis)
+                        Text(version.text("name"), Modifier.weight(1f), style = listTitleStyle.mono, maxLines = if (expanded) 6 else 1, overflow = TextOverflow.Ellipsis)
                         TextButton({ play(version.text("play_url")) }) { Text("播放") }
                     }
                     if (expanded) version.rows("fields").forEach { field ->
+                        val tech = field.text("key") in setOf("path", "container", "video_codec", "audio_codec", "pixel_format", "bit_rate", "frame_rate", "resolution")
                         Row(Modifier.padding(vertical = 6.dp)) {
-                            Text(field.text("label"), Modifier.width(100.dp), color = ink.copy(.62f))
-                            Text(field.text("value"))
+                            Text(field.text("label"), Modifier.width(100.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                            Text(field.text("value"), style = if (tech) MaterialTheme.typography.bodyMedium.mono else MaterialTheme.typography.bodyMedium.tabular)
                         }
                     } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(version.rows("fields").take(5).map { it.text("value") }.filter { it != "未知" }
-                            .joinToString("  ·  "), Modifier.weight(1f, fill = false), color = ink.copy(.68f),
-                            style = MaterialTheme.typography.labelMedium)
+                            .joinToString(" · "), Modifier.weight(1f, fill = false), color = ink.copy(.68f),
+                            style = MaterialTheme.typography.labelMedium.tabular, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Glyph("chevron-down", ink.copy(.68f), Modifier.size(14.dp))
                     }
                 }
             }
+        }
+        if (from != null && heroPixels > 0 && motion.moving) {
+            Artwork(image, Modifier.expandArtwork(from.bounds, heroPixels, motion).graphicsLayer {
+                val p = motion.entered.value
+                alpha = ((1f - p) / .36f).coerceIn(0f, 1f)
+                clip = true
+                shape = RoundedCornerShape(16.dp * (1f - p))
+            })
         }
     }
 }
@@ -323,7 +353,7 @@ private fun RatingBadge(rating: JSONObject, onClick: () -> Unit) {
     }
     Row(Modifier.clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         AsyncImage(request, rating.text("name"), Modifier.size(width, height))
-        Text(rating.text("score"), color = Color.White, fontSize = 12.sp, lineHeight = 18.sp,
+        Text(rating.text("score"), color = Color.White, style = MaterialTheme.typography.bodySmall.tabular,
             fontWeight = FontWeight.SemiBold)
     }
 }
@@ -332,7 +362,7 @@ private fun RatingBadge(rating: JSONObject, onClick: () -> Unit) {
 private fun Synopsis(text: String) {
     var expanded by remember(text) { mutableStateOf(false) }
     var overflow by remember(text) { mutableStateOf(false) }
-    Text(text, Modifier.clickable(enabled = overflow || expanded) { expanded = !expanded }, style = MaterialTheme.typography.bodyMedium,
+    Text(text, Modifier.widthIn(max = 600.dp).clickable(enabled = overflow || expanded) { expanded = !expanded }, style = MaterialTheme.typography.bodyMedium,
         maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
         onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
     if (overflow || expanded) TextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "展开简介") }

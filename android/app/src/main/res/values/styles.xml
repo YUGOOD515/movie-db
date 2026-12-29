@@ -3,6 +3,6 @@
     <string name="playback_time">%1$s / %2$s</string>
     <style name="MovieDB" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:colorAccent">#ffffff</item>
-        <item name="android:windowBackground">#151719</item>
+        <item name="android:windowBackground">#212529</item>
     </style>
 </resources>

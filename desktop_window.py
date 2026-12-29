@@ -29,7 +29,7 @@ logger = logging.getLogger("moviedb.window")
 
 STATE_PATH = paths.DATA_DIR / "window.json"
 DEFAULT_SIZE = (1440, 900)
-MIN_SIZE = (960, 600)
+MIN_SIZE = (1024, 600)
 BACKGROUND = {"dark": "#212529", "light": "#ffffff"}  # 与 Bootstrap 的页面底色一致，避免打开时闪白
 LOCALIZATION = {
     "global.quitConfirmation": "确定要退出吗？",
