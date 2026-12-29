@@ -52,6 +52,13 @@ private fun iconResource(name: String) = when (name) {
     "hard-drive" -> R.drawable.lucide_hard_drive
     "eye-off" -> R.drawable.lucide_eye_off
     "play" -> R.drawable.lucide_play
+    "pause" -> R.drawable.lucide_pause
+    "skip-back" -> R.drawable.lucide_rotate_ccw
+    "skip-forward" -> R.drawable.lucide_rotate_cw
+    "pip" -> R.drawable.lucide_picture_in_picture_2
+    "rotate" -> R.drawable.lucide_rotate_cw_square
+    "audio" -> R.drawable.lucide_audio_lines
+    "captions" -> R.drawable.lucide_captions
     else -> R.drawable.lucide_ellipsis
 }
 

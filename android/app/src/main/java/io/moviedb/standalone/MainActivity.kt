@@ -1,6 +1,5 @@
 package io.moviedb.standalone
 
-import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.content.Context
@@ -10,10 +9,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
 import android.view.Window
-import android.view.WindowInsets
-import android.view.View
 import android.webkit.MimeTypeMap
-import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -27,21 +23,6 @@ import java.lang.ref.WeakReference
 import java.util.UUID
 import java.util.concurrent.Executors
 
-
-internal fun Activity.showContent(child: View) {
-    val root = FrameLayout(this)
-    if (android.os.Build.VERSION.SDK_INT >= 30) {
-        window.setDecorFitsSystemWindows(false)
-        root.setOnApplyWindowInsetsListener { view, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or
-                WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            WindowInsets.CONSUMED
-        }
-    }
-    root.addView(child)
-    setContentView(root)
-}
 
 internal data class Playback(
     val url: String, val startMs: Long, val save: PyObject, val subtitles: String

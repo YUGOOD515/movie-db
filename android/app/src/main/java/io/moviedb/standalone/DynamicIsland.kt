@@ -492,14 +492,13 @@ internal fun DynamicIslandPill(
             light = light,
             backdrop = backdrop,
             shape = CircleShape,
-            modifier = Modifier
-                .height(MovieLayout.circle)
-                .then(if (compact) Modifier.width(MovieLayout.circle) else Modifier.widthIn(min = MovieLayout.circle, max = 264.dp))
+            modifier = if (compact) Modifier.size(MovieLayout.circle)
+                else Modifier.widthIn(min = MovieLayout.circle, max = 264.dp)
         ) {
             Box(
                 Modifier
                     .animateContentSize(spring(dampingRatio = .82f, stiffness = 420f))
-                    .then(if (compact) Modifier.fillMaxSize() else Modifier.fillMaxHeight())
+                    .then(if (compact) Modifier.fillMaxSize() else Modifier.heightIn(min = MovieLayout.circle))
                     .pressable(role = Role.Button) { controller.openPanel() }
                     .semantics {
                         contentDescription = when {
@@ -585,15 +584,17 @@ internal fun DynamicIslandPill(
                             if (visible.size > 3) {
                                 Text(
                                     "+${visible.size - 3}",
-                                    color = ink.copy(.72f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelSmall.tabular,
                                     fontSize = 11.sp,
+                                    lineHeight = 14.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                             Text(
                                 controller.compactLabel(visible),
                                 color = ink,
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.bodySmall.tabular,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -619,8 +620,7 @@ internal fun DynamicIslandPill(
                             Text(
                                 "浏览",
                                 color = ink,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.titleSmall,
                                 maxLines = 1
                             )
                             Glyph("chevron-down", ink.copy(.65f), Modifier.size(14.dp))
@@ -680,7 +680,8 @@ internal fun DynamicIslandOverlay(
         Box {
             BoxWithConstraints(
                 Modifier
-                    .statusBarsPadding()
+                    .topSafePadding()
+                    .navigationBarsPadding()
                     .padding(start = edge, end = edge, top = MovieLayout.circleTop, bottom = 16.dp)
             ) {
                 val panelWidth = minOf(388.dp, maxWidth)
@@ -715,8 +716,7 @@ internal fun DynamicIslandOverlay(
                             Text(
                                 if (visible.isNotEmpty()) "后台任务 · ${visible.size}" else "MovieDB",
                                 Modifier.weight(1f),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium.tabular,
                                 color = ink
                             )
                             Surface(
@@ -741,8 +741,8 @@ internal fun DynamicIslandOverlay(
                                 Column(
                                     Modifier
                                         .weight(1f)
-                                        .height(64.dp)
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .heightIn(min = 64.dp)
+                                        .clip(MaterialTheme.shapes.small)
                                         .background(if (selected) ink.copy(if (light) .16f else .22f) else if (light) Color.White.copy(.55f) else ink.copy(.09f))
                                         .clickable {
                                             controller.closePanel()
@@ -756,6 +756,7 @@ internal fun DynamicIslandOverlay(
                                     Text(
                                         label,
                                         fontSize = 11.sp,
+                                        lineHeight = 14.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         color = ink,
                                         maxLines = 1,
@@ -766,7 +767,7 @@ internal fun DynamicIslandOverlay(
                         }
 
                         if (controller.stale || visible.isNotEmpty() || controller.services.isNotEmpty()) {
-                            HorizontalDivider(color = ink.copy(.11f))
+                            HorizontalDivider(thickness = Dp.Hairline, color = ink.copy(.11f))
                         }
 
                         // 任务中心标题行仅在无任务或需要提醒状态时显示，避免与顶栏“后台任务 · N”重复
@@ -777,8 +778,8 @@ internal fun DynamicIslandOverlay(
                             ) {
                                 Text(
                                     if (visible.isEmpty()) "当前没有后台任务" else "连接中断，正在重试",
-                                    fontSize = 12.sp,
-                                    color = if (controller.stale) toneColor("warning", light, ink) else ink.copy(.62f)
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (controller.stale) toneColor("warning", light, ink) else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -793,7 +794,7 @@ internal fun DynamicIslandOverlay(
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(MaterialTheme.shapes.small)
                                         .background(toneColor("warning", light, ink).copy(.12f))
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -804,7 +805,7 @@ internal fun DynamicIslandOverlay(
                                     Text(
                                         controller.services.joinToString("；") { "${it.text("name")} · ${it.text("reason")}" },
                                         Modifier.weight(1f),
-                                        fontSize = 12.sp,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = warn
                                     )
                                     val minUntil = controller.services.mapNotNull {
@@ -813,7 +814,9 @@ internal fun DynamicIslandOverlay(
                                     if (minUntil != null) {
                                         Text(
                                             formatCountdown(minUntil, nowSec),
+                                            style = MaterialTheme.typography.labelSmall.tabular,
                                             fontSize = 11.sp,
+                                            lineHeight = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = warn
                                         )
@@ -847,7 +850,7 @@ internal fun DynamicIslandOverlay(
                                             onClick = { controller.cancelAllQueued() },
                                             enabled = !controller.queuedPending
                                         ) {
-                                            Text("取消排队中的 $queuedCount 项", fontSize = 12.sp)
+                                            Text("取消排队中的 $queuedCount 项", style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
@@ -892,7 +895,7 @@ private fun TaskIslandCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(MaterialTheme.shapes.small)
             .background(cardBg)
     ) {
         Row(
@@ -910,7 +913,7 @@ private fun TaskIslandCard(
                     Text(
                         task.text("name"),
                         Modifier.weight(1f),
-                        fontSize = 14.sp,
+                        style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = ink,
                         maxLines = 1,
@@ -919,14 +922,14 @@ private fun TaskIslandCard(
                     if (running && ratio != null) {
                         Text(
                             "${(ratio * 100f).roundToInt()}%",
-                            fontSize = 12.sp,
-                            color = ink.copy(.72f)
+                            style = MaterialTheme.typography.bodySmall.tabular,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
                 Text(
                     controller.caption(task),
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.bodySmall.tabular,
                     color = captionColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -944,7 +947,7 @@ private fun TaskIslandCard(
             when {
                 href.isNotEmpty() -> {
                     TextButton(onClick = { open(href) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                        Text("打开作品", fontSize = 12.sp)
+                        Text("打开作品", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 !isExpanded && !finishing && isTaskActive(task) && actType == "cancel" -> {
@@ -971,7 +974,7 @@ private fun TaskIslandCard(
                 val files = detail?.rows("files").orEmpty()
                 val meta = detail?.text("meta").orEmpty()
                 if (meta.isNotBlank()) {
-                    Text(meta, fontSize = 12.sp, color = ink.copy(.9f))
+                    Text(meta, style = MaterialTheme.typography.bodySmall, color = ink.copy(.9f))
                 }
                 if (task.text("kind") == "import" && task.text("state") == "running" && isTaskActive(task)) {
                     ImportStepsBar(task, light)
@@ -1004,14 +1007,14 @@ private fun TaskIslandCard(
                         else -> task.text("detail")
                     }
                     if (line.isNotBlank()) {
-                        Text(line, fontSize = 12.sp, color = ink.copy(.72f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     val waits = task.optJSONObject("waits")
                     val warn = toneColor("warning", light, ink)
                     if (task.text("state") == "waiting" && task.optDouble("retry_at", 0.0) > 0.0 && (waits == null || waits.length() == 0)) {
                         Text(
                             "等待服务恢复，${formatCountdown(task.optDouble("retry_at"), nowSec)} 后自动重试。",
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.bodySmall.tabular,
                             color = warn
                         )
                     }
@@ -1028,7 +1031,7 @@ private fun TaskIslandCard(
                                 if (until > 0.0) add(formatCountdown(until, nowSec))
                                 if (attempts > 1) add("第 $attempts 次重试")
                             }.joinToString(" · ")
-                            Text(note, fontSize = 12.sp, color = warn)
+                            Text(note, style = MaterialTheme.typography.bodySmall.tabular, color = warn)
                         }
                     }
                 }
@@ -1038,7 +1041,7 @@ private fun TaskIslandCard(
                     val singleText = if (file.text("state") in setOf("done", "active")) {
                         listOf(file.text("name"), file.text("detail")).filter(String::isNotBlank).joinToString(" · ")
                     } else file.text("name")
-                    Text(singleText, fontSize = 12.sp, color = ink.copy(.72f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(singleText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 } else if (files.size > 1) {
                     FileGrid(id, files, controller, light)
                 }
@@ -1046,7 +1049,7 @@ private fun TaskIslandCard(
                 if (isProblem) {
                     val outcome = detail?.text("outcome").orEmpty()
                     if (outcome.isNotBlank() && files.size > 1) {
-                        Text(outcome, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ink)
+                        Text(outcome, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = ink)
                     }
                     val failedFiles = files.filter { it.text("state") == "failed" }
                     val failedPositions = failedFiles.mapNotNull { it.text("position").takeIf(String::isNotBlank) }.toSet()
@@ -1070,7 +1073,7 @@ private fun TaskIslandCard(
                                     Text(
                                         "${file.text("position").ifBlank { file.text("name") }} · ${file.text("detail")}",
                                         Modifier.weight(1f),
-                                        fontSize = 12.sp,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = issueColor
                                     )
                                     if (!file.isNull("job_id") && !isTaskActive(task)) {
@@ -1078,22 +1081,22 @@ private fun TaskIslandCard(
                                             onClick = { controller.performAction(task, "retry", file) },
                                             enabled = !pending,
                                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                                        ) { Text("重试", fontSize = 12.sp) }
+                                        ) { Text("重试", style = MaterialTheme.typography.bodySmall) }
                                     }
                                 }
                             }
                             if (failedFiles.size > 5) {
-                                Text("另有 ${failedFiles.size - 5} 个文件失败", fontSize = 12.sp, color = issueColor)
+                                Text("另有 ${failedFiles.size - 5} 个文件失败", style = MaterialTheme.typography.bodySmall, color = issueColor)
                             }
                             extraIssues.forEach { line ->
-                                Text(line, fontSize = 12.sp, color = issueColor)
+                                Text(line, style = MaterialTheme.typography.bodySmall, color = issueColor)
                             }
                         }
                     }
                 }
 
                 controller.errors[id]?.let { err ->
-                    Text(err, fontSize = 12.sp, color = toneColor("danger", light, ink))
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = toneColor("danger", light, ink))
                 }
 
                 Row(
@@ -1103,7 +1106,7 @@ private fun TaskIslandCard(
                 ) {
                     if (isProblem) {
                         TextButton(onClick = { controller.dismissTask(id) }) {
-                            Text("忽略", fontSize = 13.sp, color = ink.copy(.78f))
+                            Text("忽略", style = MaterialTheme.typography.labelMedium, color = ink.copy(.78f))
                         }
                     }
                     if (actType != null && !(actType == "cancel" && !isTaskActive(task))) {
@@ -1112,15 +1115,15 @@ private fun TaskIslandCard(
                                 onClick = { controller.performAction(task, "cancel") },
                                 enabled = !pending,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                modifier = Modifier.height(34.dp)
-                            ) { Text(stopLabel(task), fontSize = 12.sp) }
+                                modifier = Modifier.heightIn(min = 34.dp)
+                            ) { Text(stopLabel(task), style = MaterialTheme.typography.bodySmall) }
                         } else {
                             Button(
                                 onClick = { controller.performAction(task, "retry") },
                                 enabled = !pending,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                modifier = Modifier.height(34.dp)
-                            ) { Text("重试", fontSize = 12.sp) }
+                                modifier = Modifier.heightIn(min = 34.dp)
+                            ) { Text("重试", style = MaterialTheme.typography.bodySmall) }
                         }
                     }
                 }
@@ -1157,15 +1160,14 @@ private fun ImportStepsBar(task: JSONObject, light: Boolean) {
                 }
                 Text(
                     label,
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = if (state == "active") FontWeight.SemiBold else FontWeight.Normal,
-                    color = ink.copy(if (state == "active") .96f else .60f),
+                    color = if (state == "active") ink.copy(.96f) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (count.isNotEmpty()) {
-                    Text(count, fontSize = 10.sp, lineHeight = 12.sp, color = ink.copy(.55f))
+                    Text(count, style = MaterialTheme.typography.labelSmall.tabular, lineHeight = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -1189,8 +1191,10 @@ private fun FileGrid(taskId: String, files: List<JSONObject>, controller: TaskIs
                     Text(
                         if (season < 0) "其他" else "S$season",
                         Modifier.width(28.dp).padding(top = 7.dp),
+                        style = MaterialTheme.typography.labelSmall.tabular,
                         fontSize = 11.sp,
-                        color = ink.copy(.65f)
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         entries.chunked(5).forEach { row ->
@@ -1214,10 +1218,10 @@ private fun FileGrid(taskId: String, files: List<JSONObject>, controller: TaskIs
                                     Box(
                                         Modifier
                                             .weight(1f)
-                                            .height(30.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .heightIn(min = 30.dp)
+                                            .clip(RoundedCornerShape(6.dp))
                                             .background(bg)
-                                            .then(if (selected) Modifier.border(1.5.dp, ink, RoundedCornerShape(8.dp)) else Modifier)
+                                            .then(if (selected) Modifier.border(1.5.dp, ink, RoundedCornerShape(6.dp)) else Modifier)
                                             .clickable {
                                                 if (selected) controller.pickedFiles.remove(taskId)
                                                 else controller.pickedFiles[taskId] = index
@@ -1226,7 +1230,9 @@ private fun FileGrid(taskId: String, files: List<JSONObject>, controller: TaskIs
                                     ) {
                                         Text(
                                             epText.ifBlank { (index + 1).toString() },
+                                            style = MaterialTheme.typography.labelSmall.tabular,
                                             fontSize = 11.sp,
+                                            lineHeight = 14.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = fg
                                         )
@@ -1249,7 +1255,7 @@ private fun FileGrid(taskId: String, files: List<JSONObject>, controller: TaskIs
             }.joinToString(" · ")
         }
         if (summaryLine.isNotBlank()) {
-            Text(summaryLine, fontSize = 11.sp, color = ink.copy(.68f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(summaryLine, fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1259,7 +1265,7 @@ private fun IslandThumb(task: JSONObject?, size: Dp, tall: Boolean = false, ligh
     val ink = MaterialTheme.colorScheme.onSurface
     val width = size
     val height = if (tall) size * 1.5f else size
-    val shape = if (circled || !tall) CircleShape else RoundedCornerShape(9.dp)
+    val shape = if (circled || !tall) CircleShape else RoundedCornerShape(6.dp)
     val poster = task?.takeIf { it.text("kind") == "import" }?.text("poster").orEmpty()
     val icon = if (task == null) "hourglass" else kindIcon(task.text("kind"))
     Box(
