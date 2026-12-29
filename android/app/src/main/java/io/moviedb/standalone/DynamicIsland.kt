@@ -1,23 +1,20 @@
 package io.moviedb.standalone
 
 import android.net.Uri
-import androidx.activity.compose.BackHandler
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -503,7 +500,7 @@ internal fun DynamicIslandPill(
                 Modifier
                     .animateContentSize(spring(dampingRatio = .82f, stiffness = 420f))
                     .then(if (compact) Modifier.fillMaxSize() else Modifier.fillMaxHeight())
-                    .clickable(role = Role.Button) { controller.openPanel() }
+                    .pressable(role = Role.Button) { controller.openPanel() }
                     .semantics {
                         contentDescription = when {
                             live != null -> "${live.title}，${live.caption}"
@@ -651,13 +648,16 @@ internal fun DynamicIslandPill(
 internal fun DynamicIslandOverlay(
     controller: TaskIslandController,
     currentPath: String,
+    pillSize: IntSize,
+    pillInset: Dp,
     light: Boolean,
     edge: Dp,
     backdrop: GraphicsLayer?,
     open: (String) -> Unit
 ) {
-    if (!controller.expanded) return
-    BackHandler { controller.closePanel() }
+    val progress = rememberPanelProgress(controller.expanded, true, controller::closePanel)
+    val exiting by remember { derivedStateOf { progress.value > 0f } }
+    if (!controller.expanded && !exiting) return
 
     val nowSec by produceState(System.currentTimeMillis() / 1000.0, controller.tick, controller.hasWaitingCountdown()) {
         value = System.currentTimeMillis() / 1000.0
@@ -674,25 +674,14 @@ internal fun DynamicIslandOverlay(
         Modifier
             .fillMaxSize()
             .zIndex(20f)
-            .background(Color.Black.copy(if (light) .14f else .34f))
+            .drawBehind { drawRect(Color.Black.copy((if (light) .14f else .34f) * progress.value.coerceIn(0f, 1f))) }
             .clickable(remember { MutableInteractionSource() }, null) { controller.closePanel() }
     ) {
-        AnimatedVisibility(
-            visible = true,
-            enter = fadeIn(tween(150)) + scaleIn(
-                initialScale = .92f,
-                transformOrigin = TransformOrigin(0f, 0f),
-                animationSpec = spring(dampingRatio = .82f, stiffness = Spring.StiffnessMedium)
-            ) + expandVertically(expandFrom = Alignment.Top),
-            exit = fadeOut(tween(110)) + scaleOut(
-                targetScale = .94f,
-                transformOrigin = TransformOrigin(0f, 0f)
-            ) + shrinkVertically(shrinkTowards = Alignment.Top)
-        ) {
+        Box {
             BoxWithConstraints(
                 Modifier
                     .statusBarsPadding()
-                    .padding(start = edge, end = edge, top = 8.dp, bottom = 16.dp)
+                    .padding(start = edge, end = edge, top = MovieLayout.circleTop, bottom = 16.dp)
             ) {
                 val panelWidth = minOf(388.dp, maxWidth)
                 val maxPanelHeight = (maxHeight * .82f).coerceIn(240.dp, 680.dp)
@@ -705,9 +694,19 @@ internal fun DynamicIslandOverlay(
                     modifier = Modifier
                         .width(panelWidth)
                         .heightIn(max = maxPanelHeight)
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = progress.value.coerceAtLeast(1f)
+                            scaleY = scaleX
+                            alpha = (progress.value * 6f).coerceIn(0f, 1f)
+                        }
+                        .islandReveal(progress, pillSize, with(LocalDensity.current) { pillInset.toPx() })
                         .clickable(remember { MutableInteractionSource() }, null) { }
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.graphicsLayer {
+                        alpha = ((progress.value - .42f) / .58f).coerceIn(0f, 1f)
+                        translationY = (1f - alpha) * 6.dp.toPx()
+                    }.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         // 顶部标题与收起钮
                         Row(
                             Modifier.fillMaxWidth().padding(start = 4.dp),

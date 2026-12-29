@@ -7,7 +7,7 @@
 
 {% block title %} - {{ media.name }}{% endblock %}
 
-{% block html_attrs %}{% set hero_tone = media.hero_image|image_tone %}{% if hero_tone %} data-ambient style="--ambient-tone: {{ hero_tone.color }}"{% endif %}{% endblock %}
+{% block html_attrs %}{% set hero_tone = media.hero_image|image_tone %}{% if hero_tone %} data-ambient style="--ambient-tone: {{ hero_tone.color }}"{% endif %}{% if media.hero_image %} data-hero-src="{{ media.hero_image }}"{% endif %}{% endblock %}
 
 {% block main_class %}detail-main p-0{% endblock %}
 

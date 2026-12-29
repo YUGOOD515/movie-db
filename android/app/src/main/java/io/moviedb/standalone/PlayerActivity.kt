@@ -1,5 +1,6 @@
 package io.moviedb.standalone
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
@@ -26,6 +27,8 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     private var duration = 0L
     private var lastSave = 0L
     private var dragging = false
+    private var controlsShown = true
+    private var controlsMotion: ValueAnimator? = null
     private var speed = 1.0
     private var volume = 100.0
     private var paused = false
@@ -88,7 +91,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         buildControls()
         showContent(stage)
         PlayerGestures(this, surface, { position }, ::seekTo, ::message,
-            { controls(panel.visibility != View.VISIBLE) }, ::togglePause) {
+            { controls(!controlsShown) }, ::togglePause) {
             volume = it.toDouble()
             player?.setPropertyDouble("volume", volume)
         }
@@ -98,12 +101,12 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
         if (!::panel.isInitialized) return
-        val visible = panel.visibility == View.VISIBLE
+        controlsMotion?.cancel()
         stage.removeView(header)
         stage.removeView(panel)
         dragging = false
         buildControls()
-        controls(visible)
+        controls(controlsShown, animate = false)
     }
 
     private fun rotate() {
@@ -276,12 +279,24 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         } else pause.text = label
     }
 
-    private fun controls(visible: Boolean) {
+    private fun controls(visible: Boolean, animate: Boolean = true) {
         timer.removeCallbacks(hide)
         val show = visible && !isInPictureInPictureMode
-        header.visibility = if (show) View.VISIBLE else View.GONE
-        panel.visibility = header.visibility
-        placeSubtitles()
+        val target = if (show) 1f else 0f
+        val changed = show != controlsShown
+        controlsShown = show
+        if (!animate || isInPictureInPictureMode || !ValueAnimator.areAnimatorsEnabled()) {
+            controlsMotion?.cancel()
+            renderControls(target)
+        } else if (changed) {
+            controlsMotion?.cancel()
+            controlsMotion = ValueAnimator.ofFloat(panel.alpha, target).apply {
+                duration = if (show) 150L else 110L
+                interpolator = android.view.animation.DecelerateInterpolator()
+                addUpdateListener { renderControls(it.animatedValue as Float) }
+                start()
+            }
+        }
         if (show && !paused && !dragging) timer.postDelayed(hide, 3600)
         if (Build.VERSION.SDK_INT >= 30 && !isInPictureInPictureMode) {
             window.insetsController?.apply {
@@ -294,14 +309,24 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun renderControls(amount: Float) {
+        val shift = dp(8) * (1f - amount)
+        header.translationY = -shift
+        panel.translationY = shift
+        header.alpha = amount
+        panel.alpha = amount
+        header.visibility = if (amount == 0f) View.INVISIBLE else View.VISIBLE
+        panel.visibility = header.visibility
+        placeSubtitles()
+    }
+
     private fun placeSubtitles() {
         val offset = when {
-            panel.visibility != View.VISIBLE -> 100
             !landscape -> 84
             stage.height == 0 -> 80
             else -> (100 - panel.height * 100 / stage.height).coerceIn(45, 100)
         }
-        player?.setPropertyInt("sub-pos", offset)
+        player?.setPropertyInt("sub-pos", 100 - ((100 - offset) * panel.alpha).toInt())
     }
 
     private fun time(ms: Long): String {
@@ -325,6 +350,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
             paused = true
         }
         setPaused(!paused)
+        message(if (paused) "暂停" else "播放")
         controls(true)
     }
 
@@ -508,6 +534,7 @@ class PlayerActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        controlsMotion?.cancel()
         timer.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

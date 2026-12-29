@@ -13,6 +13,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +38,7 @@ private fun SectionTitle(label: String) {
 }
 
 @Composable
-internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String) -> Unit, back: () -> Unit, edit: (String) -> Unit) {
+internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String) -> Unit, back: () -> Unit, edit: (String) -> Unit, motion: TitleMotion) {
     val seasons = remember(media) { media.rows("seasons") }
     val initial = media.optJSONObject("selected_episode")
     val initialId = initial?.text("episode_id").orEmpty()
@@ -153,10 +156,20 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = LocalListBottom.current + 24.dp),
+        val from = motion.origin?.takeIf { it.image.isNotBlank() && it.image == image }
+        var heroPixels by remember { mutableIntStateOf(0) }
+        LaunchedEffect(motion) {
+            motion.entered.animateTo(1f, tween(if (from != null) 360 else 230))
+        }
+        val surface = MaterialTheme.colorScheme.background
+        LazyColumn(Modifier.fillMaxSize().graphicsLayer {
+            val p = motion.entered.value
+            alpha = if (from == null) p else ((p - .2f) / .8f).coerceIn(0f, 1f)
+            if (from == null) translationY = (1f - p) * (if (wide) 8.dp else 16.dp).toPx()
+        }.background(surface), state = scroll, contentPadding = PaddingValues(bottom = LocalListBottom.current + 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
-                Box(Modifier.fillMaxWidth().heightIn(min = hero).background(Color.Black)) {
+                Box(Modifier.fillMaxWidth().heightIn(min = hero).onSizeChanged { heroPixels = it.height }.background(Color.Black)) {
                     if (image.isEmpty()) Landscape(Modifier.matchParentSize()) else Artwork(image, Modifier.matchParentSize())
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                         0f to Color.Black.copy(.24f), .3f to Color.Transparent, 1f to Color.Black.copy(.94f))))
@@ -303,6 +316,14 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                     }
                 }
             }
+        }
+        if (from != null && heroPixels > 0 && motion.moving) {
+            Artwork(image, Modifier.expandArtwork(from.bounds, heroPixels, motion).graphicsLayer {
+                val p = motion.entered.value
+                alpha = ((1f - p) / .36f).coerceIn(0f, 1f)
+                clip = true
+                shape = RoundedCornerShape(16.dp * (1f - p))
+            })
         }
     }
 }

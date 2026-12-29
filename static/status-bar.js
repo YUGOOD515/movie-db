@@ -22,6 +22,8 @@
     const entries = new Map();
     const nodes = new Map();
     const timers = new Map();
+    const leaveTimers = new Map();
+    const isReduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
     let dock = null;
 
     const el = (tag, className = "", text = "") => {
@@ -90,10 +92,13 @@
     function render(key) {
         const spec = entries.get(key);
         const layer = ensureDock().querySelector(spec.layer === "task" ? ".is-task" : ".is-page");
+        clearTimeout(leaveTimers.get(key));
+        leaveTimers.delete(key);
         let bar = nodes.get(key);
         const fresh = !bar;
+        const animateEnter = fresh && !isReduced();
         if (fresh) {
-            bar = el("div", "status-bar is-entering");
+            bar = el("div", animateEnter ? "status-bar is-entering" : "status-bar");
             bar.dataset.statusKey = key;
             nodes.set(key, bar);
             bar.addEventListener("pointerenter", () => pause(key, true));
@@ -104,7 +109,7 @@
         if (bar.parentElement !== layer) layer.append(bar);
         bar.classList.remove("is-leaving");
         const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.statusRole : null;
-        bar.className = `status-bar${fresh ? " is-entering" : ""}${spec.tone ? ` is-${spec.tone}` : ""}`;
+        bar.className = `status-bar${animateEnter ? " is-entering" : ""}${spec.tone ? ` is-${spec.tone}` : ""}`;
         // 进度频繁刷新时沿用旧的转圈与进度条节点：转圈不重新开始，进度条宽度平滑过渡。
         const oldSpinner = spec.icon === "spinner" ? bar.querySelector(":scope > .status-bar-lead:has(.spinner-border)") : null;
         const oldTrack = typeof spec.progress === "number" ? bar.querySelector(":scope > .status-bar-progress:not(.is-indeterminate)") : null;
@@ -150,15 +155,16 @@
             track.setAttribute("aria-valuemin", "0");
             track.setAttribute("aria-valuemax", "100");
             if (spec.progress !== "indeterminate") {
-                const percent = Math.round(Math.min(Math.max(spec.progress, 0), 1) * 100);
-                track.style.setProperty("--progress", `${percent}%`);
+                const clamped = Math.min(Math.max(spec.progress, 0), 1);
+                const percent = Math.round(clamped * 100);
+                track.style.setProperty("--progress-scale", String(clamped));
                 track.setAttribute("aria-valuenow", String(percent));
             }
             bar.append(track);
         }
 
         if (focused) bar.querySelector(`[data-status-role="${focused}"]:not(:disabled)`)?.focus({ preventScroll: true });
-        if (fresh) requestAnimationFrame(() => requestAnimationFrame(() => bar.classList.remove("is-entering")));
+        if (animateEnter) requestAnimationFrame(() => requestAnimationFrame(() => bar.classList.remove("is-entering")));
     }
 
     function schedule(key) {
@@ -191,10 +197,14 @@
         timers.delete(key);
         const bar = nodes.get(key);
         if (!bar) return;
+        clearTimeout(leaveTimers.get(key));
         bar.classList.add("is-leaving");
-        const done = () => { if (!entries.has(key)) { bar.remove(); nodes.delete(key); } };
-        if (matchMedia("(prefers-reduced-motion: reduce)").matches) done();
-        else setTimeout(done, 200);
+        const done = () => {
+            leaveTimers.delete(key);
+            if (!entries.has(key)) { bar.remove(); nodes.delete(key); }
+        };
+        if (isReduced()) done();
+        else leaveTimers.set(key, setTimeout(done, 140));
     }
 
     const toneIcon = { success: "circle-check", warning: "triangle-alert", danger: "circle-alert", info: "info" };

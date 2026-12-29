@@ -37,10 +37,10 @@
     {% if rank %}
     <article class="ranked-feature">
         <span class="ranked-number" aria-hidden="true">{{ rank }}</span>
-        <div class="ranked-feature-card squircle-card ratio ratio-16x9 overflow-hidden bg-body-tertiary shadow-sm position-relative">
+        <div class="ranked-feature-card squircle-card ratio ratio-16x9 overflow-hidden bg-body-tertiary shadow-sm position-relative"{% if item.backdrop %} data-transition-src="{{ item.backdrop }}"{% endif %}>
             <div class="ranked-feature-visual"{{ tone_attrs(item.backdrop) }}>
                 {% if item.backdrop %}
-                    <img class="media-cover" src="{{ url_for('static', filename=item.backdrop|card_image) }}" alt="{{ item.title }}背景图" width="960" height="540" data-media-image>
+                    <img class="media-cover" src="{{ url_for('static', filename=item.backdrop|card_image) }}" data-transition-src="{{ item.backdrop }}" alt="{{ item.title }}背景图" width="960" height="540" data-media-image>
                 {% endif %}
                 {{ image_fallback(item.backdrop) }}
                 <span class="ranked-feature-overlay position-absolute top-0 start-0 w-100 h-100" aria-hidden="true"></span>
@@ -62,7 +62,7 @@
         <div class="continue-frame squircle-card ratio ratio-16x9 overflow-hidden bg-body-tertiary shadow-sm position-relative">
             <div class="continue-visual"{{ tone_attrs(item.backdrop) }}>
             {% if item.backdrop %}
-                <img class="media-cover" src="{{ url_for('static', filename=item.backdrop|card_image) }}" alt="{{ item.title }}背景图" width="960" height="540" data-media-image>
+                <img class="media-cover" src="{{ url_for('static', filename=item.backdrop|card_image) }}" data-transition-src="{{ item.backdrop }}" alt="{{ item.title }}背景图" width="960" height="540" data-media-image>
             {% endif %}
             {{ image_fallback(item.backdrop) }}
             <a class="continue-detail-link position-absolute top-0 start-0 w-100 h-100" href="{{ item.detail_url }}" aria-label="查看{{ item.title }}详情"></a>

@@ -30,17 +30,26 @@
                     const handoff = JSON.parse(sessionStorage.getItem("media-vt") || "null");
                     sessionStorage.removeItem("media-vt");
                     if (handoff && handoff.path === location.pathname && Date.now() - handoff.at < 8000) {
-                        document.documentElement.dataset.vtFrom = handoff.from;
-                        const clear = () => delete document.documentElement.dataset.vtFrom;
+                        const isLandscape = handoff.from === "hero" || handoff.from === "continue" || handoff.from === "ranked";
+                        const heroSrc = document.documentElement.dataset.heroSrc || "";
+                        const sameSource = isLandscape && Boolean(handoff.src && heroSrc && handoff.src === heroSrc);
+                        document.documentElement.dataset.vtFrom = sameSource ? handoff.from : "poster";
+                        // pywebview 在新页面首帧之后才连接，转场节奏沿用来源页面的窗口类型。
+                        if (handoff.desktop) document.documentElement.dataset.vtDesktop = "";
+                        const clear = () => {
+                            delete document.documentElement.dataset.vtFrom;
+                            delete document.documentElement.dataset.vtDesktop;
+                        };
                         addEventListener("pagereveal", (event) => {
                             event.viewTransition ? event.viewTransition.finished.then(clear, clear) : clear();
                         }, { once: true });
                     }
                 } catch {}
-                // 入场动画：先隐藏待动画的列表，effects.js 加载失败时 3 秒后恢复显示。
-                if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+                // 入场动画：首访才隐藏待动画的区块；前进/后退返回或减少动态效果时保持静止。
+                const navEntry = performance.getEntriesByType?.("navigation")?.[0];
+                if (navEntry?.type !== "back_forward" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
                     document.documentElement.classList.add("motion-reveal");
-                    setTimeout(() => window.MediaEffects || document.documentElement.classList.remove("motion-reveal"), 3000);
+                    setTimeout(() => window.MediaEffects || document.documentElement.classList.remove("motion-reveal"), 1200);
                 }
                 {% endif %}
             })();

@@ -190,16 +190,18 @@ internal fun Confirm(title: String, message: String, cancel: () -> Unit, confirm
 
 @Composable
 internal fun ManagementColumns(
-    split: Boolean, showList: Boolean, sidebar: @Composable () -> Unit, detail: @Composable () -> Unit
+    split: Boolean, showList: Boolean, page: Any, sidebar: @Composable () -> Unit, detail: @Composable () -> Unit
 ) {
     if (!split) {
-        if (showList) sidebar() else detail()
+        Box(Modifier.fillMaxSize().paneEntrance(showList to page, false)) {
+            if (showList) sidebar() else detail()
+        }
         return
     }
     Row(Modifier.fillMaxSize()) {
         Box(Modifier.width(MovieLayout.sidebar)) { sidebar() }
         VerticalDivider(color = MaterialTheme.colorScheme.onSurface.copy(.08f))
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).paneEntrance(page, true)) {
             CompositionLocalProvider(LocalIslandSlot provides IslandSlot.None, content = detail)
         }
     }
@@ -236,7 +238,7 @@ private fun Preferences(page: JSONObject, actions: Actions, themeMode: String, o
     val sections = remember(page) { listOf(appearance) + page.rows("sections") }
     val active = section.ifEmpty { if (wide) sections.first().text("id") else "" }
     val selected = sections.find { it.text("id") == active }
-    ManagementColumns(wide, selected == null, sidebar = {
+    ManagementColumns(wide, selected == null, active, sidebar = {
         Pane("设置") {
             items(sections) { group ->
                 val id = group.text("id")

@@ -6,7 +6,7 @@
         return;
     }
 
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const embla = window.EmblaCarousel(viewport, { loop: true, duration: 28 }, [window.EmblaCarouselFade()]);
     const slides = embla.slideNodes();
     const dots = [...hero.querySelectorAll("[data-hero-dot]")];
@@ -47,14 +47,15 @@
     // 自动播放：当前圆点的进度动画就是计时器，播完翻到下一张。
     // 悬停时 CSS 暂停动画（见 style.css），移开后从原位置继续，进度条与翻页始终同步。
     function restartProgress() {
-        if (reduceMotion) return;  // 减少动态效果时不自动播放
         hero.classList.remove("is-playing");
+        if (reduceMotion.matches) return;
         void hero.offsetWidth;  // 让进度动画从头开始
         hero.classList.add("is-playing");
     }
     hero.addEventListener("animationend", (event) => {
-        if (event.animationName === "hero-progress" && event.target.closest(".home-hero-dot.is-selected")) embla.scrollNext();
+        if (!reduceMotion.matches && event.animationName === "hero-progress" && event.target.closest(".home-hero-dot.is-selected")) embla.scrollNext();
     });
+    reduceMotion.addEventListener?.("change", restartProgress);
     embla.on("select", select);
     embla.on("select", restartProgress);
     embla.on("settle", () => slides.forEach((slide) => slide.classList.remove("is-leaving")));

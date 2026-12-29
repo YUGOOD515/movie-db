@@ -172,7 +172,8 @@
             backdropStage.querySelectorAll(".detail-backdrop--to-left, .detail-backdrop--to-right").forEach((el) => el.remove());
 
             const nextImg = document.createElement("img");
-            nextImg.className = `detail-backdrop detail-backdrop--${direction}`;
+            const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            nextImg.className = reducedMotion ? "detail-backdrop detail-backdrop--active" : `detail-backdrop detail-backdrop--${direction}`;
             nextImg.src = backdropUrl;
             nextImg.alt = "";
             nextImg.width = 1920;
@@ -182,6 +183,13 @@
 
             backdropStage.appendChild(nextImg);
             window.bindMediaFallback?.(backdropStage);
+
+            if (reducedMotion) {
+                if (currentActiveImg && currentActiveImg.parentNode === backdropStage) {
+                    currentActiveImg.remove();
+                }
+                return;
+            }
 
             // Force reflow
             void nextImg.offsetWidth;

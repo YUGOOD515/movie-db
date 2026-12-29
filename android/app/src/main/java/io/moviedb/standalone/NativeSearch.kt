@@ -1,14 +1,7 @@
 package io.moviedb.standalone
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -36,20 +29,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 @Composable
 internal fun GlobalSearchOverlay(
     visible: Boolean,
+    wide: Boolean,
     light: Boolean,
     backdrop: GraphicsLayer?,
     open: (String) -> Unit,
     close: () -> Unit
 ) {
-    if (!visible) return
-    BackHandler { close() }
+    val progress = rememberPanelProgress(visible, false, close)
+    val exiting by remember { derivedStateOf { progress.value > 0f } }
+    if (!visible && !exiting) return
 
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
@@ -70,8 +65,12 @@ internal fun GlobalSearchOverlay(
         }
     }
 
-    LaunchedEffect(Unit) {
-        delay(80)
+    LaunchedEffect(visible) {
+        if (!visible) {
+            keyboard?.hide()
+            return@LaunchedEffect
+        }
+        snapshotFlow { progress.value }.first { it >= .5f }
         runCatching {
             focus.requestFocus()
             keyboard?.show()
@@ -96,22 +95,23 @@ internal fun GlobalSearchOverlay(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(if (light) .14f else .42f))
+            .drawBehind { drawRect(Color.Black.copy((if (light) .14f else .42f) * progress.value)) }
             .clickable(remember { MutableInteractionSource() }, null) {
                 keyboard?.hide()
                 close()
             },
         contentAlignment = Alignment.TopCenter
     ) {
-        AnimatedVisibility(
-            visible = true,
-            enter = fadeIn(tween(140)) + scaleIn(
-                initialScale = .95f,
-                transformOrigin = TransformOrigin(.5f, .08f),
-                animationSpec = spring(dampingRatio = .82f, stiffness = Spring.StiffnessMedium)
-            ),
-            exit = fadeOut(tween(100)) + scaleOut(targetScale = .96f)
-        ) {
+        Box(Modifier.graphicsLayer {
+            val p = progress.value
+            alpha = p
+            if (wide) translationY = (1f - p) * 8.dp.toPx()
+            else {
+                transformOrigin = TransformOrigin(.88f, .04f)
+                scaleX = .88f + .12f * p
+                scaleY = scaleX
+            }
+        }) {
             BoxWithConstraints(
                 Modifier
                     .statusBarsPadding()

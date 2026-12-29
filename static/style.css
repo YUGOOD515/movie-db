@@ -165,6 +165,22 @@ select {
     }
 }
 
+/* 切换浅色 / 深色主题时瞬切，避免全页元素异步渐变发糊。 */
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+    transition: none !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .media-primary-action:active:not(:disabled),
+    .chip-btn:active:not(:disabled),
+    .icon-btn:active:not(:disabled),
+    .task-orb:active:not(:disabled) {
+        transform: scale(0.97);
+    }
+}
+
 /* ==========================================================================
    Buttons & chips
    ========================================================================== */
@@ -208,7 +224,7 @@ select {
     white-space: nowrap;
     border-radius: var(--radius-pill);
     corner-shape: round;
-    transition: all 0.15s var(--ease-out);
+    transition: background-color 0.14s var(--ease-out), border-color 0.14s var(--ease-out), color 0.14s var(--ease-out), box-shadow 0.14s var(--ease-out), transform 0.12s var(--ease-out);
 }
 
 .chip-btn.active {
@@ -233,7 +249,7 @@ select {
     --bs-btn-active-border-color: transparent;
     border-radius: var(--radius-pill);
     corner-shape: round;
-    transition: all 0.15s var(--ease-out);
+    transition: background-color 0.14s var(--ease-out), color 0.14s var(--ease-out), box-shadow 0.14s var(--ease-out), transform 0.12s var(--ease-out);
 }
 
 .btn-check:checked + .genre-pill-btn,
@@ -266,7 +282,7 @@ select {
     --bs-btn-active-border-color: transparent;
     border-radius: var(--radius-pill);
     corner-shape: round;
-    transition: all 0.15s var(--ease-out);
+    transition: background-color 0.14s var(--ease-out), color 0.14s var(--ease-out), box-shadow 0.14s var(--ease-out);
 }
 
 .segmented-control .btn-check:checked + .btn,
@@ -878,13 +894,15 @@ select {
 .poster-frame,
 .genre-card,
 .collection-card {
-    transition: transform 0.18s ease, box-shadow 0.18s ease;
+    transition: transform 0.16s var(--ease-out), box-shadow 0.16s ease;
 }
 
-.poster-link:hover .poster-frame,
-.genre-card:hover,
-.collection-card:hover {
-    transform: translateY(-2px);
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+    .poster-link:hover .poster-frame:not([data-tilt-bound]),
+    .genre-card:hover,
+    .collection-card:hover {
+        transform: translateY(-2px);
+    }
 }
 
 .poster-link:focus-visible,
@@ -1940,8 +1958,10 @@ a.detail-rating-item:focus-visible .detail-rating-score {
     border-top: 1px solid var(--media-card-border);
 }
 
-.discovery-item:hover {
-    background-color: rgba(var(--bs-emphasis-color-rgb), 0.03);
+@media (hover: hover) and (pointer: fine) {
+    .discovery-item:hover {
+        background-color: rgba(var(--bs-emphasis-color-rgb), 0.03);
+    }
 }
 
 .discovery-item.is-busy {
@@ -2373,7 +2393,7 @@ a.detail-rating-item:focus-visible .detail-rating-score {
     backdrop-filter: blur(16px) saturate(1.4);
     font-size: 0.875rem;
     pointer-events: auto;
-    transition: opacity 0.2s var(--ease-out), transform 0.2s var(--ease-out);
+    transition: opacity 0.18s var(--ease-out), transform 0.18s var(--ease-out);
 }
 
 /* 没有右侧按钮时，右边距与左边一致。 */
@@ -2384,11 +2404,13 @@ a.detail-rating-item:focus-visible .detail-rating-score {
 .status-bar.is-entering,
 .status-bar.is-leaving {
     opacity: 0;
-    transform: translateY(0.5rem);
+    transform: translateY(0.375rem);
 }
 
 .status-bar.is-leaving {
     pointer-events: none;
+    transition-duration: 0.13s;
+    transition-timing-function: ease-out;
 }
 
 .status-bar-lead {
@@ -2475,9 +2497,11 @@ a.detail-rating-item:focus-visible .detail-rating-score {
     padding: 0;
 }
 
-.status-bar-close:hover {
-    color: var(--bs-emphasis-color);
-    background-color: var(--bs-tertiary-bg);
+@media (hover: hover) and (pointer: fine) {
+    .status-bar-close:hover {
+        color: var(--bs-emphasis-color);
+        background-color: var(--bs-tertiary-bg);
+    }
 }
 
 .status-bar-progress {
@@ -2486,16 +2510,18 @@ a.detail-rating-item:focus-visible .detail-rating-score {
     bottom: 0;
     left: 0;
     height: 2px;
+    overflow: hidden;
     opacity: 0.7;
 }
 
 .status-bar-progress:not(.is-indeterminate)::before {
     content: "";
     position: absolute;
-    inset: 0 auto 0 0;
-    width: var(--progress, 0%);
+    inset: 0;
     background-color: var(--media-accent);
-    transition: width 0.35s var(--ease-out);
+    transform: scaleX(var(--progress-scale, 0));
+    transform-origin: left center;
+    transition: transform 0.28s var(--ease-out);
 }
 
 .status-bar-progress.is-indeterminate {
@@ -2549,6 +2575,8 @@ body.has-status-dock {
     backdrop-filter: blur(16px) saturate(1.4);
     color: var(--bs-body-color);
     text-align: left;
+    contain: layout style;
+    transition: transform 0.12s var(--ease-out);
 }
 
 .task-orb:focus-visible,
@@ -2642,14 +2670,14 @@ body.has-status-dock {
     line-height: 1.25;
     white-space: nowrap;
     opacity: 0;
-    transition: max-width 0.5s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease, padding 0.5s cubic-bezier(0.32, 0.72, 0, 1);
+    transition: max-width 0.2s ease-out, opacity 0.14s ease, padding 0.2s ease-out;
 }
 
 .task-orb.is-live .orb-live {
     max-width: min(15rem, calc(100vw - 11rem));
     padding: 0 0.875rem 0 0.375rem;
     opacity: 1;
-    transition-delay: 0s, 0.12s, 0s;
+    transition: max-width 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.16s ease 0.08s, padding 0.32s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .task-orb[data-moment="success"] .island-caption { color: var(--bs-success-text-emphasis); }
@@ -2804,8 +2832,10 @@ body.has-status-dock {
     border-radius: calc(var(--card-radius) - 1px);
 }
 
-.island-card-head:hover {
-    background: rgba(var(--bs-emphasis-color-rgb), 0.04);
+@media (hover: hover) and (pointer: fine) {
+    .island-card-head:hover {
+        background: rgba(var(--bs-emphasis-color-rgb), 0.04);
+    }
 }
 
 /* 左侧海报：与卡片同心的 G2 圆角；非关联任务换成同尺寸的图标块 */
@@ -2907,15 +2937,17 @@ body.has-status-dock {
 .island-step-bar::before {
     content: "";
     display: block;
-    width: var(--part, 0%);
+    width: 100%;
     height: 100%;
     border-radius: inherit;
     corner-shape: inherit;
     background: var(--media-accent);
-    transition: width 0.4s var(--ease-out);
+    transform: scaleX(var(--part-scale, 0));
+    transform-origin: left center;
+    transition: transform 0.28s var(--ease-out);
 }
 
-.island-step[data-state="done"] .island-step-bar::before { width: 100%; }
+.island-step[data-state="done"] .island-step-bar::before { transform: scaleX(1); }
 .island-step[data-state="active"] { color: var(--bs-body-color); font-weight: 500; }
 
 .island-step-label {
@@ -3099,15 +3131,21 @@ body.has-status-dock {
 .task-progress::before {
     content: "";
     display: block;
-    width: var(--progress, 25%);
+    width: 100%;
     height: 100%;
     border-radius: inherit;
     corner-shape: inherit;
     background: var(--media-accent);
-    transition: width 0.4s var(--ease-out);
+    transform: scaleX(var(--progress-scale, 0.25));
+    transform-origin: left center;
+    transition: transform 0.28s var(--ease-out);
 }
 
-.task-progress.is-indeterminate::before { animation: task-pulse 1.6s ease-in-out infinite alternate; }
+.task-progress.is-indeterminate::before {
+    width: 25%;
+    transform: none;
+    animation: task-pulse 1.6s ease-in-out infinite alternate;
+}
 @keyframes task-pulse { to { opacity: 0.15; transform: translateX(200%); } }
 
 .task-countdown {
@@ -4361,14 +4399,15 @@ tr.has-issue .target-btn {
     box-shadow: var(--toast-shadow);
     opacity: 0;
     visibility: hidden;
-    transform: translateY(-0.5rem);
-    transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
+    transform: translateY(-0.375rem);
+    transition: opacity 0.14s ease-out, transform 0.14s ease-out, visibility 0.14s ease-out;
 }
 
 .save-toast--show {
     opacity: 1;
     visibility: visible;
     transform: translateY(0);
+    transition: opacity 0.18s var(--ease-out), transform 0.18s var(--ease-out), visibility 0s linear;
 }
 
 .save-toast {
@@ -4761,15 +4800,16 @@ html[data-ambient] {
     opacity: 0;
 }
 
-/* Scroll reveal (Motion): hidden only while effects.js is expected to run. */
+/* Scroll reveal (Motion): hidden only while effects.js is expected to run;
+   only the leading 6 cards animate so remaining cards are never hidden. */
 .motion-reveal .library-section:not(.is-revealed) > header,
-.motion-reveal .library-section:not(.is-revealed) .media-rail-item {
+.motion-reveal .library-section:not(.is-revealed) .media-rail-item:nth-child(-n+6) {
     opacity: 0;
 }
 
 /* Poster tilt (vanilla-tilt): JS drives transform, CSS keeps the tone glow. */
 .poster-frame[data-tilt-bound] {
-    transition: box-shadow 0.25s ease;
+    transition: box-shadow 0.2s ease;
     transform-style: preserve-3d;
 }
 
@@ -4778,36 +4818,50 @@ html[data-ambient] {
     corner-shape: squircle;
 }
 
-.poster-link:hover .poster-frame[data-tilt-bound] {
-    box-shadow:
-        0 18px 40px color-mix(in oklab, var(--tone, #000) 55%, transparent),
-        var(--media-card-shadow) !important;
+@media (hover: hover) and (pointer: fine) {
+    .poster-link:hover .poster-frame[data-tilt-bound] {
+        box-shadow:
+            0 18px 40px color-mix(in oklab, var(--tone, #000) 55%, transparent),
+            var(--media-card-shadow) !important;
+    }
 }
 
-/* Shared-element page transition: card artwork → detail backdrop, logo → logo. */
+/* Shared-element page transition:
+   - 同源横图（hero / continue / ranked）：连续扩展至详情背景图
+   - 普通竖海报（poster）：详情页短位移 + 淡入，避免竖图硬拉伸为宽背景 */
 @media (prefers-reduced-motion: no-preference) {
     @view-transition {
         navigation: auto;
     }
 }
 
-/* Names are applied only while arriving from a card (data-vt-from, set in
-   layout.html), so leaving the detail page uses the plain cross-fade. */
-html[data-vt-from] .detail-hero-media {
+/* Names are applied only while arriving from same-source landscape artwork,
+   so leaving the detail page uses a plain cross-fade. */
+html:is([data-vt-from="hero"], [data-vt-from="continue"], [data-vt-from="ranked"]) .detail-hero-media {
     view-transition-name: media-hero;
 }
 
-html[data-vt-from] .detail-content {
+html:is([data-vt-from="hero"], [data-vt-from="continue"], [data-vt-from="ranked"]) .detail-content {
     view-transition-name: media-content;
 }
 
-html[data-vt-from] .detail-logo {
+html:is([data-vt-from="hero"], [data-vt-from="continue"], [data-vt-from="ranked"]) .detail-logo {
     view-transition-name: media-logo;
+}
+
+html[data-vt-from="poster"] .detail-page {
+    view-transition-name: media-detail;
+}
+
+html[data-vt-desktop] {
+    --detail-hero-duration: 0.32s;
+    --detail-content-duration: 0.18s;
+    --detail-content-delay: 0.1s;
 }
 
 ::view-transition-group(media-hero),
 ::view-transition-group(media-logo) {
-    animation-duration: 0.55s;
+    animation-duration: var(--detail-hero-duration, 0.42s);
     animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -4831,9 +4885,9 @@ html[data-vt-from] .detail-logo {
     overflow: clip;
 }
 
-html[data-vt-from="card"]::view-transition-image-pair(media-hero) {
+html[data-vt-from="continue"]::view-transition-image-pair(media-hero) {
     corner-shape: squircle;
-    animation: media-hero-corners 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: media-hero-corners var(--detail-hero-duration, 0.42s) cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* The ranked card snapshot carries its own rounded frame and outer shadow.
@@ -4843,7 +4897,7 @@ html[data-vt-from="ranked"]::view-transition-image-pair(media-hero) {
 }
 
 ::view-transition-old(media-meta) {
-    animation: media-fade-out 0.16s ease-out both;
+    animation: media-fade-out 0.14s ease-out both;
 }
 
 @keyframes media-hero-corners {
@@ -4855,19 +4909,41 @@ html[data-vt-from="ranked"]::view-transition-image-pair(media-hero) {
    Fade the source away as well, so it cannot show through the target's mask. */
 ::view-transition-old(media-hero),
 ::view-transition-old(media-logo) {
-    animation: media-fade-out 0.55s var(--ease-out) both;
+    animation: media-fade-out var(--detail-hero-duration, 0.42s) var(--ease-out) both;
     mix-blend-mode: normal;
 }
 
 ::view-transition-new(media-hero),
 ::view-transition-new(media-logo) {
-    animation: media-fade-in 0.55s var(--ease-out) both;
+    animation: media-fade-in var(--detail-hero-duration, 0.42s) var(--ease-out) both;
     mix-blend-mode: normal;
 }
 
 /* Let the backdrop lead; text fades in without moving another large snapshot. */
 ::view-transition-new(media-content) {
-    animation: media-fade-in 0.24s ease-out 0.28s both;
+    animation: media-fade-in var(--detail-content-duration, 0.22s) ease-out var(--detail-content-delay, 0.18s) both;
+}
+
+/* 普通竖海报进详情（或横图源路径与详情主图不一致时的降级）：短位移 + 淡入，不做竖图拉伸。 */
+html[data-vt-from="poster"]::view-transition-old(root),
+html[data-vt-from="poster"]::view-transition-old(media-hero),
+html[data-vt-from="poster"]::view-transition-old(media-logo) {
+    animation: media-fade-out 0.14s ease-out both;
+}
+
+::view-transition-new(media-detail) {
+    animation: media-detail-in var(--detail-content-duration, 0.24s) var(--ease-out) both;
+}
+
+@keyframes media-detail-in {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
 }
 
 @keyframes media-fade-in {
@@ -4881,16 +4957,17 @@ html[data-vt-from="ranked"]::view-transition-image-pair(media-hero) {
 }
 
 /* ==========================================================================
-   Modals：统一居中淡入并轻微放大（替代 Bootstrap 默认的自上滑入）
+   Modals：统一居中淡入并轻微放大（替代 Bootstrap 默认的自上滑入），退出比进入更利落
    ========================================================================== */
 
 .modal.fade .modal-dialog {
-    transform: scale(0.96);
-    transition: transform 0.24s var(--ease-out);
+    transform: translateY(4px) scale(0.97);
+    transition: transform 0.14s ease-out;
 }
 
 .modal.show .modal-dialog {
     transform: none;
+    transition: transform 0.2s var(--ease-out);
 }
 
 .modal.modal-static .modal-dialog {
@@ -4898,7 +4975,7 @@ html[data-vt-from="ranked"]::view-transition-image-pair(media-hero) {
 }
 
 .modal-backdrop.fade {
-    transition: opacity 0.2s ease;
+    transition: opacity 0.16s ease;
 }
 
 /* 选择作品：固定高度，搜索结果加载时弹窗不会上下跳动。 */
@@ -6691,13 +6768,13 @@ html[data-vt-from="ranked"]::view-transition-image-pair(media-hero) {
 .onboard-dialog[open] {
     display: flex;
     flex-direction: column;
-    animation: onboard-dialog-in 0.32s var(--ease-out) both;
+    animation: onboard-dialog-in 0.22s var(--ease-out) both;
 }
 
 .onboard-dialog::backdrop {
     background: rgba(0, 0, 0, 0.5);
     backdrop-filter: blur(6px);
-    animation: onboard-fade-in 0.32s ease both;
+    animation: onboard-fade-in 0.18s ease both;
 }
 
 @keyframes onboard-dialog-in {

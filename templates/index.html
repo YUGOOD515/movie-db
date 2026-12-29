@@ -50,7 +50,7 @@
                 {% for item in items %}
                     {% set tone = item.backdrop|image_tone %}
                     <article class="home-hero-slide{% if loop.first %} is-selected{% endif %}" aria-roledescription="slide" aria-label="{{ loop.index }} / {{ loop.length }}：{{ item.title }}"{% if tone %} data-tone="{{ tone.color }}"{% endif %}>
-                        <div class="home-hero-media"{{ tone_attrs(item.backdrop) }}>
+                        <div class="home-hero-media"{{ tone_attrs(item.backdrop) }}{% if item.backdrop %} data-transition-src="{{ item.backdrop }}"{% endif %}>
                             <img class="home-hero-backdrop media-cover" src="{{ url_for('static', filename=item.backdrop) }}" alt="" width="1920" height="1080"{% if loop.first %} fetchpriority="high"{% else %} loading="lazy"{% endif %} data-media-image>
                             <span class="home-hero-scrim" aria-hidden="true"></span>
                         </div>

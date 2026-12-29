@@ -1,7 +1,9 @@
 package io.moviedb.standalone
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -21,6 +23,8 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -42,12 +46,17 @@ private fun isLibrary(path: String) = path.startsWith("/collection/") || path.st
 private class Navigation(start: String) {
     var current by mutableStateOf(start)
     private val history = mutableListOf<String>()
-    fun open(path: String) {
+    val previous get() = history.lastOrNull() ?: HOME
+    var artwork: ArtworkOrigin? = null
+        private set
+    fun open(path: String, origin: ArtworkOrigin? = null) {
         if (path == current) return
+        artwork = origin
         if (isTab(path) || path == SETUP) history.clear() else history.add(current)
         current = path
     }
     fun back() {
+        artwork = null
         current = history.removeLastOrNull() ?: HOME
     }
 }
@@ -67,6 +76,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
     var refreshing by remember { mutableIntStateOf(0) }
     var themeMode by remember { mutableStateOf("system") }
     var themeLoaded by remember { mutableStateOf(false) }
+    var pillSize by remember { mutableStateOf(IntSize.Zero) }
     var searchOpen by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     val libraryState = rememberSaveableStateHolder()
@@ -164,7 +174,8 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
         }
     }
 
-    BackHandler(enabled = path != HOME && !island.expanded && !searchOpen) { pages.back() }
+    val back = rememberBackProgress(path != HOME && !island.expanded && !searchOpen, pages::back)
+    val title = remember(path) { if (path.startsWith("/title/")) TitleMotion(pages.artwork) else null }
 
     MovieTheme(light) {
         val background = MaterialTheme.colorScheme.background
@@ -252,10 +263,14 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                     // Unplaced children are neither drawn nor touch targets on the other tabs.
                     val library = home
                     if (ready && library != null && !library.optBoolean("empty_library") && !error) {
-                        Box(Modifier.layout { measurable, constraints ->
+                        val homeInput = if (path == HOME) Modifier else Modifier.clearAndSetSemantics {}
+                        Box(homeInput.layout { measurable, constraints ->
                             val child = measurable.measure(constraints)
                             layout(child.width, child.height) {
-                                if (pages.current == HOME) child.placeRelative(0, 0)
+                                if (pages.current == HOME ||
+                                    (pages.previous == HOME && (back.value > 0f || title?.moving == true))) {
+                                    child.placeRelative(0, 0)
+                                }
                             }
                         }) {
                             LibraryHome(
@@ -264,15 +279,25 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                                 width = contentWidth,
                                 height = contentHeight,
                                 bottom = bottom,
-                                autoPlay = foreground && path == HOME && !island.expanded && !searchOpen && !playing,
+                                autoPlay = motionEnabled() && foreground && path == HOME && !island.expanded && !searchOpen && !playing,
                                 service = service,
                                 open = open,
                                 play = play,
+                                openArtwork = pages::open,
                                 onSearch = openSearch,
                                 onRefresh = { refreshing++ },
                                 onOpenIsland = { island.openPanel() }
                             )
                         }
+                    }
+                    val screen = Modifier.fillMaxSize().graphicsLayer {
+                        val p = back.value
+                        scaleX = 1f - p * (if (wide) .035f else .07f)
+                        scaleY = scaleX
+                        // Keep type legible over the previous screen during a partial back swipe.
+                        shadowElevation = 14.dp.toPx() * p
+                        clip = p > 0f
+                        if (clip) shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp * p)
                     }
                     if (path == HOME) {
                         when {
@@ -283,29 +308,34 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                             }
                             else -> Unit
                         }
-                    } else if (path.startsWith("/title/")) {
+                    } else if (title != null) {
                         // Reopening a title must resolve the latest watched episode, not a stale selection.
-                        key(path) {
-                            var editing by remember { mutableStateOf<JSONObject?>(null) }
-                            var artworkRevision by remember { mutableIntStateOf(0) }
-                            val detailScope = rememberCoroutineScope()
-                            val actions = remember {
-                                Actions(service, detailScope, open, pages::back, toast) { artworkRevision++ }
-                            }
-                            LibraryPage(path, host.playbackRevision.intValue + artworkRevision, open, pages::back, play, toast) { id ->
-                                actions.run {
-                                    val entries = withContext(Dispatchers.IO) {
-                                        JSONObject(nativeCall("management", "/media", id).toString()).rows("media_items")
-                                    }
-                                    editing = entries.first { it.text("media_id") == id }
+                        // Prevent taps reaching the retained homepage between detail controls.
+                        Box(screen.pointerInput(Unit) {}) {
+                            key(path) {
+                                var editing by remember { mutableStateOf<JSONObject?>(null) }
+                                var artworkRevision by remember { mutableIntStateOf(0) }
+                                val detailScope = rememberCoroutineScope()
+                                val actions = remember {
+                                    Actions(service, detailScope, open, pages::back, toast) { artworkRevision++ }
                                 }
+                                LibraryPage(path, host.playbackRevision.intValue + artworkRevision, open, pages::back, play, toast, title) { id ->
+                                    actions.run {
+                                        val entries = withContext(Dispatchers.IO) {
+                                            JSONObject(nativeCall("management", "/media", id).toString()).rows("media_items")
+                                        }
+                                        editing = entries.first { it.text("media_id") == id }
+                                    }
+                                }
+                                editing?.let { ArtworkDialog(it, actions, host, fromDetail = true) { editing = null } }
                             }
-                            editing?.let { ArtworkDialog(it, actions, host, fromDetail = true) { editing = null } }
                         }
-                    } else Box(Modifier.fillMaxSize().padding(top = top, bottom = if (insetForKeyboard) systemBottom else 0.dp)) {
+                    } else Box(screen.background(background).padding(top = top, bottom = if (insetForKeyboard) systemBottom else 0.dp)) {
                         libraryState.SaveableStateProvider(path) {
                             if (isLibrary(path)) {
-                                LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast)
+                                Box(if (isTab(path)) Modifier else Modifier.paneEntrance(path, false)) {
+                                    LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast)
+                                }
                             } else {
                                 Management(
                                     path = path,
@@ -355,7 +385,12 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 }
 
                 // Top-left frosted Dynamic Island pill
-                if (ready && !island.expanded && !searchOpen) {
+                AnimatedVisibility(
+                    visible = ready && !island.expanded && !searchOpen,
+                    modifier = Modifier.align(Alignment.TopStart),
+                    enter = fadeIn(tween(90, delayMillis = 90)),
+                    exit = fadeOut(tween(70))
+                ) {
                     val pillStart = if (isPrimaryTab) edge else edge + MovieLayout.islandSlot
                     DynamicIslandPill(
                         controller = island,
@@ -364,9 +399,9 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                         light = light,
                         backdrop = layer,
                         modifier = Modifier
-                            .align(Alignment.TopStart)
                             .statusBarsPadding()
                             .padding(start = pillStart, top = MovieLayout.circleTop)
+                            .onSizeChanged { pillSize = it }
                     )
                 }
 
@@ -374,6 +409,8 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 DynamicIslandOverlay(
                     controller = island,
                     currentPath = path,
+                    pillSize = pillSize,
+                    pillInset = if (isPrimaryTab) 0.dp else MovieLayout.islandSlot,
                     light = light,
                     edge = edge,
                     backdrop = layer,
@@ -383,6 +420,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 // In-place global search overlay
                 GlobalSearchOverlay(
                     visible = searchOpen,
+                    wide = wide,
                     light = light,
                     backdrop = layer,
                     open = open,

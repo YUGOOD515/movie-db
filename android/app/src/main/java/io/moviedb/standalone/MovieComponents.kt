@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 internal fun CircleAction(icon: String, label: String, overImage: Boolean = false, onClick: () -> Unit) {
     val ink = if (overImage) Color.White else MaterialTheme.colorScheme.onSurface
     val fill = if (overImage) Color.Black.copy(.48f) else ink.copy(.08f)
-    Box(Modifier.size(MovieLayout.touch).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
+    Box(Modifier.size(MovieLayout.touch).clip(CircleShape).pressable(role = Role.Button, onClick = onClick)
         .semantics { contentDescription = label }, Alignment.Center) {
         Box(Modifier.size(MovieLayout.circle).background(fill, CircleShape)
             .border(.7.dp, ink.copy(.12f), CircleShape), Alignment.Center) {
@@ -126,7 +126,7 @@ internal fun MovieFilter(selected: Boolean, label: String, dropdown: Boolean = f
 internal fun PosterCard(poster: String, title: String, facts: String, modifier: Modifier = Modifier,
                         rating: String = "", open: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
-    Column(modifier.clickable(onClick = open)) {
+    Column(modifier.pressable(onClick = open)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(MaterialTheme.shapes.small)
             .background(MaterialTheme.colorScheme.surfaceContainer), Alignment.Center) {
             Glyph("film", ink.copy(.35f))

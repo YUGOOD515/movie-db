@@ -21,7 +21,7 @@ internal fun JSONObject.strings(key: String): List<String> = optJSONArray(key)?.
 
 @Composable
 internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, back: () -> Unit,
-                         play: (String) -> Unit, toast: (String) -> Unit, edit: (String) -> Unit = {}) {
+                         play: (String) -> Unit, toast: (String) -> Unit, motion: TitleMotion? = null, edit: (String) -> Unit = {}) {
     var filters by rememberSaveable { mutableStateOf("") }
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -41,9 +41,11 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
     val detail = path.startsWith("/title/")
     Box(Modifier.fillMaxSize()) {
         when {
-            failed -> Button({ retry++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
+            failed -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), Alignment.Center) {
+                Button({ retry++ }) { Text("加载失败，重试") }
+            }
             page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            detail -> key(page.text("media_id")) { TitlePage(page, play, toast, back, edit) }
+            detail -> key(page.text("media_id")) { TitlePage(page, play, toast, back, edit, requireNotNull(motion)) }
             path.startsWith("/shelves/") && page.has("shelves") -> ShelfGrid(page, open, back)
             else -> PosterLibrary(page, path, { filters = it }, open, back)
         }

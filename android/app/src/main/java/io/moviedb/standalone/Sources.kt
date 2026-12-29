@@ -545,7 +545,7 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean, split: 
         }
         return
     }
-    ManagementColumns(split, showTree, sidebar = { Sidebar() }) {
+    ManagementColumns(split, showTree, listOf(source, detailPath, showIgnored, selectedId), sidebar = { Sidebar() }) {
         val selected = associated.find { selectedId.isNotBlank() && it.data.text("title_id") == selectedId }
         when {
             detail != null -> key(detailPath) {

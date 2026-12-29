@@ -704,6 +704,10 @@ class LibraryIntegrationTest(unittest.TestCase):
         home = self.client.get("/").get_data(as_text=True)
         self.assertIn("data-home-hero", home)
         self.assertIn("1 / 3：星际穿越", home)
+        # 共享转场按原图路径匹配，不能拿列表里的缩略图地址与详情大图比较。
+        self.assertIn('data-transition-src="imdb.png"', home)
+        movie = self.client.get("/title/tt0816692").get_data(as_text=True)
+        self.assertIn('data-hero-src="imdb.png"', movie)
         self.assertIn('action="/play/3"', home)
         self.assertIn("vendor/embla-carousel.umd.js", home)
         self.assertIn("library-section--after-hero", home)
@@ -725,6 +729,7 @@ class LibraryIntegrationTest(unittest.TestCase):
             "/catalog?type=movie&genre=Sci-Fi&rating=8&language=en&sort=rating"
         ).get_data(as_text=True)
         self.assertIn("星际穿越", catalog)
+        self.assertNotIn("data-transition-src=", catalog)
         self.assertNotIn("后室海报", catalog)
         self.assertIn("segmented-control", catalog)
         self.assertIn("genre-pills", catalog)
