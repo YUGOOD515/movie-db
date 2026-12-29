@@ -47,6 +47,7 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
             page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             detail -> key(page.text("media_id")) { TitlePage(page, play, toast, back, edit, requireNotNull(motion)) }
             path.startsWith("/shelves/") && page.has("shelves") -> ShelfGrid(page, open, back)
+            path == "/top" -> TopMovies(page, open, back)
             else -> PosterLibrary(page, path, { filters = it }, open, back)
         }
         if (failed || (detail && page == null)) DetailBack(back)
@@ -96,7 +97,7 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
     val currentSort = filters?.text("sort") ?: order
     val currentType = filters?.text("type") ?: type
     val actions = buildList {
-        val choices = listOf("added" to (if (path == "/top") "默认排序" else "添加日期"),
+        val choices = listOf("added" to "添加日期",
             "year" to "发行年份", "name" to "片名", "rating" to "IMDb 评分")
         choices.forEach { (key, label) ->
             add(MenuAction(label, if (currentSort.ifBlank { "added" } == key) "check" else "list",

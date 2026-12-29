@@ -72,11 +72,16 @@ def browse(target):
                 result["shelves"] = catalog_shelves(rows)["shelves"]
             result["genre_names"] = GENRE_NAMES
             result["title"] = "分类"
+        elif path == "/top":
+            result = build_library_viewmodel(
+                get_top_rated_movies(db, limit=9), title="最受好评的电影",
+                description="按评分由高到低排列，并排除票数过少的样本",
+                empty_message="当前没有满足票数条件的电影。", show_rating=True,
+            )
         else:
             query, label, limit = {
                 "/recent": (get_recently_added, "最近添加", None),
                 "/unwatched": (get_unwatched, "未观看", None),
-                "/top": (get_top_rated_movies, "最受好评", 9),
             }[path]
             result = build_library_viewmodel(query(db, limit=limit), title=label, description="",
                                              empty_message="暂无作品", show_rating=True)
