@@ -99,7 +99,7 @@ internal fun AssociationRow(title: JSONObject?, name: String, path: String, file
             Muted(facts.filter(String::isNotBlank).joinToString(" · "))
             if (issue.isNotBlank()) Text(issue, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (path.isNotBlank()) Text(path, style = MaterialTheme.typography.bodyMedium,
+            if (path.isNotBlank()) Text(path, style = MaterialTheme.typography.bodySmall.mono,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
         Glyph(if (sources == 1) "next" else if (expanded) "chevron-up" else "chevron-down",
@@ -178,8 +178,10 @@ internal fun SourceSidebar(
         if (missing.isNotEmpty()) item { Muted("未连接的挂载  " + missing.joinToString("、")) }
         roots["/"]?.let { others -> item { Muted("其他已选目录"); Directories(others) } }
         if (ignored > 0) item {
-            HorizontalDivider(color = ink.copy(.08f))
-            ManagementItem("eye-off", "已忽略", source == null, select = showIgnored) { Muted(ignored.toString()) }
+            HorizontalDivider(thickness = Dp.Hairline, color = ink.copy(.08f))
+            ManagementItem("eye-off", "已忽略", source == null, select = showIgnored) {
+                Text(ignored.toString(), style = MaterialTheme.typography.bodyMedium.tabular, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

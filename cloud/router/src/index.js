@@ -138,11 +138,19 @@ function readOnlyResponse(request, status) {
 }
 
 function htmlMessage(message, status) {
-    const body = `<!DOCTYPE html><html lang="zh-CN" data-bs-theme="dark"><head><meta charset="utf-8">
-<meta name="viewport" content="initial-scale=1, width=device-width"><title>Media</title>
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet"></head>
-<body class="d-flex align-items-center justify-content-center min-vh-100"><div class="text-center p-4">
-<p class="fs-5 text-body-secondary">${message}</p><a class="btn btn-sm btn-outline-secondary" href="/">返回媒体库</a></div></body></html>`;
+    const body = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="initial-scale=1, width=device-width"><meta name="color-scheme" content="dark light"><title>Media</title>
+<style>
+:root{color-scheme:dark light;--bg:#212529;--fg:#dee2e6;--muted:rgba(222,226,230,.75);--border:rgba(255,255,255,.16);--hover:rgba(255,255,255,.08)}
+@media (prefers-color-scheme:light){:root{--bg:#ffffff;--fg:#212529;--muted:rgba(33,37,41,.75);--border:rgba(0,0,0,.16);--hover:rgba(0,0,0,.06)}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--fg);font:16px/1.65 system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:32rem;text-align:center}
+p{margin:0 0 20px;font-size:1.125rem;color:var(--muted);text-wrap:pretty}
+a{display:inline-flex;align-items:center;height:2.25rem;padding:0 1rem;border:1px solid var(--border);border-radius:9999px;color:var(--fg);font-size:.875rem;font-weight:500;text-decoration:none}
+a:hover{background:var(--hover)}
+</style></head>
+<body><main><p>${message}</p><a href="/">返回媒体库</a></main></body></html>`;
     return new Response(body, {
         status,
         headers: { "Content-Type": "text/html; charset=utf-8", "X-MovieDB-Origin": "snapshot" },

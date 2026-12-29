@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -114,7 +116,7 @@ internal fun GlobalSearchOverlay(
         }) {
             BoxWithConstraints(
                 Modifier
-                    .statusBarsPadding()
+                    .topSafePadding()
                     .imePadding()
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
@@ -131,7 +133,7 @@ internal fun GlobalSearchOverlay(
                         .heightIn(max = maxPanelHeight)
                         .clickable(remember { MutableInteractionSource() }, null) { }
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SearchField(query, "搜索片名、原名、年份或 IMDb 编号",
                                 Modifier.weight(1f).focusRequester(focus)) { query = it }
@@ -140,7 +142,7 @@ internal fun GlobalSearchOverlay(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.semantics { contentDescription = "关闭搜索" }
                             ) {
-                                Text("取消", color = ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text("取消", color = ink, style = MaterialTheme.typography.labelLarge)
                             }
                         }
 
@@ -156,17 +158,17 @@ internal fun GlobalSearchOverlay(
                                 Spacer(Modifier.weight(1f))
                                 Text(
                                     if (query.isBlank()) "共 ${results.size} 部" else "${results.size} 条结果",
-                                    fontSize = 12.sp,
-                                    color = ink.copy(.6f)
+                                    style = MaterialTheme.typography.bodySmall.tabular,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
 
-                        HorizontalDivider(color = ink.copy(.1f))
+                        HorizontalDivider(thickness = Dp.Hairline, color = ink.copy(.1f))
 
                         when {
                             failed -> Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                                Text("读取片库索引失败", color = ink.copy(.68f), fontSize = 14.sp)
+                                Text("读取片库索引失败", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                             }
                             items == null -> Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp)
@@ -209,9 +211,9 @@ internal fun GlobalSearchOverlay(
                                                 Text(
                                                     "快速直达",
                                                     Modifier.padding(top = 10.dp, bottom = 2.dp, start = 4.dp),
-                                                    fontSize = 12.sp,
+                                                    style = MaterialTheme.typography.bodySmall,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = ink.copy(.58f)
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
@@ -223,7 +225,7 @@ internal fun GlobalSearchOverlay(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Text("没有找到匹配的作品", color = ink.copy(.72f), fontSize = 14.sp)
+                                                Text("没有找到匹配的作品", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                                                 TextButton({
                                                     keyboard?.hide()
                                                     close()
@@ -270,7 +272,7 @@ private fun SearchResultRow(item: JSONObject, light: Boolean, onClick: () -> Uni
     ) {
         Box(
             Modifier.size(44.dp, 66.dp)
-                .clip(MaterialTheme.shapes.extraSmall)
+                .clip(RoundedCornerShape(6.dp))
                 .background(ink.copy(if (light) .08f else .12f)),
             contentAlignment = Alignment.Center
         ) {
@@ -281,15 +283,14 @@ private fun SearchResultRow(item: JSONObject, light: Boolean, onClick: () -> Uni
             Text(item.text("title"), style = listTitleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val original = item.text("original_title")
             if (original.isNotBlank() && !original.equals(item.text("title"), ignoreCase = true)) {
-                Text(original, style = MaterialTheme.typography.bodySmall, color = ink.copy(.58f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(original, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(meta, style = MaterialTheme.typography.bodySmall, color = ink.copy(.66f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (item.text("rating").isNotBlank()) {
             Text(
                 item.text("rating"),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleSmall.tabular,
                 color = ink.copy(.85f)
             )
         }

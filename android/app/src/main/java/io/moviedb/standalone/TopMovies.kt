@@ -37,7 +37,7 @@ internal fun TopMovies(page: JSONObject, open: (String) -> Unit, back: () -> Uni
                 horizontalArrangement = Arrangement.spacedBy(gap),
                 verticalArrangement = Arrangement.spacedBy(gap)) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Muted(page.text("description") + " · ${movies.size} 部电影")
+                    Muted(page.text("description") + " · ${movies.size} 部电影", Modifier.widthIn(max = 600.dp))
                 }
                 if (movies.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(page.text("empty_message"))
@@ -116,6 +116,7 @@ private fun MovieFacts(movie: JSONObject, featured: Boolean) {
             withStyle(SpanStyle(color = gold)) { append("  ★ " + movie.text("rating")) }
         }
     }
-    Text(facts, style = MaterialTheme.typography.bodySmall,
-        color = if (featured) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(facts, style = MaterialTheme.typography.bodySmall.tabular,
+        color = if (featured) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

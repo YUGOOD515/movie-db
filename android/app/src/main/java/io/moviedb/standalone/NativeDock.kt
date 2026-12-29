@@ -55,7 +55,7 @@ internal fun FrostedSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
-    val tint = if (light) Color(0xfffafafc) else Color(0xff202126)
+    val tint = if (light) Color(0xffffffff) else Color(0xff2b3035)
     val borderColor = if (light && backdrop != null) Color.White.copy(.65f) else ink.copy(borderAlpha)
     val rootPos = LocalRootPosition.current
     var position by remember { mutableStateOf(Offset.Zero) }
@@ -101,7 +101,7 @@ internal fun MenuButton(modifier: Modifier = Modifier, overImage: Boolean = fals
             val color = MaterialTheme.colorScheme.onSurface
             actions.forEachIndexed { index, action ->
                 if (action.section.isNotBlank()) {
-                    if (index > 0) HorizontalDivider(color = color.copy(.12f))
+                    if (index > 0) HorizontalDivider(thickness = Dp.Hairline, color = color.copy(.12f))
                     Text(action.section, Modifier.padding(start = 16.dp, top = 8.dp),
                         color = color.copy(.6f), style = MaterialTheme.typography.bodySmall)
                 }

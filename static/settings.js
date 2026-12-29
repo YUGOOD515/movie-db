@@ -347,11 +347,17 @@
     const resetResult = resetModal.querySelector("[data-reset-result]");
     let resetWord = "清除", resetBusy = false;
 
-    const formatSize = bytes => {
-        const units = ["B", "KB", "MB", "GB"];
+    const formatSizeParts = bytes => {
+        const units = ["B", "KiB", "MiB", "GiB", "TiB"];
         let value = bytes, unit = 0;
         while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
-        return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+        const num = value >= 10 || unit === 0 ? String(Math.round(value)) : value.toFixed(1);
+        return [num, units[unit]];
+    };
+
+    const appendSize = (target, bytes) => {
+        const [num, unit] = formatSizeParts(bytes);
+        target.append(num, " ", el("span", "num-unit", unit));
     };
 
     function renderReset(data) {
@@ -362,7 +368,9 @@
         // 占用大的排在前面；存储条的色段与下方各行顺序一致
         const parts = [...data.parts].sort((a, b) => b.size - a.size);
         const total = parts.reduce((sum, part) => sum + part.size, 0);
-        reset.querySelector("[data-reset-total]").textContent = `共 ${formatSize(total)}`;
+        const totalEl = reset.querySelector("[data-reset-total]");
+        totalEl.replaceChildren("共 ");
+        appendSize(totalEl, total);
         resetBar.replaceChildren(...parts.filter(part => part.size).map(part => {
             const segment = el("div", "progress");
             segment.dataset.hue = part.hue;
@@ -379,7 +387,10 @@
             const input = el("input", "form-check-input");
             Object.assign(input, { type: "checkbox", value: part.id, checked: checked.has(part.id) });
             name.append(input, el("span", "storage-dot"), el("span", "ui-row-title", part.label));
-            row.append(name, el("span", "ui-row-control", part.exists ? formatSize(part.size) : "暂无数据"));
+            const sizeEl = el("span", "ui-row-control");
+            if (part.exists) appendSize(sizeEl, part.size);
+            else sizeEl.textContent = "暂无数据";
+            row.append(name, sizeEl);
             return row;
         }));
         syncReset();

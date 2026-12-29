@@ -11,20 +11,11 @@
         <!-- http://getbootstrap.com/docs/5.3/ -->
         <link href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}" rel="stylesheet">
         <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
-        {% if android_app %}
-        <link href="{{ url_for('static', filename='android.css') }}" rel="stylesheet">
-        <script src="{{ url_for('static', filename='android.js') }}" defer></script>
-        {% endif %}
         <script>
             (() => {
                 try {
-                    {% if android_app %}
-                    document.documentElement.dataset.bsTheme = {{ android_theme|default('dark')|tojson }};
-                    {% else %}
                     document.documentElement.dataset.bsTheme = localStorage.getItem("media-theme") || "dark";
-                    {% endif %}
                 } catch {}
-                {% if not android_app %}
                 // 从卡片进入时开启共享元素转场（见 effects.js / style.css 的 data-vt-from）
                 try {
                     const handoff = JSON.parse(sessionStorage.getItem("media-vt") || "null");
@@ -51,13 +42,12 @@
                     document.documentElement.classList.add("motion-reveal");
                     setTimeout(() => window.MediaEffects || document.documentElement.classList.remove("motion-reveal"), 1200);
                 }
-                {% endif %}
             })();
         </script>
 
         <title>Media{% block title %}{% endblock %}</title>
     </head>
-    <body data-icon-url="{{ url_for('static', filename='vendor/lucide/sprite.svg') }}"{% if read_only %} data-read-only{% endif %}{% if native_navigation %} data-native-navigation{% endif %}>
+    <body data-icon-url="{{ url_for('static', filename='vendor/lucide/sprite.svg') }}"{% if read_only %} data-read-only{% endif %}>
         {# 导航分组：(标题, [(端点, 名称, 图标, 同样高亮该项的其他端点)]) #}
         {% set nav_groups = [
             ("浏览", [
@@ -78,9 +68,6 @@
             ])),
         ] %}
 
-        {% if android_app and not first_run %}
-        {% include "_android_nav.html" %}
-        {% elif not android_app %}
         <button class="site-menu-toggle" type="button" data-bs-toggle="offcanvas" data-bs-target="#site-sidebar" aria-controls="site-sidebar" aria-label="打开导航">
             {{ ui_icon('menu', '') }}
         </button>
@@ -115,7 +102,6 @@
                 </div>
             </div>
         </aside>
-        {% endif %}
 
         <main class="{% block main_class %}pt-5 mt-3 pb-5{% endblock %}">
             {% block main %}{% endblock %}
@@ -131,18 +117,14 @@
         {% if not read_only and not first_run %}{% include "_task_island.html" %}{% endif %}
         <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
         <script src="{{ url_for('static', filename='site.js') }}"></script>
-        {% if not android_app %}
         <script src="{{ url_for('static', filename='rails.js') }}" defer></script>
-        {% endif %}
         {% if not read_only %}
         <script src="{{ url_for('static', filename='status-bar.js') }}"></script>
         <script src="{{ url_for('static', filename='task-center.js') }}"></script>
         {% endif %}
-        {% if not android_app %}
         <script src="{{ url_for('static', filename='vendor/motion.min.js') }}" defer></script>
         <script src="{{ url_for('static', filename='vendor/vanilla-tilt.min.js') }}" defer></script>
         <script src="{{ url_for('static', filename='effects.js') }}" type="module"></script>
-        {% endif %}
         {% block scripts %}{% endblock %}
     </body>
 </html>

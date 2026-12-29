@@ -1,5 +1,5 @@
-{# 桌面左上角圆钮与 Android 顶部任务岛共享同一份任务、进度和操作。 #}
-<div class="task-center" data-task-center hidden{% if android_app %} data-bs-theme="dark"{% endif %}
+{# 桌面左上角后台任务圆钮与展开面板。 #}
+<div class="task-center" data-task-center hidden
      data-status-url="{{ url_for('background_tasks') }}"
      data-detail-url="{{ url_for('background_task_detail') }}"
      data-title-url="{{ url_for('title_detail', title_id='__ID__') }}"
@@ -12,10 +12,6 @@
         <span class="orb-stack" data-orb-stack aria-hidden="true"></span>
         <span class="orb-alert" aria-hidden="true"></span>
         <span class="orb-live" aria-hidden="true"><span class="island-title" data-orb-title></span><span class="island-caption" data-orb-caption></span></span>
-        {% if android_app %}
-        <span class="orb-summary" data-orb-summary aria-hidden="true"></span>
-        {{ ui_icon('chevron-up', 'orb-collapse') }}
-        {% endif %}
         <span class="island-ring" data-orb-ring aria-hidden="true"></span>
     </button>
     <ul class="island-list" id="task-island-list" data-task-list aria-label="后台任务" hidden></ul>

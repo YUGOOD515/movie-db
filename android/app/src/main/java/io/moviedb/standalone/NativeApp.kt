@@ -399,7 +399,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                         light = light,
                         backdrop = layer,
                         modifier = Modifier
-                            .statusBarsPadding()
+                            .topSafePadding()
                             .padding(start = pillStart, top = MovieLayout.circleTop)
                             .onSizeChanged { pillSize = it }
                     )

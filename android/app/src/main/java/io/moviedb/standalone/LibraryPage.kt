@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -56,7 +57,7 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
 
 @Composable
 internal fun DetailBack(back: () -> Unit) {
-    Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+    Box(Modifier.topSafePadding()
         .padding(start = LocalPageEdge.current - MovieLayout.touchInset, top = MovieLayout.actionTop)) {
         CircleAction("back", "返回", overImage = true, onClick = back)
     }
@@ -170,7 +171,7 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                                 }
                             }
                         }
-                        if (results.isEmpty()) Text("没有符合条件的作品", color = ink.copy(.62f))
+                        if (results.isEmpty()) Text("没有符合条件的作品", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (showShelves) {
@@ -187,13 +188,13 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             Artwork(item.text("poster"), Modifier.size(48.dp, 72.dp).clip(MaterialTheme.shapes.extraSmall))
                             Column(Modifier.weight(1f)) {
-                                Text(item.text("title"), style = listTitleStyle)
+                                Text(item.text("title"), style = listTitleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Muted(listOf(item.text("type_label"), item.text("year")).filter(String::isNotBlank).joinToString(" · "))
                             }
                             if (item.text("rating").isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Glyph("star", ink, Modifier.size(14.dp))
-                                Text(item.text("rating"), style = MaterialTheme.typography.labelMedium)
+                                Text(item.text("rating"), style = MaterialTheme.typography.labelMedium.tabular)
                             }
                             Glyph("next", ink.copy(.54f), Modifier.size(16.dp))
                         }

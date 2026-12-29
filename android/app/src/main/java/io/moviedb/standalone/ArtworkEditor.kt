@@ -22,7 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -105,8 +107,7 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
 }
 
 @Composable
-private fun ArtworkPair(backdrop: String, logo: String, poster: String) {
-    val radius = MaterialTheme.shapes.small
+private fun ArtworkPair(backdrop: String, logo: String, poster: String, radius: Shape = MaterialTheme.shapes.small) {
     val tile = Modifier.clip(radius).background(MaterialTheme.colorScheme.surfaceContainerHighest)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.weight(8f).aspectRatio(16f / 9).then(tile), contentAlignment = Alignment.Center) {
@@ -146,7 +147,7 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
         properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.padding(14.dp).widthIn(max = 600.dp).fillMaxWidth().heightIn(max = 700.dp),
             shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+            Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(media.text("name"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     IconButton(close, enabled = !actions.busy, modifier = Modifier.semantics { contentDescription = "关闭编辑" }) {
@@ -155,14 +156,14 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
                 }
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ArtworkPair(current(ArtworkKind.Backdrop), current(ArtworkKind.Logo), current(ArtworkKind.Poster))
+                    ArtworkPair(current(ArtworkKind.Backdrop), current(ArtworkKind.Logo), current(ArtworkKind.Poster), MaterialTheme.shapes.extraSmall)
                     Row(Modifier.fillMaxWidth().clip(CircleShape).background(ink.copy(.07f)).padding(4.dp)) {
                         ArtworkKind.entries.forEach { type ->
-                            Box(Modifier.weight(1f).height(40.dp).clip(CircleShape)
+                            Box(Modifier.weight(1f).heightIn(min = 40.dp).clip(CircleShape)
                                 .background(if (type == kind) ink else Color.Transparent)
                                 .selectable(type == kind, role = Role.Tab) { kind = type }, Alignment.Center) {
                                 Text(type.label, color = if (kind == type) MaterialTheme.colorScheme.surface else ink,
-                                    fontWeight = FontWeight.Medium)
+                                    style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -203,7 +204,7 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
                         }
                     }
                 }
-                HorizontalDivider(color = ink.copy(.1f))
+                HorizontalDivider(thickness = Dp.Hairline, color = ink.copy(.1f))
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ host.exportArtwork(current(kind)) }, enabled = current(kind).isNotBlank()) { Text("保存原图") }
