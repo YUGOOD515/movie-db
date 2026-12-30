@@ -113,3 +113,30 @@ def test_window_state_round_trip(tmp_path):
     assert desktop_window.load_state(path) == {"width": 1200, "theme": "light"}
     path.write_text("[1, 2]", encoding="utf-8")
     assert desktop_window.load_state(path) == {}
+
+
+def test_open_external_url_prefers_os_handler_and_validates_scheme(monkeypatch):
+    assert desktop_window.open_external_url("javascript:alert(1)") is False
+    assert desktop_window.open_external_url("file:///C:/Windows/win.ini") is False
+    assert desktop_window.open_external_url(123) is False  # type: ignore[arg-type]
+
+    called = []
+    monkeypatch.setattr(desktop_window.os, "name", "nt")
+    monkeypatch.setattr(desktop_window.os, "startfile", lambda url: called.append(("startfile", url)), raising=False)
+    monkeypatch.setattr(desktop_window.webbrowser, "open", lambda url: called.append(("webbrowser", url)) or True)
+    assert desktop_window.open_external_url("https://example.com/?a=1&b=2") is True
+    assert called == [("startfile", "https://example.com/?a=1&b=2")]
+
+    called.clear()
+    monkeypatch.setattr(desktop_window.os, "name", "posix")
+    monkeypatch.setattr(desktop_window.sys, "platform", "darwin")
+    monkeypatch.setattr(desktop_window.subprocess, "Popen", lambda args: called.append(("popen", args)))
+    assert desktop_window.open_external_url("https://example.com/mac") is True
+    assert called == [("popen", ["open", "https://example.com/mac"])]
+
+    # 系统命令失败时回退 webbrowser.open
+    called.clear()
+    monkeypatch.setattr(desktop_window.subprocess, "Popen", lambda args: (_ for _ in ()).throw(OSError("no open")))
+    assert desktop_window.open_external_url("https://example.com/fallback") is True
+    assert called == [("webbrowser", "https://example.com/fallback")]
+

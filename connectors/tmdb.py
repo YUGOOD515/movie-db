@@ -38,6 +38,25 @@ def configured_api_origin() -> str:
     return (os.environ.get("TMDB_API_ORIGIN", "").strip() or DEFAULT_API_ORIGIN).rstrip("/")
 
 
+def using_cloud() -> bool:
+    """已登录云服务且未自配代理或自定义镜像地址时，走官方 TMDB 加速通道。"""
+    from services import cloud_account
+
+    return cloud_account.can_use_tmdb_cloud()
+
+
+def cloud_api_origin() -> str:
+    from services import cloud_account
+
+    return f"{cloud_account.gateway_url()}/v1/tmdb/api"
+
+
+def cloud_image_origin() -> str:
+    from services import cloud_account
+
+    return f"{cloud_account.gateway_url()}/v1/tmdb/img"
+
+
 def api_origin() -> str:
     """每次读取环境变量：设置页修改接口地址后立即生效。
 
@@ -232,9 +251,11 @@ def user_token() -> str:
 
 
 def token_source() -> str:
-    """"user"：用户自己的密钥；"builtin"：安装包内置；""：都没有。"""
+    """"user"：用户自己的密钥；"cloud"：云端加速通道；"builtin"：安装包内置；""：都没有。"""
     if user_token():
         return "user"
+    if using_cloud():
+        return "cloud"
     return "builtin" if BUILTIN_TOKEN else ""
 
 
@@ -254,6 +275,11 @@ def auth(token: str) -> tuple[dict, dict]:
 
 def _session() -> requests.Session:
     session = requests.Session()
+    if using_cloud():
+        from services import cloud_account
+        session.headers.update({"accept": "application/json", **cloud_account.device_headers()})
+        session._moviedb_cloud = True
+        return session
     headers, params = auth(_token())
     session.headers.update({"accept": "application/json", **headers})
     session.params.update(params)
@@ -264,13 +290,54 @@ def _session() -> requests.Session:
     return session
 
 
+def _direct_fallback_get(endpoint: str, params: dict) -> requests.Response | None:
+    """云端 TMDB 通道临时异常时，如本机存在用户/内置密钥则自动回退直连官方域名。"""
+    token = user_token() or BUILTIN_TOKEN
+    if not token:
+        return None
+    headers, auth_params = auth(token)
+    headers["accept"] = "application/json"
+    merged_params = {**auth_params, **params}
+    for origin in OFFICIAL_API_ORIGINS:
+        try:
+            resp = throttle.call("tmdb", lambda o=origin: requests.get(
+                o + endpoint, headers=headers, params=merged_params, timeout=API_TIMEOUT
+            ))
+            if resp.status_code < 500:
+                use_origin(origin)
+                return resp
+        except (requests.ConnectionError, requests.Timeout):
+            continue
+    return None
+
+
 def _get(session: requests.Session, endpoint: str, params: dict) -> dict:
     def request(base: str):
         return throttle.call("tmdb", lambda: session.get(base + endpoint, params=params, timeout=API_TIMEOUT))
 
     # Cache remote responses independently of the set of locally known episode
     # IDs: committing one chunk must not refetch every season for the next chunk.
+    use_cloud = getattr(session, "_moviedb_cloud", False) is True or using_cloud()
+    cache_origin = cloud_api_origin() if use_cloud else configured_api_origin()
+
     def fetch():
+        if use_cloud:
+            try:
+                response = request(cloud_api_origin())
+                if response.status_code < 500:
+                    response.raise_for_status()
+                    return response.json()
+            except (requests.ConnectionError, requests.Timeout):
+                response = None
+            fallback = _direct_fallback_get(endpoint, params)
+            if fallback is not None:
+                logger.info("云端 TMDB 通道暂时不可用，已自动回退直连官方接口")
+                fallback.raise_for_status()
+                return fallback.json()
+            if response is not None:
+                response.raise_for_status()
+            raise requests.ConnectionError("云端 TMDB 通道连接失败。")
+
         origin = api_origin()
         try:
             response = request(origin)
@@ -284,7 +351,7 @@ def _get(session: requests.Session, endpoint: str, params: dict) -> dict:
             use_origin(alternate)
         response.raise_for_status()
         return response.json()
-    return deepcopy(_cached(("response", configured_api_origin(), endpoint, tuple(sorted(params.items()))), fetch))
+    return deepcopy(_cached(("response", cache_origin, endpoint, tuple(sorted(params.items()))), fetch))
 
 
 
@@ -792,12 +859,16 @@ def _fetch_image(
                     for chunk in response.iter_content(chunk_size=64 * 1024):
                         if chunk:
                             image_file.write(chunk)
-            # 第三方图片 CDN 不接收 TMDB 密钥；在响应体读完前一直占用下载并发槽。
+            # 仅向自有云端图片网关发送设备令牌，绝不把任何密钥发给第三方图片 CDN。
+            img_headers: dict[str, str | None] = {"Authorization": None}
+            if using_cloud() and image_url.startswith(cloud_image_origin() + "/"):
+                from services import cloud_account
+                img_headers = cloud_account.device_headers()
             throttle.call(
                 "tmdb-image",
                 lambda: session.get(
                     image_url, timeout=timeout, stream=True,
-                    headers={"Authorization": None}, params={"api_key": None},
+                    headers=img_headers, params={"api_key": None},
                 ),
                 consume=consume,
                 attempts=1 if attempts <= 1 else None,
@@ -815,11 +886,95 @@ def _fetch_image(
 
 
 def _download_url(row: dict) -> str:
-    """still 的 remote_path 是裸路径（补 original 尺寸），其余已是完整 URL。"""
+    """still 的 remote_path 是裸路径（补 original 尺寸），其余已是完整 URL。
+
+    已开启云端 TMDB 通道且用户未自配自定义图片 CDN 时，将官方图片地址改写为云端 R2 加速地址，
+    library.db 中仍保持标准官方路径。
+    """
     remote_path = row["remote_path"]
+    custom_img_origin = os.environ.get("TMDB_IMAGE_ORIGIN", "").strip()
+    use_cloud_img = using_cloud() and not custom_img_origin
     if remote_path.startswith("http"):
+        if use_cloud_img and remote_path.startswith(DEFAULT_IMAGE_ORIGIN + "/"):
+            return cloud_image_origin() + remote_path[len(DEFAULT_IMAGE_ORIGIN):]
         return remote_path
-    return f"{image_origin()}/original/{remote_path.lstrip('/')}"
+    base = cloud_image_origin() if use_cloud_img else image_origin()
+    return f"{base}/original/{remote_path.lstrip('/')}"
+
+
+def fetch_remote_artwork(media_type: str, tmdb_id: int) -> dict:
+    """Plus 专享：从云端网关拉取 TMDB 全量候选海报、无字封面、剧照与 Logo。"""
+    from services import cloud_account
+
+    if media_type not in ("movie", "tv"):
+        raise ValueError("作品类型无效。")
+    if not cloud_account.active_token():
+        raise cloud_account.CloudError("请先登录账号后再使用在线全量海报。", code="unauthorized", status=401)
+    url = f"{cloud_account.gateway_url()}/v1/tmdb/artwork/{media_type}/{int(tmdb_id)}"
+    try:
+        response = throttle.call(
+            "tmdb",
+            lambda: requests.get(url, headers=cloud_account.device_headers(), timeout=API_TIMEOUT),
+        )
+    except requests.RequestException as error:
+        raise cloud_account.CloudError("无法连接云端图库，请稍后重试。", code="network_error", status=502) from error
+    if response.status_code != 200:
+        try:
+            payload = response.json()
+            code = str(payload.get("code") or f"http_{response.status_code}")
+            message = str(payload.get("message") or f"获取在线图库失败（HTTP {response.status_code}）。")
+        except ValueError:
+            code, message = f"http_{response.status_code}", f"获取在线图库失败（HTTP {response.status_code}）。"
+        raise cloud_account.CloudError(message, code=code, status=response.status_code)
+    return response.json()
+
+
+def fetch_remote_artwork_thumb(size: str, file_path: str) -> tuple[bytes, str] | None:
+    """为前端预览代理拉取一张在线候选缩略图（设备令牌仅留本机后端）。"""
+    from services import cloud_account
+
+    clean = str(file_path or "").lstrip("/")
+    if size not in ("w185", "w342", "w500") or not re.fullmatch(r"[A-Za-z0-9_-]{6,64}\.(?:jpg|jpeg|png|webp|svg)", clean):
+        return None
+    if not cloud_account.active_token():
+        return None
+    url = f"{cloud_image_origin()}/{size}/{clean}"
+    try:
+        response = requests.get(url, headers=cloud_account.device_headers(), timeout=(6, 15))
+    except requests.RequestException:
+        return None
+    kind = response.headers.get("Content-Type", "")
+    if response.status_code != 200 or not kind.startswith("image/"):
+        return None
+    return response.content, kind
+
+
+def download_custom_artwork(
+    title_id: str,
+    artwork_type: str,
+    file_path: str,
+    image_root: str | Path = DEFAULT_IMAGE_ROOT,
+) -> tuple[str, str]:
+    """按选中的 TMDB file_path 下载在线海报/剧照/Logo 到本地，返回 (remote_path, local_path)。"""
+    clean = str(file_path or "").lstrip("/")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,64}\.(?:jpg|jpeg|png|webp|svg)", clean):
+        raise ValueError("图片路径格式无效。")
+    config_map = {
+        "poster": ("posters", POSTER_SIZE),
+        "landscape_poster": ("backdrops", "original"),
+        "logo": ("logos", "original"),
+    }
+    if artwork_type not in config_map:
+        raise ValueError("图片类型无效。")
+    folder, size = config_map[artwork_type]
+    digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:12]
+    ext = _suffix(clean)
+    local_path = f"{LOCAL_PATH_PREFIX}/{title_id}/{folder}/custom-{digest}{ext}"
+    remote_path = f"{DEFAULT_IMAGE_ORIGIN}/{size}/{clean}"
+    target = _target_path(Path(image_root), {"local_path": local_path})
+    download_url = _download_url({"remote_path": remote_path})
+    _fetch_image(_image_session(), download_url, target)
+    return remote_path, local_path
 
 
 def _target_path(image_root: Path, row: dict) -> Path:

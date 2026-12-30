@@ -22,7 +22,7 @@
 | 库 | 内容 | 管理位置 | 进入云端快照 |
 |---|---|---|---|
 | `library.db` | 媒体展示数据：作品、季集关系、图片、演员、文件、播放进度、收藏 | 结构 `migrations/library_schema.sql`，写入 `models/library.py` | 是 |
-| `local.db` | 本机状态：扫描、识别缓存、关联任务、网盘配置与凭据、API 用量、评分缓存 | `models/local_store.py`、`drive_store.py`、`import_store.py`、`api_usage.py` | 否 |
+| `local.db` | 本机状态：扫描、识别缓存、关联任务、网盘配置与凭据、云账号会话、API 用量、评分缓存 | `models/local_store.py`、`drive_store.py`、`import_store.py`、`api_usage.py` | 否 |
 | `imdb/index.sqlite3` | 可重建的 IMDb 本地库：官方单集表（四整数列、复合主键）与评分表，均 WITHOUT ROWID，附来源版本 | `models/imdb_episodes.py` | 否 |
 
 - 凭据、令牌和只对本机有意义的状态放 `local.db`，因为 `library.db` 会被同步到云端。

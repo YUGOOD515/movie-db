@@ -9,11 +9,18 @@
         <service android:name=".RecoveryJob" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity android:name=".MainActivity" android:exported="true"
+            android:launchMode="singleTask"
             android:enableOnBackInvokedCallback="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="moviedb" android:host="cloud-auth" />
             </intent-filter>
         </activity>
         <activity android:name=".PlayerActivity" android:exported="false"

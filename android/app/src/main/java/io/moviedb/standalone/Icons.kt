@@ -36,7 +36,8 @@ private fun iconResource(name: String) = when (name) {
     "library" -> R.drawable.lucide_library
     "sparkles" -> R.drawable.lucide_sparkles
     "trash-2" -> R.drawable.lucide_trash_2
-    "cloud-upload" -> R.drawable.lucide_cloud_upload
+    "cloud-upload", "cloud-check" -> R.drawable.lucide_cloud_upload
+    "shield-check" -> R.drawable.lucide_check
     "chart-column" -> R.drawable.lucide_chart_column
     "image" -> R.drawable.lucide_image
     "circle-play" -> R.drawable.lucide_circle_play

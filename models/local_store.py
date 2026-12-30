@@ -69,9 +69,18 @@ CREATE TABLE IF NOT EXISTS api_response (
     payload TEXT NOT NULL,
     expires_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cloud_session (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    gateway_url TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    device_token TEXT NOT NULL,
+    account_json TEXT NOT NULL,
+    synced_at REAL NOT NULL,
+    created_at REAL NOT NULL
+);
 """
 
-KEEP_ON_CLEAR = ("drive",)
+KEEP_ON_CLEAR = ("drive", "cloud_session")
 
 
 def store_path(library_database) -> Path:
@@ -283,3 +292,60 @@ def cache_put(library_database, key: str, value, ttl: float):
     if hash(key) % 200 == 0:  # 偶尔顺手清掉过期项，避免表无限增长
         statements.append(("DELETE FROM lookup_cache WHERE expires_at <= ?", (now,)))
     _write(library_database, statements)
+
+
+# 云服务本机会话（仅存 local.db，不进入云端只读快照）-------------------
+
+def load_cloud_session(library_database) -> dict | None:
+    with closing(_connect(library_database)) as db:
+        row = db.execute(
+            "SELECT gateway_url, device_id, device_token, account_json, synced_at, created_at "
+            "FROM cloud_session WHERE id = 1"
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        account = json.loads(row["account_json"])
+    except (ValueError, TypeError):
+        account = {}
+    return {
+        "gateway_url": row["gateway_url"],
+        "device_id": row["device_id"],
+        "device_token": row["device_token"],
+        "account": account if isinstance(account, dict) else {},
+        "synced_at": row["synced_at"],
+        "created_at": row["created_at"],
+    }
+
+
+def save_cloud_session(
+    library_database,
+    *,
+    gateway_url: str,
+    device_id: str,
+    device_token: str,
+    account: dict,
+    synced_at: float | None = None,
+):
+    now = time.time() if synced_at is None else float(synced_at)
+    _write(library_database, [(
+        "INSERT INTO cloud_session (id, gateway_url, device_id, device_token, account_json, synced_at, created_at) "
+        "VALUES (1, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET "
+        "gateway_url = excluded.gateway_url, device_id = excluded.device_id, "
+        "device_token = excluded.device_token, account_json = excluded.account_json, "
+        "synced_at = excluded.synced_at",
+        (gateway_url, device_id, device_token, json.dumps(account, ensure_ascii=False), now, now),
+    )])
+
+
+def update_cloud_account(library_database, account: dict, synced_at: float | None = None):
+    now = time.time() if synced_at is None else float(synced_at)
+    _write(library_database, [(
+        "UPDATE cloud_session SET account_json = ?, synced_at = ? WHERE id = 1",
+        (json.dumps(account, ensure_ascii=False), now),
+    )])
+
+
+def delete_cloud_session(library_database):
+    _write(library_database, [("DELETE FROM cloud_session WHERE id = 1", ())])

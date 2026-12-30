@@ -190,8 +190,70 @@ def parse_mdblist_payload(imdb_id: str, data: Mapping[str, Any], latency_ms: flo
 # 纯函数：核心调用入口 (Core Fetch Pipeline)
 # ==============================================================================
 
+def _fetch_cloud_ratings(imdb_id: str, timeout_seconds: float) -> TitleRatingsSummary:
+    """Plus 账号未自配 MDBLIST_APIKEY 时，经云端共享缓存拉取多平台评分。"""
+    from services import cloud_account
+
+    t0 = time.perf_counter()
+    try:
+        cache_key = f"mdblist:cloud:{cloud_account.gateway_url()}:{imdb_id}"
+        cached = api_usage.cached(cache_key)
+        if cached is not None:
+            return parse_mdblist_payload(imdb_id, cached, 0)
+        url = f"{cloud_account.gateway_url()}/v1/ratings/{imdb_id}"
+        resp = throttle.call(
+            "mdblist",
+            lambda: requests.get(url, headers=cloud_account.device_headers(), timeout=timeout_seconds),
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        if resp.status_code != 200:
+            return TitleRatingsSummary(
+                imdb_id=imdb_id,
+                status=f"http_{resp.status_code}",
+                latency_ms=round(elapsed_ms, 2),
+                title=None,
+                year=None,
+                media_type=None,
+                score=None,
+                score_average=None,
+                error_message=resp.text[:120],
+            )
+        envelope = resp.json()
+        data = envelope.get("data") if isinstance(envelope, dict) and "data" in envelope else envelope
+        if not isinstance(data, Mapping):
+            return TitleRatingsSummary(
+                imdb_id=imdb_id,
+                status="error",
+                latency_ms=round(elapsed_ms, 2),
+                title=None,
+                year=None,
+                media_type=None,
+                score=None,
+                score_average=None,
+                error_message="云端评分返回格式无效。",
+            )
+        summary = parse_mdblist_payload(imdb_id, data, elapsed_ms)
+        if summary.status in ("success", "not_found"):
+            api_usage.remember(cache_key, data, 21600 if summary.status == "success" else 3600)
+        return summary
+    except Exception as error:
+        elapsed_ms = (time.perf_counter() - t0) * 1000
+        return TitleRatingsSummary(
+            imdb_id=imdb_id,
+            status="error",
+            latency_ms=round(elapsed_ms, 2),
+            title=None,
+            year=None,
+            media_type=None,
+            score=None,
+            score_average=None,
+            error_message=str(error),
+            retry_after=getattr(error, "retry_after", None),
+        )
+
+
 def _fetch_mdblist_ratings(
-    imdb_id: str, config: Optional[Config] = None
+    imdb_id: str, config: Optional[Config] = None, *, allow_cloud: bool = True
 ) -> TitleRatingsSummary:
     """
     通过 MDBList 获取多平台影视评分的主入口纯函数。
@@ -201,6 +263,9 @@ def _fetch_mdblist_ratings(
     """
     cfg = config or create_config()
     if not cfg.mdblist_apikey:
+        from services import cloud_account
+        if allow_cloud and cloud_account.can_use_mdblist_cloud():
+            return _fetch_cloud_ratings(imdb_id, cfg.timeout_seconds)
         return TitleRatingsSummary(
             imdb_id=imdb_id,
             status="no_key",
@@ -264,8 +329,12 @@ def _fetch_mdblist_ratings(
         )
 
 def fetch_mdblist_ratings(imdb_id: str, config: Optional[Config] = None) -> TitleRatingsSummary:
+    from services import cloud_account
+
     cfg = config or create_config()
-    key = (cfg.api_url, cfg.mdblist_apikey, imdb_id, str(api_usage.database_path()))
+    allow_cloud = config is None
+    cloud_flag = bool(allow_cloud and not cfg.mdblist_apikey and cloud_account.can_use_mdblist_cloud())
+    key = (cfg.api_url, cfg.mdblist_apikey, cloud_flag, imdb_id, str(api_usage.database_path()))
     with _pending_lock:
         future = _pending.get(key)
         owner = future is None
@@ -274,7 +343,7 @@ def fetch_mdblist_ratings(imdb_id: str, config: Optional[Config] = None) -> Titl
     if not owner:
         return future.result()
     try:
-        result = _fetch_mdblist_ratings(imdb_id, cfg)
+        result = _fetch_mdblist_ratings(imdb_id, cfg, allow_cloud=allow_cloud)
         future.set_result(result)
         return result
     except BaseException as error:

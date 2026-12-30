@@ -97,6 +97,10 @@ def _llm_policy() -> Policy:
     if deepseek:
         # 按并发限流：速率只做防抖（每秒 50 次），真正的约束是同时在途数。
         return Policy(rate=50, burst=1, concurrency=max(1, min(500, int(_env_float("LLM_CONCURRENCY", 64)))), max_wait=90)
+    if not os.environ.get("LLM_API_KEY", "").strip():
+        from services import cloud_account
+        if cloud_account.can_use_llm_cloud():
+            return Policy(rate=6, burst=2, concurrency=6, max_wait=90)
     return Policy(rate=_env_float("LLM_RPM", 10) / 60, burst=1,
                   concurrency=max(1, min(500, int(_env_float("LLM_CONCURRENCY", 2)))), max_wait=90)
 

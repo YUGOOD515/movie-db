@@ -74,12 +74,36 @@ def _settings(overrides: dict | None = None) -> dict:
     }
 
 
-def is_configured() -> bool:
+def has_user_config() -> bool:
     settings = _settings()
     return bool(settings["api_key"] and settings["model"])
 
 
+def using_cloud() -> bool:
+    if has_user_config():
+        return False
+    from services import cloud_account
+
+    return cloud_account.can_use_llm_cloud()
+
+
+def is_configured() -> bool:
+    return has_user_config() or using_cloud()
+
+
 def describe() -> dict:
+    if using_cloud():
+        from services import cloud_account
+        account = (cloud_account.status().get("account") or {})
+        return {
+            "configured": True,
+            "model": "moviedb-cloud",
+            "api": "cloud",
+            "provider": "moviedb-cloud",
+            "concurrency": concurrency(),
+            "batch_size": batch_size(),
+            "quota": account.get("quota") or {},
+        }
     settings = _settings()
     return {"configured": is_configured(), "model": settings["model"], "api": settings["api"],
             "provider": settings["provider"], "concurrency": concurrency(), "batch_size": batch_size()}
@@ -87,6 +111,10 @@ def describe() -> dict:
 
 def cache_identity() -> str:
     """只对非凭据配置求指纹；模型、端点或思考参数改变后不复用旧答案。"""
+    if using_cloud():
+        from services import cloud_account
+        public = {"provider": "moviedb-cloud", "gateway": cloud_account.gateway_url()}
+        return hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest()[:16]
     settings = _settings()
     public = {key: settings[key] for key in ("base_url", "model", "api", "thinking")}
     return hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest()[:16]
@@ -106,8 +134,8 @@ def concurrency() -> int:
 
 
 def batch_size() -> int:
-    """合并请求时每次最多带几条记录：DeepSeek 并发宽裕，默认 8 条一批；其他平台按次数限速，默认 20。"""
-    default = 8 if _settings()["provider"] == "deepseek" else 20
+    """合并请求时每次最多带几条记录：DeepSeek 与云端通道默认 8 条一批；其他平台按次数限速，默认 20。"""
+    default = 8 if (using_cloud() or _settings()["provider"] == "deepseek") else 20
     return _env_int("LLM_BATCH_SIZE", default, 1, 50)
 
 
@@ -253,17 +281,99 @@ def _send(settings: dict, system: str, user: str, max_tokens: int | None, usage:
     return (choice.get("message") or {}).get("content") or ""
 
 
+def _send_cloud(task: str, user: str, max_tokens: int | None, usage: dict | None, timeout: float | None) -> str:
+    """经 MovieDB 云端防盗刷网关调用识别大模型（服务端拼接固定提示词并扣减用户额度）。"""
+    from services import cloud_account
+
+    token = cloud_account.active_token()
+    if not token:
+        raise LlmError("云端 AI 识别需要登录账号。", status=401, fatal=True)
+    body: dict = {"task": task, "input": user}
+    if max_tokens:
+        body["max_tokens"] = int(max_tokens)
+    req_timeout = (min(10, max(1, timeout)), max(1, timeout)) if timeout is not None else REQUEST_TIMEOUT
+    url = f"{cloud_account.gateway_url()}/v1/llm/recognize"
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    response = throttle.call(
+        "llm",
+        lambda: requests.post(url, json=body, headers=headers, timeout=req_timeout),
+    )
+    if response.status_code == 402:
+        try:
+            payload = response.json()
+            msg = str(payload.get("message") or "云端 AI 识别额度已用尽。")
+            quota = (payload.get("details") or {}).get("quota")
+        except ValueError:
+            msg, quota = "云端 AI 识别额度已用尽。", None
+        cloud_account.update_quota_from_response(quota, remaining=0)
+        raise LlmError(msg, status=402, fatal=True)
+    if response.status_code in (401, 403):
+        raise LlmError("云服务登录态已失效，请在设置 → 账号与云服务中重新登录。", status=response.status_code, fatal=True)
+    if response.status_code == 429:
+        raise LlmError("云端 AI 通道请求过于频繁，请稍后重试。", status=429, retry=True)
+    if response.status_code >= 500:
+        raise LlmError(f"云端 AI 服务暂时不可用（HTTP {response.status_code}），本次未扣除额度。", status=response.status_code, retry=True)
+    if response.status_code >= 400:
+        detail = _error_message(response)
+        raise LlmError(detail or f"云端 AI 识别请求被拒绝（HTTP {response.status_code}）。", status=response.status_code)
+    try:
+        payload = response.json()
+    except ValueError as error:
+        raise LlmError("云端 AI 返回了无法解析的数据。", status=response.status_code, retry=True) from error
+    _add_usage(usage, payload.get("usage"))
+    remaining_hdr = response.headers.get("X-Quota-Remaining")
+    cloud_account.update_quota_from_response(
+        payload.get("quota"),
+        remaining=int(remaining_hdr) if remaining_hdr and remaining_hdr.isdigit() else None,
+    )
+    return str(payload.get("text") or "")
+
+
+def probe_cloud() -> dict:
+    """云端 AI 连通与额度检测（不消耗识别次数）。"""
+    import time
+    from services import cloud_account
+
+    token = cloud_account.active_token()
+    if not token:
+        raise LlmError("尚未登录 MovieDB 云服务。", status=401, fatal=True)
+    started = time.monotonic()
+    response = requests.post(
+        f"{cloud_account.gateway_url()}/v1/llm/probe",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=(6, 15),
+    )
+    if response.status_code != 200:
+        detail = _error_message(response)
+        raise LlmError(detail or f"云端 AI 检测失败（HTTP {response.status_code}）。", status=response.status_code, fatal=response.status_code in (401, 403))
+    payload = response.json()
+    cloud_account.update_quota_from_response(payload.get("quota"))
+    return {
+        "ok": True,
+        "provider": "moviedb-cloud",
+        "model": payload.get("model") or "deepseek-flash",
+        "quota": payload.get("quota") or {},
+        "elapsed": round(time.monotonic() - started, 1),
+    }
+
+
 def complete_json(system: str, user: str, *, max_tokens: int | None = None, usage: dict | None = None,
-                  timeout: float | None = None) -> dict:
+                  timeout: float | None = None, task: str | None = None) -> dict:
     """发送一次请求并返回 JSON 对象。
 
-    固定的 system 放在最前（Responses 的 instructions 会作为第一条 system 消息），批量请求共享同一前缀，
-    可以命中 DeepSeek 的上下文硬盘缓存。JSON 模式偶尔返回空内容，空内容时原样重试一次。
+    优先使用用户自行配置的 API Key（BYOK）；未配置个人 Key 且已登录云服务、并传入官方 task 时，
+    走 MovieDB 云端防盗刷识别网关。
     """
+    if using_cloud() and task:
+        text = _send_cloud(task, user, max_tokens, usage, timeout)
+        if not text.strip() and timeout is None:
+            text = _send_cloud(task, user, max_tokens, usage, timeout)
+        return parse_json(text)
+
     settings = _settings()
     if timeout is not None:
         settings["timeout"] = (min(10, max(1, timeout)), max(1, timeout))
-    if not is_configured():
+    if not has_user_config():
         raise RuntimeError("AI 识别尚未配置。")
     text = _send(settings, system, user, max_tokens, usage)
     if not text.strip() and timeout is None:

@@ -46,4 +46,21 @@ internal class LocalService(page: String, private val token: String) {
             connection.disconnect()
         }
     }
+
+    suspend fun requestBytes(path: String): ByteArray? = withContext(Dispatchers.IO) {
+        require(path.startsWith("/") && !path.startsWith("//"))
+        val connection = URL(origin + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 5000
+            connection.readTimeout = 20000
+            connection.setRequestProperty("Cookie", "moviedb=$token")
+            connection.setRequestProperty("Origin", origin)
+            if (connection.responseCode !in 200..299) null else connection.inputStream.use { it.readBytes() }
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
 }

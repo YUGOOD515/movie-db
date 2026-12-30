@@ -74,6 +74,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
     var home by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf(false) }
     var refreshing by remember { mutableIntStateOf(0) }
+    var cloudRevision by remember { mutableIntStateOf(0) }
     var themeMode by remember { mutableStateOf("system") }
     var themeLoaded by remember { mutableStateOf(false) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
@@ -114,6 +115,21 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
         }
         host.lifecycle.addObserver(observer)
         onDispose { host.lifecycle.removeObserver(observer) }
+    }
+
+    val pendingCloudCode = host.cloudAuthCode.value
+    LaunchedEffect(pendingCloudCode) {
+        val code = pendingCloudCode ?: return@LaunchedEffect
+        host.cloudAuthCode.value = null
+        runCatching {
+            service.request("/cloud/pair", json("code" to code))
+        }.onSuccess {
+            toast("云服务登录成功")
+            cloudRevision++
+            refreshing++
+        }.onFailure { err ->
+            toast(if (err is ServiceError) err.message.orEmpty() else "云服务绑定失败，请重试或手动输入配对码")
+        }
     }
 
     // The player may finish writing its final position after the Activity resumes.
@@ -348,7 +364,8 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                                     onSourceEditor = { sourceEditor = it },
                                     themeMode = themeMode,
                                     onThemeChange = updateTheme,
-                                    changed = { refreshing++ }
+                                    changed = { refreshing++ },
+                                    externalRevision = cloudRevision
                                 )
                             }
                         }

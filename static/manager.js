@@ -183,4 +183,124 @@
             if (dirtyCards.has(card)) saveAllArtwork();
         });
     });
+
+    // Plus 在线全量海报检索与即时下载替换
+    const remoteModalEl = document.querySelector("[data-remote-artwork-modal]");
+    if (remoteModalEl) {
+        const remoteTitle = remoteModalEl.querySelector("[data-remote-title]");
+        const remoteControls = remoteModalEl.querySelector("[data-remote-controls]");
+        const remoteStatus = remoteModalEl.querySelector("[data-remote-status]");
+        const remoteGrid = remoteModalEl.querySelector("[data-remote-grid]");
+        let currentCard = null, currentTitleId = "", currentData = null, activeKind = "posters", activeLang = "all";
+        const KIND_TO_DB = { posters: "poster", backdrops: "landscape_poster", logos: "logo" };
+
+        function renderRemoteGrid() {
+            if (!currentData) return;
+            const list = (currentData[activeKind] || []).filter((item) => {
+                if (activeLang === "all") return true;
+                if (activeLang === "null") return item.language === null || item.language === "";
+                return item.language === activeLang;
+            });
+            remoteGrid.replaceChildren();
+            if (!list.length) {
+                remoteStatus.textContent = "该筛选条件下暂无候选图片。";
+                return;
+            }
+            remoteStatus.textContent = `共 ${list.length} 张候选图片，点击即可下载并替换为主图。`;
+            const isPoster = activeKind === "posters";
+            const size = isPoster ? "w342" : "w500";
+            for (const item of list) {
+                const col = document.createElement("div");
+                col.className = isPoster ? "col-6 col-sm-4 col-md-3 col-lg-2" : "col-12 col-sm-6 col-lg-4";
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "btn p-0 w-100 text-start border rounded-3 overflow-hidden bg-body-tertiary";
+                const img = document.createElement("img");
+                img.className = `w-100 d-block ${activeKind === "logos" ? "object-fit-contain p-2" : "object-fit-cover"}`;
+                img.style.aspectRatio = isPoster ? "2 / 3" : "16 / 9";
+                img.loading = "lazy";
+                img.src = `/manager/artwork/remote-thumb?size=${size}&path=${encodeURIComponent(item.file_path)}`;
+                const meta = document.createElement("div");
+                meta.className = "px-2 py-1 small text-body-secondary d-flex justify-content-between";
+                meta.textContent = `${item.language || "无字"} · ${item.width}×${item.height}`;
+                btn.append(img, meta);
+                btn.addEventListener("click", () => applyRemote(item.file_path, btn));
+                col.append(btn);
+                remoteGrid.append(col);
+            }
+        }
+
+        async function applyRemote(filePath, button) {
+            button.disabled = true;
+            remoteStatus.textContent = "正在下载并更新主图…";
+            try {
+                const resp = await fetch(`/manager/${encodeURIComponent(currentTitleId)}/artwork/remote`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Accept: "application/json" },
+                    body: JSON.stringify({ artwork_type: KIND_TO_DB[activeKind], file_path: filePath }),
+                });
+                const data = await resp.json();
+                if (!resp.ok || !data.ok) throw new Error(data.message || "更新失败");
+                const preview = currentCard?.querySelector(`[data-preview-type="${activeKind}"]`);
+                if (preview && data.src) {
+                    preview.src = data.src;
+                    preview.classList.remove("d-none");
+                    preview.parentElement?.querySelector(".image-fallback")?.classList.add("d-none");
+                }
+                const dl = currentCard?.querySelector(`[data-artwork-download="${activeKind}"]`);
+                if (dl && data.original) dl.href = data.original;
+                window.showAppToast?.("在线图片已下载并设为当前主图", "success");
+                bootstrap.Modal.getInstance(remoteModalEl)?.hide();
+            } catch (err) {
+                remoteStatus.textContent = err.message;
+                button.disabled = false;
+            }
+        }
+
+        remoteModalEl.querySelectorAll("[data-remote-kind]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                activeKind = btn.dataset.remoteKind;
+                remoteModalEl.querySelectorAll("[data-remote-kind]").forEach((b) => b.classList.toggle("active", b === btn));
+                renderRemoteGrid();
+            });
+        });
+        remoteModalEl.querySelectorAll("[data-remote-lang]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                activeLang = btn.dataset.remoteLang;
+                remoteModalEl.querySelectorAll("[data-remote-lang]").forEach((b) => b.classList.toggle("active", b === btn));
+                renderRemoteGrid();
+            });
+        });
+
+        document.querySelectorAll("[data-remote-artwork-open]").forEach((trigger) => {
+            trigger.addEventListener("click", async () => {
+                currentCard = trigger.closest(".overview-card");
+                currentTitleId = trigger.dataset.titleId || "";
+                remoteTitle.textContent = `《${trigger.dataset.titleName || ""}》在线全量图库`;
+                currentData = null;
+                remoteControls.hidden = true;
+                remoteGrid.replaceChildren();
+                remoteStatus.textContent = "正在从云端拉取 TMDB 全部候选图片…";
+                bootstrap.Modal.getOrCreateInstance(remoteModalEl).show();
+                try {
+                    const resp = await fetch(`/manager/${encodeURIComponent(currentTitleId)}/artwork/remote`);
+                    const data = await resp.json();
+                    if (!resp.ok || !data.ok) {
+                        remoteStatus.innerHTML = "";
+                        const msg = document.createTextNode(`${data.message || "无法获取在线图库"} `);
+                        const link = document.createElement("a");
+                        link.href = "/settings#cloud";
+                        link.textContent = "前往设置 → 云服务";
+                        remoteStatus.append(msg, link);
+                        return;
+                    }
+                    currentData = data;
+                    remoteControls.hidden = false;
+                    renderRemoteGrid();
+                } catch {
+                    remoteStatus.textContent = "无法连接本机服务，请稍后重试。";
+                }
+            });
+        });
+    }
 })();

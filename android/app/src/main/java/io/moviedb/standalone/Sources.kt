@@ -536,6 +536,7 @@ internal fun Sources(page: JSONObject, actions: Actions, setup: Boolean, split: 
     }
     if (setup) {
         Pane("添加片源", { actions.open(HOME) }) {
+            item { CloudAccountBlock(page.optJSONObject("cloud"), actions) }
             items(drives) { drive ->
                 Link(drive.text("display_name"), drive.text("summary"), { DriveLogo(drive) }) {
                     mount = drive.text("mount"); kind = drive.text("kind")
@@ -654,10 +655,12 @@ private fun SetupMetadata(page: JSONObject, actions: Actions, back: () -> Unit, 
     var accelerate by remember { mutableStateOf(false) }
     var tested by remember(token, proxy, accelerate) { mutableStateOf<JSONObject?>(null) }
     val saved = page.optJSONObject("saved")?.optBoolean("TMDB_TOKEN") == true
-    val ready = tested?.optBoolean("image_ok") == true
+    val cloudSignedIn = page.optJSONObject("cloud")?.optBoolean("signed_in") == true
+    val ready = tested?.optBoolean("image_ok") == true || (cloudSignedIn && token.isBlank() && proxy.isBlank())
     Pane("海报和影视资料", { if (!form.busy) back() }) {
         item { Block("TMDB") {
-            if (saved) Muted("密钥已保存，留空沿用。")
+            if (cloudSignedIn) Muted("已登录云服务：将自动使用 TMDB 加速通道与内置 AI，留空即可直接建立媒体库。")
+            else if (saved) Muted("密钥已保存，留空沿用。")
             else if (page.optBoolean("tmdb_builtin")) Muted("已内置 TMDB 密钥，可以留空。")
             else Muted("请填写 API 读访问令牌或 32 位 API Key。")
             Input("TMDB 密钥", token, true) { token = it; form.error = "" }

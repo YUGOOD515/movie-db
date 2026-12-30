@@ -1,6 +1,9 @@
 package io.moviedb.standalone
 
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import org.json.JSONArray
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -135,6 +138,7 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
     val selected = media.text("media_id")
     val choices = remember { mutableStateMapOf<String, Int>() }
     var removal by remember { mutableStateOf<JSONObject?>(null) }
+    var remoteCatalog by remember { mutableStateOf<JSONObject?>(null) }
     val options = remember(media) {
         ArtworkKind.entries.associateWith { media.getJSONObject("image_options").rows(it.group) }
     }
@@ -199,6 +203,11 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         if (!fromDetail) TextButton({ close(); actions.open(media.text("detail_url")) }, enabled = !actions.busy) { Text("查看详情") }
+                        TextButton({
+                            actions.run {
+                                remoteCatalog = actions.api.request("/manager/$selected/artwork/remote")
+                            }
+                        }, enabled = !actions.busy) { Text("更多在线图片") }
                         TextButton({ actions.run { removal = JSONObject(nativeCall("removal_preview", selected).toString()) } }) {
                             Text("从媒体库移除", color = MaterialTheme.colorScheme.error)
                         }
@@ -217,6 +226,78 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
                 }
             }
         }
+    }
+    remoteCatalog?.let { catalog ->
+        val remoteRows = catalog.rows(kind.group)
+        val isPoster = kind == ArtworkKind.Poster
+        val thumbSize = if (isPoster) "w342" else "w500"
+        AlertDialog(
+            onDismissRequest = { if (!actions.busy) remoteCatalog = null },
+            title = { Text("在线全量${kind.label}（${remoteRows.size}）") },
+            text = {
+                if (remoteRows.isEmpty()) {
+                    Muted("暂无更多在线${kind.label}")
+                } else {
+                    LazyRow(Modifier.height(180.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(remoteRows) { item ->
+                            val filePath = item.text("file_path")
+                            var bitmap by remember(filePath) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+                            LaunchedEffect(filePath) {
+                                val bytes = actions.api.requestBytes("/manager/artwork/remote-thumb?size=$thumbSize&path=" + Uri.encode(filePath))
+                                if (bytes != null) {
+                                    bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                }
+                            }
+                            Column(
+                                Modifier
+                                    .width(if (isPoster) 100.dp else 180.dp)
+                                    .clickable(enabled = !actions.busy) {
+                                        actions.post(
+                                            "/manager/$selected/artwork/remote",
+                                            json("artwork_type" to kind.field, "file_path" to filePath),
+                                        ) {
+                                            remoteCatalog = null
+                                            close()
+                                            actions.refresh()
+                                            actions.toast("在线图片已下载并设为主图")
+                                        }
+                                    },
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(if (isPoster) 2f / 3 else 16f / 9)
+                                        .clip(MaterialTheme.shapes.small)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val img = bitmap
+                                    if (img != null) {
+                                        Image(
+                                            img,
+                                            contentDescription = null,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = if (kind == ArtworkKind.Logo) ContentScale.Fit else ContentScale.Crop,
+                                        )
+                                    } else {
+                                        Glyph("image", MaterialTheme.colorScheme.onSurface.copy(.4f))
+                                    }
+                                }
+                                Text(
+                                    "${item.text("language").ifBlank { "无字" }} · ${item.optInt("width")}×${item.optInt("height")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ remoteCatalog = null }) { Text("关闭") } },
+        )
     }
     removal?.let { plan ->
         val episodes = plan.optInt("episodes").takeIf { it > 0 }?.let { "共 $it 集，" }.orEmpty()

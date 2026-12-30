@@ -19,6 +19,82 @@
     // 连接成功、最后要写入的可选服务（跳过的不写，保留已有配置）
     const enabled = { ai: false, mdblist: false };
     let aiPresets = null;
+    const cloudBadge = root.querySelector("[data-onboard-cloud-badge]");
+    const cloudLoginButton = root.querySelector("[data-onboard-cloud-login]");
+    let cloudPollTimer = null, cloudInfo = null;
+    async function openExternal(url) {
+        if (window.pywebview?.api?.open_external) {
+            try {
+                const ok = await window.pywebview.api.open_external(url);
+                if (ok) return true;
+            } catch {}
+        }
+        return Boolean(window.open(url, "_blank", "noopener"));
+    }
+    function stopCloudPoll() {
+        if (cloudPollTimer) { clearInterval(cloudPollTimer); cloudPollTimer = null; }
+    }
+    function applyCloudSignedIn(info, { recheckTmdb = false } = {}) {
+        if (!info?.signed_in) return false;
+        stopCloudPoll();
+        cloudInfo = info;
+        if (state) state.cloud = info;
+        if (cloudBadge) {
+            cloudBadge.hidden = false;
+            cloudBadge.textContent = `已登录云服务（${info.account?.display_name || "已绑定"}）· 已开启 TMDB 加速与内置 AI`;
+        }
+        if (cloudLoginButton) cloudLoginButton.hidden = true;
+        if (recheckTmdb) {
+            tmdbCheck = post("/setup/test/tmdb", payload({ with_posters: !postersShown })).then(result => {
+                tests.tmdb = result;
+                tmdbResult(result);
+                syncProgress();
+                if (at === "tmdb" && tmdbReady()) finish(useExistingButton);
+                return result;
+            });
+        }
+        return true;
+    }
+    function startCloudPoll() {
+        stopCloudPoll();
+        let tries = 0;
+        cloudPollTimer = setInterval(async () => {
+            if (++tries > 120) { stopCloudPoll(); return; }
+            try {
+                const response = await fetch("/cloud/status", { headers: { Accept: "application/json" } });
+                if (!response.ok) return;
+                const info = await response.json();
+                applyCloudSignedIn(info, { recheckTmdb: true });
+            } catch {}
+        }, 1500);
+    }
+    addEventListener("beforeunload", stopCloudPoll);
+    cloudLoginButton?.addEventListener("click", async () => {
+        const res = await post("/cloud/login/start", {});
+        if (res.ok && res.login_url) {
+            const opened = await openExternal(res.login_url);
+            if (cloudBadge) {
+                cloudBadge.hidden = false;
+                const link = document.createElement("a");
+                link.href = res.login_url;
+                link.target = "_blank";
+                link.rel = "noopener";
+                link.textContent = opened ? "若未弹出，点此打开" : "点此打开登录页";
+                cloudBadge.replaceChildren(
+                    opened ? "已在浏览器打开微信 / 手机号登录页，完成授权后本窗口将自动同步。" : "未能自动拉起浏览器，请",
+                    " ",
+                    link
+                );
+            }
+            startCloudPoll();
+        } else if (cloudBadge) {
+            cloudBadge.hidden = false;
+            cloudBadge.textContent = "可在完成引导后前往「设置 → 云服务」输入配对码登录。";
+        }
+    });
+    fetch("/cloud/status").then(r => r.ok ? r.json() : null).then(info => {
+        applyCloudSignedIn(info);
+    }).catch(() => {});
     const useExistingButton = root.querySelector("[data-drive-use-existing]");
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const field = name => form.elements.namedItem(name);
@@ -67,11 +143,18 @@
         if (button) button.toggleAttribute("aria-busy", value);
     }
 
+    // 已登录云服务且 TMDB 连通时，无需再让用户手动填写 TMDB / AI / MDBList 密钥
+    const cloudSignedIn = () => Boolean(cloudInfo?.signed_in || state?.cloud?.signed_in);
+
     // ------------------------------------------------------------ 场景切换
 
     function syncProgress() {
-        // TMDB 自动连通时不占步骤
-        const steps = STEPS.filter(step => step !== "tmdb" || !tmdbReady());
+        // TMDB 自动连通时不占步骤；云登录时 AI/MDBList 也零配置跳过
+        const steps = STEPS.filter(step => {
+            if (step === "tmdb" && tmdbReady()) return false;
+            if ((step === "ai" || step === "mdblist") && cloudSignedIn()) return false;
+            return true;
+        });
         const index = steps.indexOf(at);
         progress.hidden = index < 0;
         progress.querySelectorAll("li").forEach(item => {
@@ -147,8 +230,13 @@
 
     async function afterDrive() {
         await tmdbCheck;
-        if (tmdbReady()) go("ai");
-        else { prepareTmdb(); go("tmdb"); }
+        if (tmdbReady()) {
+            if (cloudSignedIn()) { finish(useExistingButton); return; }
+            go("ai");
+        } else {
+            prepareTmdb();
+            go("tmdb");
+        }
     }
 
     // AI 与评分：连接成功后进入下一步；成功但带提醒（例如模型名不在列表里）时先停下，再点一次继续

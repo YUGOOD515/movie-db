@@ -13,10 +13,11 @@
 
 ![设置页](../images/settings.webp)
 
-媒体库建好后，侧栏“管理 → 设置”（`/settings`）分为四栏：
+媒体库建好后，侧栏“管理 → 设置”（`/settings`）分为五栏：
 
 | 分栏 | 内容 |
 |---|---|
+| 云服务 | 账号与订阅（微信/手机登录、配对码、兑换码、AI 额度）、隐私与诊断（匿名统计开关、脱敏诊断上报） |
 | 连接 | 播放器、ffprobe、云端只读快照、本机端口 |
 | 数据提供商 | TMDB、MDBList、IMDb 数据 |
 | AI | 识别平台、模型、接口地址与并发等 |
@@ -130,6 +131,17 @@
 | `MOVIEDB_SYNC_TOKEN` | 同步令牌，设置后自动同步 |
 | `MOVIEDB_SYNC_URL` | 入口 Worker 地址 |
 | `MOVIEDB_SYNC_DISABLED` | 设为 `1` 临时关闭自动同步 |
+
+**云服务与隐私诊断**（可选，自备密钥始终优先）
+
+| 变量 | 说明 |
+|---|---|
+| `MOVIEDB_CLOUD_GATEWAY_URL` | MovieDB 云服务边缘网关地址，默认 `https://cloud.yu2yu2.dpdns.org` |
+| `MOVIEDB_CLOUD_PORTAL_URL` | 账号与订阅门户地址（WorkBuddy 托管） |
+| `MOVIEDB_CLOUD_DISABLED` | 设为 `1` 彻底禁用云账号与云端加速通道 |
+| `MOVIEDB_CLOUD_TMDB_DISABLED` | 设为 `1` 停用云端 TMDB 通道，改走本机直连或代理 |
+| `MOVIEDB_CLOUD_AI_DISABLED` | 设为 `1` 停用云端托管 AI 识别 |
+| `MOVIEDB_TELEMETRY` | 匿名运行统计开关，默认 `1`（仅采集版本、错误码与耗时，绝不含文件名、路径或凭据）；设为 `0` 关闭 |
 
 更新代码后可运行 `uv run python scripts/check_env.py` 核对 `.env` 与 `.env.example`：只比较变量名、不输出值，列出缺少、未登记、重复以及可选未设置的变量。
 

@@ -154,6 +154,12 @@ else:
           hint="填写后改用这个程序" + ("，可以直接选择 .app；留空使用内置 mpv 或自动查找。" if IS_MACOS else "；留空自动查找。")),
     )
 SECTIONS: tuple[Section, ...] = (
+    Section("cloud", "云服务", "账号、订阅与隐私诊断", (
+        Group("privacy", "隐私与诊断", "仅统计版本、错误码与耗时，绝不采集片名、路径或凭据", (
+            S("MOVIEDB_TELEMETRY", "匿名运行统计", "bool", True,
+              hint="关闭后不再上报任何匿名运行统计；主动提交诊断日志不受此开关影响。"),
+        ), icon="shield-check"),
+    ), icon="cloud-check", hue="blue"),
     Section("connection", "连接", "播放器与本机服务", (
         Group("player", "播放器", "播放影片并记录观看进度", PLAYER_SETTINGS, test="player", icon="circle-play"),
         Group("ffprobe", "ffprobe", "读取分辨率、HDR 与音轨", (
@@ -245,7 +251,8 @@ def _tmdb_status() -> dict:
     source = tmdb.token_source()
     if not source:
         return {"state": "warn", "text": "未配置"}
-    return _ok("自己的密钥" if source == "user" else "内置密钥")
+    labels = {"user": "自己的密钥", "cloud": "云端加速通道", "builtin": "内置密钥"}
+    return _ok(labels.get(source, "内置密钥"))
 
 
 def _player_status() -> dict:
@@ -282,30 +289,49 @@ def imdb_status(index: dict) -> dict:
 def statuses() -> dict:
     env = os.environ.get
     ffprobe = setup_wizard.ffprobe_status()
-    from services import cloud_sync
-    from services import imdb_identity
+    from services import cloud_account, cloud_sync, imdb_identity, telemetry
 
     sync_token = bool(env("MOVIEDB_SYNC_TOKEN", "").strip())
+    if env("MDBLIST_APIKEY", "").strip():
+        mdblist_state = _ok("自己的密钥")
+    elif cloud_account.can_use_mdblist_cloud():
+        mdblist_state = _ok("云端共享缓存")
+    else:
+        mdblist_state = {"state": "off", "text": "未配置"}
+
+    if llm.has_user_config():
+        llm_state = _ok("自己的密钥")
+    elif llm.using_cloud():
+        quota = ((cloud_account.status().get("account") or {}).get("quota") or {})
+        rem = quota.get("remaining")
+        llm_state = _ok(f"云端 AI · 剩余 {rem} 次" if rem is not None else "云端 AI")
+    else:
+        llm_state = {"state": "off", "text": "已关闭"}
+
+    privacy_state = _ok("匿名统计已开启") if telemetry.enabled() else {"state": "off", "text": "已关闭"}
     return {
+        "privacy": privacy_state,
         "player": _player_status(),
         "ffprobe": _ok(_short_version(ffprobe["version"])) if ffprobe["ok"] else {"state": "warn", "text": "未找到"},
         "sync": _ok() if cloud_sync.is_enabled() else {"state": "off", "text": "已关闭" if sync_token else "未配置"},
         "app": {"state": "warn", "text": "等待重启"} if _pending_restart else _ok(),
         "tmdb": _tmdb_status(),
-        "mdblist": _ok() if env("MDBLIST_APIKEY", "").strip() else {"state": "off", "text": "未配置"},
+        "mdblist": mdblist_state,
         "imdb": imdb_status(imdb_identity.status()),
-        "llm": _ok() if llm.is_configured() else {"state": "off", "text": "已关闭"},
+        "llm": llm_state,
     }
 
 
 def state(*, restart_supported: bool) -> dict:
-    from services import imdb_identity
+    from services import cloud_account, imdb_identity
     return {
         "values": {name: item.display() for name, item in FIELDS.items() if not item.secret},
         "saved": {name: bool(os.environ.get(name, "").strip()) for name, item in FIELDS.items() if item.secret},
         "status": statuses(),
         "presets": setup_wizard.LLM_PRESETS,
-        "ai_enabled": llm.is_configured(),
+        "ai_enabled": llm.has_user_config(),
+        "ai_cloud": llm.using_cloud(),
+        "cloud": cloud_account.status(),
         "pending_restart": sorted(_pending_restart),
         "restart_supported": restart_supported,
         "imdb": imdb_identity.status(),

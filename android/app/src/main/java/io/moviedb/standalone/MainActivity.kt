@@ -14,6 +14,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
@@ -120,7 +121,18 @@ object Backend {
 
 class MainActivity : ComponentActivity() {
     internal val playbackRevision = mutableIntStateOf(0)
+    internal val cloudAuthCode = mutableStateOf<String?>(null)
     private var pendingArtwork: File? = null
+
+    private fun handleCloudAuthIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "moviedb" && data.host == "cloud-auth") {
+            val code = data.getQueryParameter("code")?.trim().orEmpty()
+            if (code.isNotEmpty()) {
+                cloudAuthCode.value = code
+            }
+        }
+    }
 
     internal fun exportArtwork(path: String) {
         if (!path.startsWith("images/")) return
@@ -169,9 +181,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleCloudAuthIntent(intent)
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         status(if (BuildConfig.BUILD_TYPE == "smoke") "正在验证网盘读取与视频入库…" else "正在打开 MovieDB…")
         Backend.start(this)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleCloudAuthIntent(intent)
     }
 
     fun status(message: String) {

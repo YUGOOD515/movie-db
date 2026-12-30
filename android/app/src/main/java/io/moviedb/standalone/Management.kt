@@ -1,6 +1,9 @@
 package io.moviedb.standalone
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import org.json.JSONArray
@@ -48,13 +51,13 @@ internal fun Management(path: String, service: LocalService, host: MainActivity,
                         open: (String) -> Unit, back: () -> Unit, toast: (String) -> Unit,
                         split: Boolean, onSourceEditor: (Boolean) -> Unit,
                         themeMode: String, onThemeChange: (String) -> Unit,
-                        changed: () -> Unit) {
+                        changed: () -> Unit, externalRevision: Int = 0) {
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var failure by remember { mutableStateOf(false) }
     val actions = remember { Actions(service, scope, open, back, toast) { revision++; changed() } }
-    LaunchedEffect(revision) {
+    LaunchedEffect(revision, externalRevision) {
         failure = false
         try {
             do {
@@ -344,6 +347,9 @@ private fun SettingsSection(state: JSONObject, selected: JSONObject, actions: Ac
                 } }, enabled = confirm == info.text("confirm") && parts.isNotEmpty()) { Text("永久清除所选数据") }
             }
         } else {
+            if (section == "cloud") item {
+                CloudAccountBlock(state.optJSONObject("cloud"), actions)
+            }
             items(selected.rows("groups").filter { it.text("id") != "app" }) { group ->
                 val id = group.text("id")
                 Block(group.text("title"), group.text("icon")) {
@@ -387,6 +393,45 @@ private fun SettingsSection(state: JSONObject, selected: JSONObject, actions: Ac
                         Text(if (advanced) "收起高级设置" else "高级设置")
                     }
                     if (id == "imdb") TextButton({ actions.post("/settings/imdb-episodes") { actions.open("/tasks") } }) { Text("更新 IMDb 数据") }
+                    if (id == "privacy") {
+                        var diagPreview by remember { mutableStateOf<JSONObject?>(null) }
+                        var diagNote by remember { mutableStateOf("") }
+                        var diagCode by remember { mutableStateOf("") }
+                        TextButton({
+                            actions.run {
+                                diagCode = ""
+                                diagNote = ""
+                                diagPreview = actions.api.request("/settings/diagnostics/preview")
+                            }
+                        }) { Text("预览并上报诊断日志") }
+                        diagPreview?.let { preview ->
+                            AlertDialog(
+                                onDismissRequest = { if (!actions.busy) diagPreview = null },
+                                title = { Text("上报诊断日志") },
+                                text = {
+                                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Muted("已自动剥离密钥、Cookie、令牌与路径（脱敏 ${preview.optInt("redactions")} 处）。上传后返回 6 位诊断码。")
+                                        Input("问题描述（可选）", diagNote) { diagNote = it }
+                                        if (diagCode.isNotBlank()) Text("上传成功，诊断码：$diagCode", fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            preview.text("log_text").ifBlank { "（当前无日志文件，可仅提交问题描述）" }.take(2000),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton({
+                                        actions.post("/settings/diagnostics/upload", json("note" to diagNote, "include_log" to true)) {
+                                            diagCode = it.text("code")
+                                            actions.toast("诊断码：$diagCode")
+                                        }
+                                    }, enabled = !actions.busy) { Text("确认上传") }
+                                },
+                                dismissButton = { TextButton({ diagPreview = null }) { Text("关闭") } },
+                            )
+                        }
+                    }
                     if (id == "llm") {
                         if (requiresNewKey()) Muted("接口地址已变更，请填写对应平台的 API Key。")
                         var models by remember { mutableStateOf(emptyList<String>()) }
@@ -418,6 +463,76 @@ private fun SettingsSection(state: JSONObject, selected: JSONObject, actions: Ac
                 actions.post("/settings/save", body) { actions.toast("已保存"); actions.refresh() }
             }, Modifier.fillMaxWidth().height(50.dp), enabled = !actions.busy && !requiresNewKey() &&
                 (changes.isNotEmpty() || cleared.isNotEmpty() || ai != state.optBoolean("ai_enabled"))) { Text("保存设置") } }
+        }
+    }
+}
+
+@Composable
+internal fun CloudAccountBlock(cloud: JSONObject?, actions: Actions) {
+    val context = LocalContext.current
+    val signedIn = cloud?.optBoolean("signed_in") == true
+    val account = cloud?.optJSONObject("account")
+    var pairCode by rememberSaveable { mutableStateOf("") }
+    var redeemCode by rememberSaveable { mutableStateOf("") }
+
+    Block("账号与订阅", "cloud-check") {
+        if (!signedIn || account == null) {
+            Muted("登录后即可免配置使用 TMDB 加速通道、内置 AI 识别额度与多平台评分；自备密钥始终免费。")
+            TextButton({
+                actions.post("/cloud/login/start", json("callback" to "moviedb://cloud-auth")) { res ->
+                    val url = res.text("login_url")
+                    if (url.isNotBlank()) {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            .onFailure { actions.toast("无法打开系统浏览器") }
+                    } else {
+                        actions.toast("请在账号中心获取 8 位配对码后粘贴到下方")
+                    }
+                }
+            }, enabled = !actions.busy) { Text("前往微信 / 手机号登录") }
+            Input("8 位配对码（例如 A7K9-M2PX）", pairCode) { pairCode = it }
+            Button({
+                actions.post("/cloud/pair", json("code" to pairCode)) {
+                    pairCode = ""
+                    actions.toast("设备绑定成功")
+                    actions.refresh()
+                }
+            }, Modifier.fillMaxWidth(), enabled = !actions.busy && pairCode.trim().length >= 6) { Text("用配对码绑定设备") }
+        } else {
+            val plus = account.optBoolean("active_plus")
+            val name = account.text("display_name").ifBlank { account.text("wb_uid").take(8) }
+            val quota = account.optJSONObject("quota")
+            val remaining = quota?.optInt("remaining") ?: 0
+            val used = quota?.optInt("used") ?: 0
+            val limit = quota?.optInt("limit") ?: 0
+            Text(
+                "${if (plus) "MovieDB Plus 订阅" else "免费基础版"} · $name",
+                style = listTitleStyle,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Muted("内置 AI 额度：剩余 $remaining 次（本周期已用 $used / $limit 次）")
+            Input("兑换内测码 / 订阅码", redeemCode) { redeemCode = it }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({
+                    actions.post("/cloud/redeem", json("code" to redeemCode)) {
+                        redeemCode = ""
+                        actions.toast("兑换成功，权益已生效")
+                        actions.refresh()
+                    }
+                }, enabled = !actions.busy && redeemCode.trim().length >= 6) { Text("兑换") }
+                TextButton({
+                    actions.run {
+                        actions.api.request("/cloud/status?refresh=1")
+                        actions.toast("已同步最新订阅与额度")
+                        actions.refresh()
+                    }
+                }, enabled = !actions.busy) { Text("刷新") }
+                TextButton({
+                    actions.post("/cloud/logout") {
+                        actions.toast("已退出登录")
+                        actions.refresh()
+                    }
+                }, enabled = !actions.busy) { Text("退出") }
+            }
         }
     }
 }

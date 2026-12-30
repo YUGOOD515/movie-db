@@ -168,6 +168,11 @@
                     </div>
                 </div>
                 <div class="flex-shrink-0 d-flex align-items-center gap-2">
+                    {% if not read_only and item.tmdb_id %}
+                        <button class="btn btn-sm artwork-menu-btn d-inline-flex align-items-center gap-1 text-nowrap" type="button" data-remote-artwork-open data-title-id="{{ item.media_id }}" data-title-name="{{ item.name }}" title="在线检索该作品全部高清海报、无字封面与剧照">
+                            {{ ui_icon('images', '') }}<span>更多图片</span>
+                        </button>
+                    {% endif %}
                     {% if item.missing %}<span class="health-badge" title="{{ item.missing }} 个源文件已失效">{{ ui_icon('triangle-alert', '') }}<span class="visually-hidden">个源文件已失效：</span>{{ item.missing }}</span>{% endif %}
                     <span class="artwork-pending-badge" data-artwork-pending>{{ ui_icon('pencil', '') }}未保存</span>
                 </div>

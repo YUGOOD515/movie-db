@@ -289,6 +289,7 @@
         }
         if (aiSwitch) { aiSwitch.checked = Boolean(data.ai_enabled); baselineAi = aiSwitch.checked; syncAi(); setupPresets(data.presets); }
         renderStatus(data.status);
+        renderCloud(data.cloud);
         renderImdb({ index: data.imdb, status: data.status.imdb });
         refreshPending();
         renderRestart(data.pending_restart, data.restart_supported);
@@ -518,13 +519,259 @@
         }
     }
 
+    // ------------------------------------------------------------ 云服务账号与主动诊断
+
+    const cloudPanel = root.querySelector("[data-cloud-panel]");
+    const cloudStatus = cloudPanel?.querySelector("[data-cloud-status]");
+    const cloudStatusText = cloudPanel?.querySelector("[data-cloud-status-text]");
+    const cloudSignedOut = cloudPanel?.querySelector("[data-cloud-signed-out]");
+    const cloudSignedIn = cloudPanel?.querySelector("[data-cloud-signed-in]");
+    const cloudLoginBtn = cloudPanel?.querySelector("[data-cloud-login]");
+    const cloudPairInput = cloudPanel?.querySelector("[data-cloud-pair-input]");
+    const cloudPairSubmit = cloudPanel?.querySelector("[data-cloud-pair-submit]");
+    const cloudRefreshBtn = cloudPanel?.querySelector("[data-cloud-refresh]");
+    const cloudPortalLink = cloudPanel?.querySelector("[data-cloud-portal]");
+    const cloudLogoutBtn = cloudPanel?.querySelector("[data-cloud-logout]");
+    const cloudTierLabel = cloudPanel?.querySelector("[data-cloud-tier-label]");
+    const cloudTierDetail = cloudPanel?.querySelector("[data-cloud-tier-detail]");
+    const cloudChannels = cloudPanel?.querySelector("[data-cloud-channels]");
+    const cloudQuotaText = cloudPanel?.querySelector("[data-cloud-quota-text]");
+    const cloudQuotaHint = cloudPanel?.querySelector("[data-cloud-quota-hint]");
+    const cloudQuotaBar = cloudPanel?.querySelector("[data-cloud-quota-bar]");
+    const cloudRedeemInput = cloudPanel?.querySelector("[data-cloud-redeem-input]");
+    const cloudRedeemSubmit = cloudPanel?.querySelector("[data-cloud-redeem-submit]");
+    const cloudFeedback = cloudPanel?.querySelector("[data-cloud-feedback]");
+
+    function setCloudFeedback(text, tone = "") {
+        if (!cloudFeedback) return;
+        cloudFeedback.textContent = text || "";
+        cloudFeedback.hidden = !text;
+        cloudFeedback.className = `px-3 pb-2 small ${tone === "danger" ? "text-danger" : tone === "success" ? "text-success" : "text-body-secondary"}`;
+    }
+
+    function renderCloud(cloud) {
+        if (!cloudPanel || !cloud) return;
+        const signedIn = Boolean(cloud.signed_in && cloud.account);
+        cloudSignedOut.hidden = signedIn;
+        cloudSignedIn.hidden = !signedIn;
+        cloudRefreshBtn.hidden = !signedIn;
+        cloudLogoutBtn.hidden = !signedIn;
+        cloudPortalLink.hidden = !cloud.portal_url;
+        if (cloud.portal_url) cloudPortalLink.href = cloud.portal_url;
+
+        if (!signedIn) {
+            cloudStatus.dataset.state = "off";
+            cloudStatusText.textContent = "未登录 · 登录后免配置享 TMDB 加速、内置 AI 额度与多平台评分";
+            return;
+        }
+        const acc = cloud.account;
+        const plus = Boolean(acc.active_plus);
+        const name = acc.display_name || (acc.wb_uid ? `用户 ${acc.wb_uid.slice(0, 8)}` : "已登录");
+        cloudStatus.dataset.state = cloud.offline ? "warn" : "ok";
+        cloudStatusText.textContent = cloud.offline
+            ? `已登录（离线缓存） · ${name}`
+            : `正常 · ${name} · ${plus ? "Plus 订阅" : "免费基础版"}`;
+        cloudTierLabel.textContent = plus ? "MovieDB Plus 订阅" : "免费基础版";
+        cloudTierDetail.textContent = plus && acc.expires_at
+            ? `有效期至 ${new Date(acc.expires_at * 1000).toLocaleDateString("zh-CN")}`
+            : "兑换内测码或订阅码即可解锁高速 TMDB、每月 500 次 AI、共享评分与全量在线海报。";
+
+        const ch = cloud.active_channels || {};
+        const tags = [];
+        if (ch.tmdb) tags.push("TMDB 云加速");
+        if (ch.llm) tags.push("云端 AI");
+        if (ch.mdblist) tags.push("云端评分");
+        if (ch.remote_artwork) tags.push("全量海报");
+        cloudChannels.textContent = tags.length ? `生效中：${tags.join(" · ")}` : "当前优先使用你的自备密钥/代理";
+
+        const q = acc.quota || {};
+        const rem = Number(q.remaining ?? 0);
+        const limit = Number(q.limit ?? 0);
+        const used = Number(q.used ?? 0);
+        const bonus = Number(q.bonus ?? 0);
+        cloudQuotaText.textContent = `剩余 ${rem} 次`;
+        cloudQuotaHint.textContent = `周期已用 ${used} / ${limit} 次` + (bonus > 0 ? ` · 永久加油包 ${bonus} 次` : "");
+        const pct = limit > 0 ? Math.min(100, Math.round((Math.max(0, limit - used) / limit) * 100)) : 0;
+        cloudQuotaBar.style.width = `${pct}%`;
+    }
+
+    let cloudPollTimer = null;
+    function stopCloudPoll() {
+        if (cloudPollTimer) { clearInterval(cloudPollTimer); cloudPollTimer = null; }
+    }
+    function startCloudPoll() {
+        stopCloudPoll();
+        let tries = 0;
+        cloudPollTimer = setInterval(async () => {
+            if (++tries > 120) { stopCloudPoll(); return; }
+            try {
+                const info = await request("/cloud/status");
+                if (info?.signed_in) {
+                    stopCloudPoll();
+                    renderCloud(info);
+                    await load();
+                    setCloudFeedback("登录成功，云端加速与 AI 识别已就绪。", "success");
+                }
+            } catch {}
+        }, 1500);
+    }
+    addEventListener("beforeunload", stopCloudPoll);
+
+    async function openExternal(url) {
+        if (window.pywebview?.api?.open_external) {
+            try {
+                const ok = await window.pywebview.api.open_external(url);
+                if (ok) return true;
+            } catch {}
+        }
+        return Boolean(window.open(url, "_blank", "noopener"));
+    }
+
+    cloudLoginBtn?.addEventListener("click", async () => {
+        setCloudFeedback("");
+        cloudLoginBtn.disabled = true;
+        try {
+            const res = await request("/cloud/login/start", {});
+            if (!res.ok) throw new Error(res.message || "无法发起登录");
+            if (res.login_url) {
+                const opened = await openExternal(res.login_url);
+                if (cloudFeedback) {
+                    const link = document.createElement("a");
+                    link.href = res.login_url;
+                    link.target = "_blank";
+                    link.rel = "noopener";
+                    link.textContent = opened ? "若未弹出，点此打开" : "点此打开登录页";
+                    cloudFeedback.hidden = false;
+                    cloudFeedback.className = "px-3 pb-2 small text-body-secondary";
+                    cloudFeedback.replaceChildren(
+                        opened
+                            ? "已在浏览器打开微信 / 手机号登录页，完成授权后本窗口将自动同步，或粘贴 8 位配对码。"
+                            : "未能自动拉起浏览器，请",
+                        " ",
+                        link
+                    );
+                }
+                startCloudPoll();
+            } else {
+                setCloudFeedback("尚未配置 WorkBuddy 门户地址（MOVIEDB_CLOUD_PORTAL_URL），请直接粘贴 8 位配对码登录。", "danger");
+            }
+        } catch (err) {
+            setCloudFeedback(err.message, "danger");
+        } finally {
+            cloudLoginBtn.disabled = false;
+        }
+    });
+
+    cloudPairSubmit?.addEventListener("click", async () => {
+        const code = cloudPairInput.value.trim();
+        if (!code) return setCloudFeedback("请输入 8 位配对码。", "danger");
+        cloudPairSubmit.disabled = true;
+        setCloudFeedback("正在绑定设备…");
+        try {
+            const res = await request("/cloud/pair", { code });
+            if (!res.ok) throw new Error(res.message || "绑定失败");
+            cloudPairInput.value = "";
+            renderCloud(res.cloud);
+            renderStatus(res.status);
+            setCloudFeedback("绑定成功，云端加速与 AI 识别已就绪。", "success");
+        } catch (err) {
+            setCloudFeedback(err.message, "danger");
+        } finally {
+            cloudPairSubmit.disabled = false;
+        }
+    });
+
+    cloudRedeemSubmit?.addEventListener("click", async () => {
+        const code = cloudRedeemInput.value.trim();
+        if (!code) return setCloudFeedback("请输入兑换码。", "danger");
+        cloudRedeemSubmit.disabled = true;
+        setCloudFeedback("正在兑换…");
+        try {
+            const res = await request("/cloud/redeem", { code });
+            if (!res.ok) throw new Error(res.message || "兑换失败");
+            cloudRedeemInput.value = "";
+            renderCloud(res.cloud);
+            renderStatus(res.status);
+            setCloudFeedback("兑换成功，订阅权益已立即生效。", "success");
+        } catch (err) {
+            setCloudFeedback(err.message, "danger");
+        } finally {
+            cloudRedeemSubmit.disabled = false;
+        }
+    });
+
+    cloudRefreshBtn?.addEventListener("click", async () => {
+        cloudRefreshBtn.disabled = true;
+        try {
+            const res = await request("/cloud/status?refresh=1");
+            if (res.ok) { renderCloud(res); await load(); setCloudFeedback("已同步最新订阅与额度。", "success"); }
+        } finally {
+            cloudRefreshBtn.disabled = false;
+        }
+    });
+
+    cloudLogoutBtn?.addEventListener("click", async () => {
+        if (!confirm("确定退出当前 MovieDB 云账号？退出后本地片库与播放不受影响。")) return;
+        cloudLogoutBtn.disabled = true;
+        try {
+            const res = await request("/cloud/logout", {});
+            if (res.ok) { renderCloud(res.cloud); renderStatus(res.status); setCloudFeedback("已退出登录。"); }
+        } finally {
+            cloudLogoutBtn.disabled = false;
+        }
+    });
+
+    const diagModal = document.querySelector("[data-diag-modal]");
+    const diagNote = diagModal?.querySelector("[data-diag-note]");
+    const diagSamples = diagModal?.querySelector("[data-diag-samples]");
+    const diagIncludeLog = diagModal?.querySelector("[data-diag-include-log]");
+    const diagMeta = diagModal?.querySelector("[data-diag-meta]");
+    const diagPreview = diagModal?.querySelector("[data-diag-preview]");
+    const diagResult = diagModal?.querySelector("[data-diag-result]");
+    const diagSubmit = diagModal?.querySelector("[data-diag-submit]");
+
+    diagModal?.addEventListener("show.bs.modal", async () => {
+        diagResult.textContent = "";
+        diagPreview.textContent = "正在生成脱敏预览…";
+        diagMeta.textContent = "加载中…";
+        const res = await request("/settings/diagnostics/preview").catch(() => ({ ok: false }));
+        if (!res.ok) {
+            diagPreview.textContent = "无法读取本地日志文件。";
+            diagMeta.textContent = "无日志";
+            return;
+        }
+        diagMeta.textContent = `${Math.max(1, Math.round((res.log_bytes || 0) / 1024))} KiB · 已自动脱敏 ${res.redactions || 0} 处`;
+        diagPreview.textContent = res.log_text || "（当前没有运行日志文件，仍可提交问题描述或翻车文件名样本）";
+    });
+
+    diagSubmit?.addEventListener("click", async () => {
+        diagSubmit.disabled = true;
+        diagResult.className = "small text-body-secondary";
+        diagResult.textContent = "正在上传脱敏诊断包…";
+        try {
+            const res = await request("/settings/diagnostics/upload", {
+                note: diagNote.value.trim(),
+                samples: diagSamples.value.trim(),
+                include_log: diagIncludeLog.checked,
+            });
+            if (!res.ok) throw new Error(res.message || "上传失败");
+            diagResult.className = "small text-success fw-semibold";
+            diagResult.textContent = `上传成功！诊断码：${res.code}（已保留 7 天，可直接发进交流群排查）`;
+        } catch (err) {
+            diagResult.className = "small text-danger";
+            diagResult.textContent = err.message;
+        } finally {
+            diagSubmit.disabled = false;
+        }
+    });
+
     // ------------------------------------------------------------ 事件
 
     form.addEventListener("input", refreshPending);
     form.addEventListener("change", refreshPending);
     form.addEventListener("submit", event => { event.preventDefault(); save(); });
     form.addEventListener("keydown", event => {
-        if (event.key !== "Enter" || !event.target.matches("input:not([type=checkbox])")) return;
+        if (event.key !== "Enter" || !event.target.matches("input[data-setting]:not([type=checkbox])")) return;
         event.preventDefault();
         if (dirtyCount()) save();
     });

@@ -157,6 +157,66 @@ def set_library_primary_artworks(
             _set_primary_artwork(db, title_id, artwork_type, position)
 
 
+def install_primary_artwork(
+    database_path: str | Path,
+    title_id: str,
+    artwork_type: str,
+    remote_path: str,
+    local_path: str,
+) -> int:
+    """将在线精选的新海报/背景/标志写入 title_artwork 并设为当前主图（position=1）。"""
+    if artwork_type not in ("poster", "landscape_poster", "logo"):
+        raise ValueError("图片类型无效。")
+    with closing(connect_writable(database_path)) as db, db:
+        if db.execute("SELECT 1 FROM title_basic WHERE title_id = ?", (title_id,)).fetchone() is None:
+            raise ValueError("作品不存在。")
+        existing = db.execute(
+            """
+            SELECT position
+              FROM title_artwork
+             WHERE title_id = ?
+               AND artwork_type = ?
+               AND (local_path = ? OR remote_path = ?)
+             LIMIT 1
+            """,
+            (title_id, artwork_type, local_path, remote_path),
+        ).fetchone()
+        if existing is not None:
+            position = int(existing["position"])
+            db.execute(
+                """
+                UPDATE title_artwork
+                   SET remote_path = ?,
+                       local_path = ?
+                 WHERE title_id = ?
+                   AND artwork_type = ?
+                   AND position = ?
+                """,
+                (remote_path, local_path, title_id, artwork_type, position),
+            )
+        else:
+            position = int(
+                db.execute(
+                    """
+                    SELECT COALESCE(MAX(position), 0) + 1
+                      FROM title_artwork
+                     WHERE title_id = ?
+                       AND artwork_type = ?
+                    """,
+                    (title_id, artwork_type),
+                ).fetchone()[0]
+            )
+            db.execute(
+                """
+                INSERT INTO title_artwork (title_id, artwork_type, position, remote_path, local_path)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (title_id, artwork_type, position, remote_path, local_path),
+            )
+        _set_primary_artwork(db, title_id, artwork_type, position)
+        return 1
+
+
 def _replace_title_cast(
     db: sqlite3.Connection,
     title_id: str,

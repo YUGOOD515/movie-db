@@ -78,6 +78,38 @@
                 {{ empty_state("还没有作品。", "clapperboard", "在“源数据”里添加网盘、选择扫描目录并确认关联后，作品会出现在这里。", url_for('media_sources'), "去源数据", primary=true) }}
             {% endif %}
         </section>
+
+        {% if not read_only %}
+        <div class="modal fade" id="remote-artwork-modal" tabindex="-1" aria-labelledby="remote-artwork-heading" aria-hidden="true" data-remote-artwork-modal>
+            <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+                <div class="modal-content squircle-card">
+                    <div class="modal-header border-0 pb-2">
+                        <div>
+                            <h2 class="modal-title fs-5" id="remote-artwork-heading" data-remote-title>在线全量图库</h2>
+                            <p class="small text-body-secondary mb-0">点击任意图片即下载并设为当前主图（Plus 专享）。</p>
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+                    </div>
+                    <div class="modal-body pt-2">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3" data-remote-controls hidden>
+                            <div class="segmented-control" role="tablist" data-remote-kind-tabs>
+                                <button class="btn btn-sm active" type="button" data-remote-kind="posters">竖版海报</button>
+                                <button class="btn btn-sm" type="button" data-remote-kind="backdrops">横版剧照</button>
+                                <button class="btn btn-sm" type="button" data-remote-kind="logos">片名 Logo</button>
+                            </div>
+                            <div class="segmented-control" role="group" data-remote-lang-tabs>
+                                <button class="btn btn-sm active" type="button" data-remote-lang="all">全部</button>
+                                <button class="btn btn-sm" type="button" data-remote-lang="zh">中文</button>
+                                <button class="btn btn-sm" type="button" data-remote-lang="null">无字封面</button>
+                            </div>
+                        </div>
+                        <div class="small text-body-secondary mb-3" data-remote-status role="status" aria-live="polite"></div>
+                        <div class="row g-3" data-remote-grid></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
     </div>
     {% else %}
     {# 源数据：左栏是网盘来源与已忽略，右栏是文件与作品的关联；筛选和状态切换放在页头右侧，与个性化页一致 #}

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -164,6 +165,25 @@ def unavailable_reason() -> str | None:
     return None
 
 
+def open_external_url(url: str) -> bool:
+    """用系统默认浏览器打开 http(s) 链接。
+
+    Windows / macOS 直接走系统关联（os.startfile / open），避免被编辑器或终端注入的 BROWSER 环境变量劫持。
+    """
+    if not isinstance(url, str) or urlparse(url).scheme not in ("http", "https"):
+        return False
+    try:
+        if os.name == "nt":
+            os.startfile(url)  # noqa: S606 — 只放行 http/https
+            return True
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", url])
+            return True
+    except OSError as error:
+        logger.warning("系统打开外部链接失败，改用 webbrowser：%s", error)
+    return bool(webbrowser.open(url))
+
+
 class Api:
     """页面里通过 window.pywebview.api 调用的方法（只在 MovieDB 窗口里存在）。"""
 
@@ -175,10 +195,7 @@ class Api:
         return True
 
     def open_external(self, url):
-        if isinstance(url, str) and urlparse(url).scheme in ("http", "https"):
-            webbrowser.open(url)
-            return True
-        return False
+        return open_external_url(url)
 
     def pick_path(self, mode="file", current=""):
         return self._shell.pick_path(mode, current if isinstance(current, str) else "")

@@ -87,6 +87,8 @@ Android 独立进程额外提供 `GET /android/portrait/<title_id>`，只接受�
 | GET | `/manager/tasks` · `/manager/tasks/detail?id=` | JSON | 后台任务列表与详情 |
 | GET/POST | `/manager/ratings/refresh` | JSON | 评分刷新状态 / 开始刷新 |
 | POST | `/manager/<title_id>/artwork` | 重定向 | 设置主海报、背景、Logo |
+| GET/POST | `/manager/<title_id>/artwork/remote` | JSON | Plus 在线全量海报/剧照/Logo 检索与下载替换主图 |
+| GET | `/manager/artwork/remote-thumb` | 图片字节 | 本机代理在线候选图缩略图，不向浏览器暴露设备令牌 |
 | GET/POST | `/title/<title_id>/deletion` | JSON | 删除预览（返回确认 token 和 HTML）/ 凭 token 执行删除 |
 
 关联任务允许部分文件成功；状态中的 `result.rows` 按文件返回 `index`、`path`、`written` 和 `error`。重试默认处理未关联文件；`action=retry` 携带单个任务的 `ids` 和可选 `indexes`（从 1 开始的失败文件序号列表）可只重试指定文件。任务详情中的文件提供 `job_id` / `index`，不需要向前端增加签名地址。`/manager/import/batch` 继续整批原子。
@@ -119,4 +121,11 @@ Android 入口另外注册 `POST /android/login/qr`。仅允许应用自身的�
 | GET/POST | `/settings/imdb-episodes` | 本机单集索引状态 / 后台检查更新；GET 支持 ETag，POST 新任务返回 202，重复任务返回 200；返回 `{ok, started, index}`，更新失败仍可使用旧索引 |
 | POST | `/settings/clear` | 清除本机数据，需输入确认词 |
 | POST | `/settings/restart` | 桌面版重启 |
+| GET | `/cloud/status` | 当前云账号、订阅等级、AI 额度与生效通道（`refresh=1` 强制同步） |
+| POST | `/cloud/login/start` | 生成防 CSRF `pair_state` 并返回 WorkBuddy 登录门户地址 |
+| GET | `/cloud/callback` | 接收登录门户回跳的 `code` 与 `state`，换取本机 `device_token` 并保存至 `local.db` |
+| POST | `/cloud/pair` | 通过 8 位配对码绑定当前设备 |
+| POST | `/cloud/redeem` | 兑换内测码 / Plus 订阅码 / AI 加油包 |
+| POST | `/cloud/logout` | 吊销当前设备令牌并清除本机云会话 |
+| GET/POST | `/settings/diagnostics/preview` · `/upload` | 生成脱敏日志预览 / 确认上传并返回 6 位诊断码 |
 | POST | `/desktop/show` | 桌面启动器专用（需 `X-MovieDB-Desktop: 1`） |

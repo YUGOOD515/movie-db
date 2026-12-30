@@ -49,7 +49,7 @@ def fingerprint():
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def _run(system, packet, tools, validate, *, usage=None):
+def _run(system, packet, tools, validate, *, usage=None, task=None):
     """每次均重建有界上下文；失败反馈供下一轮使用，不重复发送无限增长的对话。"""
     started = time.monotonic()
     trace = {"version": VERSION, "fingerprint": fingerprint(), "input": packet, "steps": [], "requests": 0, "tools": 0}
@@ -65,7 +65,7 @@ def _run(system, packet, tools, validate, *, usage=None):
         trace["requests"] += 1
         try:
             answer = llm.complete_json(system, encoded, max_tokens=6000 if "drafts" in packet else 800,
-                                       usage=usage, timeout=remaining)
+                                       usage=usage, timeout=remaining, task=task)
             calls = answer.get("tools")
             if calls is not None:
                 if not isinstance(calls, list) or not 1 <= len(calls) <= 3 or trace["tools"] + len(calls) > MAX_TOOLS:
@@ -187,7 +187,7 @@ def plan_groups(database, path, drafts):
 
     usage = {}
     try:
-        planned, trace = _run(GROUP_PROMPT, packet, {"list_files": list_files}, validate, usage=usage)
+        planned, trace = _run(GROUP_PROMPT, packet, {"list_files": list_files}, validate, usage=usage, task="group_v2")
     except (requests.RequestException, throttle.RateLimitError):
         return drafts
     result = planned if planned is not None else drafts
@@ -264,5 +264,5 @@ def repair(database, context, result, *, usage=None):
         return value
 
     value, trace = _run(IDENTIFY_PROMPT, packet, {"list_children": children, "search_tmdb": search,
-                       "title_details": resolve, "episodes": episodes}, validate, usage=usage)
+                       "title_details": resolve, "episodes": episodes}, validate, usage=usage, task="identify_v2")
     return {**(value if value is not None else result), "harness": trace}

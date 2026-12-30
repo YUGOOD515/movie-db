@@ -132,12 +132,14 @@ def clear(app, parts) -> dict:
     if "config" in selected:
         if local.exists():
             try:
-                keep = set(store.tables(app.config["DATABASE"])) - {"drive"}
+                keep = set(store.tables(app.config["DATABASE"])) - {"drive", "cloud_session"}
                 store.clear(app.config["DATABASE"], keep=keep)
             except (OSError, sqlite3.Error) as error:
                 logger.warning("Failed to clear drive configuration in %s: %s", local, error)
                 if local.name not in failed:
                     failed.append(local.name)
+        from services import cloud_account
+        cloud_account.reset()
         keys = _env_keys(setup_wizard.ENV_PATH)
         _remove(setup_wizard.ENV_PATH, failed)
         if setup_wizard.ENV_PATH.name not in failed:

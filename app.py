@@ -20,6 +20,7 @@ if paths.DATA_DIR != paths.APP_DIR:
 
 from models.database import get_db, init_app as init_database
 from models.library import (
+    install_primary_artwork,
     save_library_playback_progress,
     set_library_primary_artworks,
     toggle_library_collection_item,
@@ -100,6 +101,8 @@ _local_store = _LazyModule("models.local_store")
 _recognition = _LazyModule("services.recognition")
 _setup = _LazyModule("services.setup_wizard")
 _settings = _LazyModule("services.settings")
+_cloud_account = _LazyModule("services.cloud_account")
+_telemetry = _LazyModule("services.telemetry")
 missing_by_title = _lazy("services.media_health", "missing_by_title")
 title_metadata = _lazy("services.media_association", "title_metadata")
 preview_title_deletion = _lazy("services.title_deletion", "preview_title_deletion")
@@ -171,6 +174,16 @@ if not READ_ONLY:
     from services import drive_keepalive
 
     drive_keepalive.start()  # MOVIEDB_KEEPALIVE_DISABLED=1 时不启动
+    _cloud_account.configure(DATABASE_PATH)
+    import sys as _sys
+    if not os.environ.get("PYTEST_CURRENT_TEST") and "pytest" not in _sys.modules and _cloud_account.cloud_enabled():
+        import threading as _threading
+
+        def _cloud_boot():
+            _cloud_account.refresh(DATABASE_PATH)
+            _telemetry.record("app_start")
+
+        _threading.Thread(target=_cloud_boot, name="moviedb-cloud-boot", daemon=True).start()
 
 
 def serve_static(filename: str):
@@ -268,7 +281,7 @@ def guard_read_only():
 
 
 # 首次使用引导：媒体库还没建好时，页面请求先进入 /setup。
-SETUP_ENDPOINTS = {"static", "setup_page", "setup_status", "setup_test", "setup_save", "setup_poster"}
+SETUP_ENDPOINTS = {"static", "setup_page", "setup_status", "setup_test", "setup_save", "setup_poster", "cloud_login_callback"}
 
 
 def _library_ready() -> bool:
@@ -467,6 +480,150 @@ def settings_restart():
     if not callable(handler):
         return jsonify(ok=False, manual=True, message="当前不是通过桌面版启动，请手动重启 MovieDB。")
     return jsonify(ok=True, url=handler())
+
+
+# ---------------------------------------------------------------- 云服务账号与诊断日志（本机限定）
+
+
+@app.get("/cloud/status")
+def cloud_status():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    _cloud_account.configure(app.config["DATABASE"])
+    if request.args.get("refresh") == "1":
+        info = _cloud_account.refresh(app.config["DATABASE"], force=True)
+    else:
+        info = _cloud_account.status(app.config["DATABASE"])
+    return jsonify(ok=True, **info)
+
+
+@app.post("/cloud/login/start")
+def cloud_login_start():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    payload = request.get_json(silent=True) or {}
+    callback = str(payload.get("callback") or "").strip()
+    if not callback:
+        host = (urlsplit(f"//{request.host}").hostname or "").lower()
+        if host in LOOPBACK_HOSTS:
+            callback = f"{request.url_root.rstrip('/')}/cloud/callback"
+    return jsonify(ok=True, **_cloud_account.begin_login(callback or None))
+
+
+@app.get("/cloud/callback")
+def cloud_login_callback():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    code = request.args.get("code", "")
+    state = request.args.get("state", "")
+    _cloud_account.configure(app.config["DATABASE"])
+    error_message = None
+    try:
+        _cloud_account.finish_callback(code, state, database=app.config["DATABASE"])
+    except _cloud_account.CloudError as error:
+        error_message = str(error)
+    target = url_for("settings_page") + "#cloud" if _setup.library_ready(app.config["DATABASE"]) else url_for("setup_page")
+    show_window = app.config.get("SHOW_WINDOW_HANDLER")
+    if callable(show_window):
+        if error_message is None:
+            try:
+                show_window()
+            except Exception:  # noqa: BLE001
+                pass
+        from markupsafe import escape
+        title = "登录未能完成" if error_message else "MovieDB 云服务登录成功"
+        desc = escape(error_message) if error_message else "已自动同步到 MovieDB 桌面窗口，现在可以关闭此浏览器标签页。"
+        html = (
+            "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+            f"<title>{title}</title><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;"
+            "font-family:system-ui,-apple-system,sans-serif;background:#111317;color:#f4f5f7;padding:24px}"
+            ".card{max-width:420px;width:100%;background:#1b1f26;border:1px solid #2b313c;"
+            "border-radius:16px;padding:28px;text-align:center}h1{font-size:20px;margin:0 0 10px}"
+            "p{color:#adb5bd;font-size:14px;line-height:1.6;margin:0 0 18px}"
+            "a{color:#fff;font-size:13px;opacity:.85}</style></head><body><div class='card'>"
+            f"<h1>{title}</h1><p>{desc}</p>"
+            f"<a href='{escape(target)}'>在浏览器中打开 MovieDB</a></div></body></html>"
+        )
+        return Response(html, mimetype="text/html")
+    if error_message:
+        flash(error_message, "danger")
+    else:
+        flash("MovieDB 云服务登录成功。", "success")
+    return redirect(target)
+
+
+@app.post("/cloud/pair")
+def cloud_pair():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    payload = request.get_json(silent=True) or {}
+    _cloud_account.configure(app.config["DATABASE"])
+    try:
+        info = _cloud_account.exchange_code(
+            payload.get("code", ""),
+            database=app.config["DATABASE"],
+            device_name=payload.get("device_name"),
+        )
+    except _cloud_account.CloudError as error:
+        return jsonify(ok=False, code=error.code, message=str(error)), error.status or 400
+    return jsonify(ok=True, cloud=info, status=_settings.statuses())
+
+
+@app.post("/cloud/redeem")
+def cloud_redeem():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    payload = request.get_json(silent=True) or {}
+    _cloud_account.configure(app.config["DATABASE"])
+    try:
+        result = _cloud_account.redeem(payload.get("code", ""), database=app.config["DATABASE"])
+    except _cloud_account.CloudError as error:
+        return jsonify(ok=False, code=error.code, message=str(error)), error.status or 400
+    return jsonify(ok=True, applied=result["applied"], cloud=result["status"], status=_settings.statuses())
+
+
+@app.post("/cloud/logout")
+def cloud_logout():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    _cloud_account.configure(app.config["DATABASE"])
+    info = _cloud_account.logout(app.config["DATABASE"])
+    return jsonify(ok=True, cloud=info, status=_settings.statuses())
+
+
+@app.get("/settings/diagnostics/preview")
+def diagnostics_preview():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    return jsonify(ok=True, **_telemetry.preview_diagnostics())
+
+
+@app.post("/settings/diagnostics/upload")
+def diagnostics_upload():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    payload = request.get_json(silent=True) or {}
+    samples = payload.get("samples")
+    if isinstance(samples, str):
+        samples = [line.strip() for line in samples.splitlines() if line.strip()]
+    try:
+        result = _telemetry.upload_diagnostics(
+            note=str(payload.get("note") or ""),
+            samples=samples if isinstance(samples, list) else [],
+            include_log=payload.get("include_log", True) is not False,
+        )
+    except _cloud_account.CloudError as error:
+        return jsonify(ok=False, code=error.code, message=str(error)), error.status or 400
+    return jsonify(result)
 
 
 @app.post("/desktop/show")
@@ -1135,6 +1292,70 @@ def select_media_artwork(title_id: str):
         abort(404)
     flash("主图片已更新。", "success")
     return redirect(_safe_return_url(default_endpoint="media"))
+
+
+@app.get("/manager/<title_id>/artwork/remote")
+def list_remote_artwork(title_id: str):
+    if app.config["READ_ONLY"]:
+        abort(404)
+    title = get_title(get_db(), title_id)
+    if title is None or not title.get("tmdb_id"):
+        return jsonify(ok=False, code="not_found", message="该作品缺少 TMDB 编号，暂不支持在线图库。"), 404
+    media_type = "movie" if title.get("title_type") == "movie" else "tv"
+    _cloud_account.configure(app.config["DATABASE"])
+    try:
+        payload = tmdb.fetch_remote_artwork(media_type, int(title["tmdb_id"]))
+    except _cloud_account.CloudError as error:
+        return jsonify(ok=False, code=error.code, message=str(error)), error.status or 400
+    return jsonify(ok=True, title_id=title_id, **{k: payload.get(k, []) for k in ("posters", "backdrops", "logos")})
+
+
+@app.get("/manager/artwork/remote-thumb")
+def remote_artwork_thumb():
+    if app.config["READ_ONLY"]:
+        abort(404)
+    size = request.args.get("size", "w342")
+    file_path = request.args.get("path", "")
+    _cloud_account.configure(app.config["DATABASE"])
+    result = tmdb.fetch_remote_artwork_thumb(size, file_path)
+    if result is None:
+        abort(404)
+    content, content_type = result
+    response = Response(content, mimetype=content_type)
+    response.cache_control.private = True
+    response.cache_control.max_age = 3600
+    return response
+
+
+@app.post("/manager/<title_id>/artwork/remote")
+def apply_remote_artwork(title_id: str):
+    if app.config["READ_ONLY"]:
+        abort(404)
+    _cloud_account.configure(app.config["DATABASE"])
+    if not _cloud_account.can_use_remote_artwork(app.config["DATABASE"]):
+        return jsonify(ok=False, code="plus_required", message="在线全量海报选择属于 Plus 订阅权益。"), 403
+    payload = request.get_json(silent=True) or {}
+    artwork_type = str(payload.get("artwork_type") or "").strip()
+    file_path = str(payload.get("file_path") or "").strip()
+    try:
+        remote_path, local_path = tmdb.download_custom_artwork(
+            title_id, artwork_type, file_path, app.config["IMAGE_ROOT"]
+        )
+        install_primary_artwork(app.config["DATABASE"], title_id, artwork_type, remote_path, local_path)
+    except ValueError as error:
+        return jsonify(ok=False, code="invalid_request", message=str(error)), 400
+    except requests.RequestException:
+        return jsonify(ok=False, code="download_failed", message="下载在线图片失败，请稍后重试。"), 502
+    _telemetry.record("artwork_pick", service="remote", status_code=200)
+    card_path = get_card_image_path(local_path, static_root=app.config["MEDIA_ROOT"])
+    return jsonify(
+        ok=True,
+        title_id=title_id,
+        artwork_type=artwork_type,
+        local_path=local_path,
+        src=url_for("static", filename=card_path),
+        original=url_for("static", filename=local_path),
+    )
 
 
 @app.get("/title/<title_id>/deletion")

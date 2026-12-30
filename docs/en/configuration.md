@@ -13,10 +13,11 @@
 
 ![Settings page](../images/settings.webp)
 
-Once the library exists, **Manage → Settings** (管理 → 设置, `/settings`) has four tabs:
+Once the library exists, **Manage → Settings** (管理 → 设置, `/settings`) has five tabs:
 
 | Tab | Contents |
 |---|---|
+| Cloud Service (云服务) | Account & subscription (WeChat/phone sign-in, pairing code, redeem codes, AI quota), privacy & diagnostics |
 | Connection (连接) | Player, ffprobe, cloud read-only snapshot, local port |
 | Data providers (数据提供商) | TMDB, MDBList, IMDb data |
 | AI | Provider, model, endpoint, concurrency and more |
@@ -130,6 +131,17 @@ Mounts and credentials are managed under **Manage → Source data** and stored i
 | `MOVIEDB_SYNC_TOKEN` | Sync token; enables automatic sync |
 | `MOVIEDB_SYNC_URL` | Address of the router Worker |
 | `MOVIEDB_SYNC_DISABLED` | Set to `1` to pause automatic sync |
+
+**Cloud service & diagnostics** (optional; BYOK credentials always take precedence)
+
+| Variable | Description |
+|---|---|
+| `MOVIEDB_CLOUD_GATEWAY_URL` | MovieDB cloud edge gateway URL (default `https://cloud.yu2yu2.dpdns.org`) |
+| `MOVIEDB_CLOUD_PORTAL_URL` | Account & subscription web portal URL (WorkBuddy hosted) |
+| `MOVIEDB_CLOUD_DISABLED` | Set to `1` to disable cloud account and all managed cloud channels |
+| `MOVIEDB_CLOUD_TMDB_DISABLED` | Set to `1` to bypass the managed TMDB proxy |
+| `MOVIEDB_CLOUD_AI_DISABLED` | Set to `1` to disable managed cloud AI recognition |
+| `MOVIEDB_TELEMETRY` | Anonymous runtime metrics toggle, default `1` (version, error codes and latencies only; never file names, paths or credentials); set to `0` to turn off |
 
 After updating the code, `uv run python scripts/check_env.py` compares `.env` with `.env.example`: it compares names only (never prints values) and lists missing, unknown, duplicated and unset optional variables.
 

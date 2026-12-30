@@ -147,7 +147,7 @@ def ffprobe_status() -> dict:
 
 def current(database: Path) -> dict:
     """引导页初始数据：普通字段给值，密钥只给“是否已保存”。"""
-    from services import drives
+    from services import cloud_account, drives
     values = {name: os.environ.get(name, "") for name in PLAIN_FIELDS}
     return {
         "values": values,
@@ -158,6 +158,7 @@ def current(database: Path) -> dict:
         "env_exists": ENV_PATH.exists(),
         "drives": drives.listing(),
         "tmdb_builtin": bool(tmdb.BUILTIN_TOKEN),
+        "cloud": cloud_account.status(database),
     }
 
 
@@ -207,13 +208,45 @@ def _image_ok(origin: str, name: str | None, proxies: dict | None) -> bool:
 
 
 def test_tmdb(form: dict) -> dict:
-    """检测 TMDB：没填密钥时用内置密钥；依次尝试官方域名并记住可用的一个；顺带检测图片能否加载。"""
+    """检测 TMDB：已登录云服务且未自配密钥/代理时走云端加速通道；否则按用户密钥或内置密钥直连。"""
+    from services import cloud_account
+
     token = _field(form, "TMDB_TOKEN")
+    proxy = _field(form, "TMDB_PROXY")
+    if not token and not proxy and tmdb.using_cloud():
+        headers = {"accept": "application/json", **cloud_account.device_headers()}
+        origin = tmdb.cloud_api_origin()
+        try:
+            response = requests.get(origin + "/authentication", headers=headers, timeout=TIMEOUT)
+        except requests.RequestException as error:
+            return {"ok": False, "network": True, "message": _network_message(error, "云端 TMDB 通道")}
+        if response.status_code != 200:
+            return {"ok": False, "message": f"云端 TMDB 通道返回错误（HTTP {response.status_code}）。"}
+        posters = []
+        if form.get("with_posters"):
+            posters = trending_posters(
+                origin,
+                cloud_account.active_token(),
+                None,
+                limit=40,
+                image_origin=tmdb.cloud_image_origin(),
+            )
+        result = {
+            "ok": True,
+            "message": "已连接",
+            "details": ["云端加速通道", urlparse(origin).hostname],
+            "origin": origin,
+            "source": "cloud",
+            "image_ok": True,
+        }
+        if posters:
+            result["posters"] = posters
+        return result
+
     source = "user" if token else "builtin"
     token = token or tmdb.BUILTIN_TOKEN
     if not token:
         return {"ok": False, "need_token": True, "message": "这个版本没有内置 TMDB 密钥，请填写你自己的。"}
-    proxy = _field(form, "TMDB_PROXY")
     proxies = {"http": _url(proxy, "代理地址"), "https": _url(proxy, "代理地址")} if proxy else None
     headers, params = tmdb.auth(token)
     headers["accept"] = "application/json"
@@ -296,8 +329,13 @@ def poster(size: str, name: str) -> tuple[bytes, str] | None:
     if proxies is None and os.environ.get("TMDB_PROXY", "").strip():
         proxy = os.environ["TMDB_PROXY"].strip()
         proxies = {"http": proxy, "https": proxy}
+    origin = _poster_origin or (tmdb.cloud_image_origin() if tmdb.using_cloud() else tmdb.image_origin())
+    headers = {}
+    if tmdb.using_cloud() and origin.rstrip("/") == tmdb.cloud_image_origin().rstrip("/"):
+        from services import cloud_account
+        headers = cloud_account.device_headers()
     try:
-        response = requests.get(f"{_poster_origin or tmdb.image_origin()}/{key}", proxies=proxies, timeout=TIMEOUT)
+        response = requests.get(f"{origin}/{key}", headers=headers, proxies=proxies, timeout=TIMEOUT)
     except requests.RequestException:
         return None
     kind = response.headers.get("Content-Type", "")
@@ -321,6 +359,18 @@ def test_llm(form: dict) -> dict:
                 raise SetupError(str(error)) from error
     base = _field(form, "LLM_BASE_URL")
     key, model = _field(form, "LLM_API_KEY"), _field(form, "LLM_MODEL")
+    if not key and llm.using_cloud():
+        try:
+            result = llm.probe_cloud()
+        except llm.LlmError as error:
+            return {"ok": False, "message": str(error)}
+        except requests.RequestException as error:
+            return {"ok": False, "message": _network_message(error, "云端 AI")}
+        rem = (result.get("quota") or {}).get("remaining")
+        details = ["云端托管 AI", result["model"], f"{result['elapsed']:g} 秒"]
+        if rem is not None:
+            details.append(f"剩余 {rem} 次")
+        return {"ok": True, "message": "已连接", "details": details, "warnings": []}
     if not base:
         raise SetupError("请选择平台或填写接口地址。")
     base = _url(base, "接口地址")
@@ -360,7 +410,21 @@ def test_llm(form: dict) -> dict:
 
 
 def test_mdblist(form: dict) -> dict:
+    from services import cloud_account
+
     key = _field(form, "MDBLIST_APIKEY")
+    if not key and cloud_account.can_use_mdblist_cloud():
+        try:
+            response = requests.get(
+                f"{cloud_account.gateway_url()}/v1/ratings/tt0816692",
+                headers=cloud_account.device_headers(),
+                timeout=TIMEOUT,
+            )
+        except requests.RequestException as error:
+            return {"ok": False, "message": _network_message(error, "云端评分服务")}
+        if response.status_code != 200:
+            return {"ok": False, "message": f"云端评分服务返回错误（HTTP {response.status_code}）。"}
+        return {"ok": True, "message": "已连接", "details": ["云端共享缓存（Plus）"]}
     if not key:
         raise SetupError("请填写 MDBList API Key。")
     try:
@@ -461,7 +525,7 @@ def save(form: dict, database: Path) -> dict:
         raise SetupError("请至少添加一个网盘。")
     updates: dict[str, str | None] = {}
     token = _field(form, "TMDB_TOKEN")
-    if not token and not tmdb.BUILTIN_TOKEN:
+    if not token and not tmdb.BUILTIN_TOKEN and not tmdb.using_cloud():
         raise SetupError("这个版本没有内置 TMDB 密钥，请填写你自己的。")
     updates["TMDB_TOKEN"] = token or None
     proxy = _field(form, "TMDB_PROXY")

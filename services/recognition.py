@@ -211,7 +211,8 @@ def ask_batch(items: list[dict], *, usage: dict | None = None) -> dict[str, dict
     numbered = [{"id": str(index), **item} for index, item in enumerate(items, 1)]
     user = json.dumps({"items": numbered}, ensure_ascii=False, separators=(",", ":"))
     answer = llm.complete_json(SYSTEM_PROMPT, user, usage=usage,
-                               max_tokens=200 + OUTPUT_TOKENS_PER_ITEM * len(items))
+                               max_tokens=200 + OUTPUT_TOKENS_PER_ITEM * len(items),
+                               task="recognize_v7")
     rows = answer.get("items")
     if not isinstance(rows, list):
         # 只问一条时，部分模型会省略外层 items 直接回答。

@@ -87,9 +87,85 @@
         {% endif %}
         {% for section in sections %}
             <section class="settings-section ui-stack" id="section-{{ section.id }}" role="tabpanel" aria-labelledby="tab-{{ section.id }}" data-section="{{ section.id }}" data-hue="{{ section.hue }}" hidden>
+                {% if section.id == "cloud" %}
+                    {# 账号与订阅：不参与 .env 设置表单保存，通过 /cloud/* 独立操作 #}
+                    <section class="ui-group" data-cloud-panel aria-labelledby="group-cloud-account">
+                        <header class="ui-group-head">
+                            <span class="ui-tile" aria-hidden="true">{{ ui_icon('user-round-check', '') }}</span>
+                            <div class="ui-group-text">
+                                <h2 class="ui-group-title" id="group-cloud-account">账号与订阅</h2>
+                                <p class="ui-status" data-cloud-status><span data-cloud-status-text>未登录 · 登录后免配置享 TMDB 加速、内置 AI 额度与多平台评分</span></p>
+                            </div>
+                            <div class="ui-group-side d-flex align-items-center gap-2">
+                                <button class="btn btn-sm chip-btn" type="button" data-cloud-refresh hidden>{{ ui_icon('refresh-cw', '') }}<span>刷新</span></button>
+                                <a class="btn btn-sm chip-btn" href="#" target="_blank" rel="noopener" data-cloud-portal hidden>{{ ui_icon('external-link', '') }}<span>账号中心</span></a>
+                                <button class="btn btn-sm chip-btn" type="button" data-cloud-logout hidden><span>退出</span></button>
+                            </div>
+                        </header>
+                        <div class="ui-card">
+                            {# 未登录状态 #}
+                            <div data-cloud-signed-out>
+                                <div class="ui-row">
+                                    <div class="ui-row-label">
+                                        <span class="fw-medium">微信扫码 / 手机号登录</span>
+                                        <p class="ui-row-hint">本地功能与自备密钥（BYOK）始终永久免费；登录即可直接使用云端加速与体验 AI 额度。</p>
+                                    </div>
+                                    <div class="ui-row-control d-flex justify-content-end">
+                                        <button class="btn btn-sm media-primary-action" type="button" data-cloud-login{% if remote %} disabled{% endif %}>{{ ui_icon('external-link', '') }}<span>前往登录</span></button>
+                                    </div>
+                                </div>
+                                <div class="ui-row">
+                                    <div class="ui-row-label">
+                                        <label for="cloud-pair-code">8 位配对码登录</label>
+                                        <p class="ui-row-hint">若浏览器未自动跳回本机，可粘贴账号中心生成的 8 位配对码。</p>
+                                    </div>
+                                    <div class="ui-row-control d-flex gap-2">
+                                        <input class="form-control form-control-sm" id="cloud-pair-code" type="text" placeholder="例如 A7K9-M2PX" autocomplete="off" spellcheck="false" data-cloud-pair-input{% if remote %} disabled{% endif %}>
+                                        <button class="btn btn-sm chip-btn text-nowrap" type="button" data-cloud-pair-submit{% if remote %} disabled{% endif %}>绑定</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {# 已登录状态 #}
+                            <div data-cloud-signed-in hidden>
+                                <div class="ui-row">
+                                    <div class="ui-row-label">
+                                        <span class="fw-medium" data-cloud-tier-label>免费基础版</span>
+                                        <p class="ui-row-hint" data-cloud-tier-detail></p>
+                                    </div>
+                                    <div class="ui-row-control text-end small text-body-secondary" data-cloud-channels></div>
+                                </div>
+                                <div class="ui-row">
+                                    <div class="ui-row-label">
+                                        <span>内置 AI 识别额度</span>
+                                        <p class="ui-row-hint" data-cloud-quota-hint></p>
+                                    </div>
+                                    <div class="ui-row-control">
+                                        <div class="d-flex justify-content-between small mb-1"><span data-cloud-quota-text>-</span></div>
+                                        <div class="progress" style="height: 6px;"><div class="progress-bar" data-cloud-quota-bar style="width: 0%; background-color: var(--media-accent);"></div></div>
+                                    </div>
+                                </div>
+                                <div class="ui-row">
+                                    <div class="ui-row-label">
+                                        <label for="cloud-redeem-code">兑换内测码 / 订阅码</label>
+                                        <p class="ui-row-hint">激活或续期 Plus 订阅、累加永久 AI 加油包。</p>
+                                    </div>
+                                    <div class="ui-row-control d-flex gap-2">
+                                        <input class="form-control form-control-sm" id="cloud-redeem-code" type="text" placeholder="MDB-XXXX-XXXX" autocomplete="off" spellcheck="false" data-cloud-redeem-input{% if remote %} disabled{% endif %}>
+                                        <button class="btn btn-sm chip-btn text-nowrap" type="button" data-cloud-redeem-submit{% if remote %} disabled{% endif %}>兑换</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="px-3 pb-2 small" data-cloud-feedback role="status" aria-live="polite" hidden></div>
+                        </div>
+                    </section>
+                {% endif %}
                 {% for group in section.groups %}
                     <section class="ui-group" data-group="{{ group.id }}" aria-labelledby="group-{{ group.id }}">
                         {% call group_head(group.id, group.title, group.description, group.icon) %}
+                            {% if group.id == "privacy" %}
+                                <button class="btn btn-sm chip-btn" type="button" data-bs-toggle="modal" data-bs-target="#diagnostics-modal" data-diag-open{% if remote %} disabled{% endif %}>{{ ui_icon('upload', '') }}<span>上报诊断…</span></button>
+                            {% endif %}
                             {% if group.id == "imdb" %}
                                 <button class="btn btn-sm chip-btn" type="button" data-imdb-update{% if remote %} disabled{% endif %}>{{ ui_icon('refresh-cw', '') }}<span>检查更新</span></button>
                             {% endif %}
@@ -145,6 +221,39 @@
     </div>
     {# 检测开始和结束时读给读屏软件；页面加载时填入的状态不朗读 #}
     <div class="visually-hidden" role="status" aria-live="polite" data-status-live></div>
+</div>
+
+{# 主动诊断日志预览与上报弹窗：先预览脱敏内容再确认发送 #}
+<div class="modal fade" id="diagnostics-modal" tabindex="-1" aria-labelledby="diagnostics-heading" aria-hidden="true" data-diag-modal>
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content squircle-card">
+            <div class="modal-header border-0 pb-2">
+                <h2 class="modal-title fs-5" id="diagnostics-heading">上报诊断日志</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body pt-2 vstack gap-3">
+                <p class="small text-body-secondary mb-0">上传前已自动剥离密钥、Cookie、令牌、直链签名与本机用户名路径。提交后会生成 6 位诊断码（保留 7 天），发至交流群即可快速排查。</p>
+                <div>
+                    <label class="form-label small" for="diag-note">问题描述（可选）</label>
+                    <input class="form-control form-control-sm" id="diag-note" type="text" maxlength="500" placeholder="例如：夸克某个目录识别错剧集、海报加载慢…" data-diag-note>
+                </div>
+                <div>
+                    <label class="form-label small" for="diag-samples">识别不准的目录或文件名样本（可选，每行一条，仅在你主动填写时上传）</label>
+                    <textarea class="form-control form-control-sm" id="diag-samples" rows="2" placeholder="可选粘贴翻车的目录名，帮助改进识别规则" data-diag-samples></textarea>
+                </div>
+                <div class="form-check">
+                    <input class="form-check-input" id="diag-include-log" type="checkbox" checked data-diag-include-log>
+                    <label class="form-check-label small" for="diag-include-log">附带脱敏后的运行日志（<span data-diag-meta>正在加载预览…</span>）</label>
+                </div>
+                <pre class="small p-2 rounded border bg-body-tertiary mb-0" style="max-height: 220px; overflow: auto; white-space: pre-wrap;" data-diag-preview></pre>
+                <div class="small" data-diag-result role="status" aria-live="polite"></div>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-sm chip-btn" data-bs-dismiss="modal">关闭</button>
+                <button type="button" class="btn btn-sm media-primary-action" data-diag-submit>{{ ui_icon('upload', '') }}<span>确认上传</span></button>
+            </div>
+        </div>
+    </div>
 </div>
 
 {# 清除数据的确认弹窗：放在设置表单外面，回车不会触发保存设置 #}
