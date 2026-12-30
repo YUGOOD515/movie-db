@@ -18,6 +18,7 @@ A self-hosted movie & TV library for videos stored on cloud drives. MovieDB's bu
 - **Local playback** — opens MovieDB `/stream` URLs in the bundled mpv by default, or in MPC-HC, IINA, VLC or the system default app, with redirect, single-connection and ranged multi-part proxying. AList / OpenList, Quark and UC default to bounded background read-ahead shared across player requests; external subtitles (.srt, .ass and the like) in the same folder or a subtitle subfolder are loaded automatically; mpv, MPC-HC and IINA record progress and resume where you left off.
 - **Desktop app** — Windows installer or portable zip, macOS `.dmg` for Apple silicon and Intel; bundles Python, all dependencies, ffprobe and the mpv player, and runs in its own native window (the system WebView2 / WKWebView — no bundled browser engine).
 - **Guided setup** — a first-run walkthrough and a settings page that checks each service as you configure it.
+- **Optional cloud service** — sign in with WeChat or phone number (with redeem codes) for out-of-the-box TMDB acceleration, built-in AI recognition quota, Plus shared multi-platform ratings, full online artwork selection, and redacted diagnostic uploads. Local features and Bring-Your-Own-Key (BYOK) always remain free and take priority.
 - **Optional remote access** — reach the library through a Cloudflare Tunnel, with a read-only snapshot on Cloudflare Workers when your computer is offline.
 
 | | |
@@ -78,7 +79,7 @@ Then open **Manage → Source data** (管理 → 源数据) in the sidebar, add 
 
 ## Configuration
 
-Everything can be changed later in **Manage → Settings** (管理 → 设置), grouped into **Connection** (player, ffprobe, cloud snapshot, port), **Data providers** (TMDB, MDBList, IMDb data), **AI** and **Wipe data**. Drive rates, scanning and a few other rarely changed options are set in `.env` only. Each group shows its status next to its title and has a **Check** button; less common options are under **Advanced**. Saved passwords and keys are never shown again — leave a field empty to keep it. Mounts and drive credentials are managed under **Manage → Source data**.
+Everything can be changed later in **Manage → Settings** (管理 → 设置), grouped into **Cloud** (account, telemetry toggle and redacted diagnostics), **Connection** (player, ffprobe, cloud snapshot, port), **Data providers** (TMDB, MDBList, IMDb data), **AI** and **Wipe data**. Drive rates, scanning and a few other rarely changed options are set in `.env` only. Each group shows its status next to its title and has a **Check** button; less common options are under **Advanced**. Saved passwords and keys are never shown again — leave a field empty to keep it. Mounts and drive credentials are managed under **Manage → Source data**.
 
 Settings are stored in a `.env` file in the data folder and take effect immediately, except the port (`MOVIEDB_PORT`), which needs a restart (use **Restart MovieDB** in the settings page or tray menu). The full list of variables is in [Configuration](docs/en/configuration.md).
 
