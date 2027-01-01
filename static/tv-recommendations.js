@@ -30,6 +30,25 @@
         // 旧快照没有分页按钮，筛选时仍需显示所有命中项。
         const pageSize = Number(board.dataset.snapshot) || Infinity;
         let snapshotShown = pageSize;
+        // 原生 lazy 会提前请求数屏外的图片。这里只加载可视区和紧邻下一行。
+        function reveal(image) {
+            image.src = image.dataset.chartSrc;
+            image.removeAttribute("data-chart-src");
+        }
+        const pictures = "IntersectionObserver" in window ? new IntersectionObserver(entries => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting || !entry.target.dataset.chartSrc) continue;
+                pictures.unobserve(entry.target);
+                reveal(entry.target);
+            }
+        }, {rootMargin: "64px 0px"}) : null;
+        function observeCards(container) {
+            for (const image of container.querySelectorAll("[data-chart-src]")) {
+                if (pictures) pictures.observe(image);
+                else if (!image.closest("[hidden]")) reveal(image);
+            }
+        }
+        observeCards(board);
         function updateCounts(prefix, rows = [...board.querySelectorAll("[data-tv-id]:not([hidden])")]) {
             const count = rows.filter(row => row.dataset.inLibrary === "1").length;
             board.querySelector("[data-chart-total]").textContent = `${prefix} ${rows.length} 部剧集`;
@@ -53,6 +72,7 @@
             const top = board.querySelector("[data-chart-top]");
             if (top) top.hidden = !top.querySelector("[data-tv-id]:not([hidden])");
             updateCounts("共", matched);
+            if (!pictures) observeCards(board);
             if (more) more.parentElement.hidden = matched.length <= snapshotShown;
         }
         if (snapshot && !discover) applySnapshotPage();
@@ -81,6 +101,13 @@
             }
             status.textContent = "";
         });
+        let failed = false;
+        function loadNearEnd() {
+            if (!more?.isConnected || failed || !window.scrollY || !more.getClientRects().length) return;
+            if (more.getBoundingClientRect().top <= innerHeight + 600) more.click();
+        }
+        // 先等一次实际滚动，避免大屏首次打开时直接拉取第二页。
+        if (more) window.addEventListener("scroll", loadNearEnd, { passive: true });
         more?.addEventListener("click", async event => {
             event.preventDefault();
             if (more.getAttribute("aria-busy") === "true") return;
@@ -91,7 +118,18 @@
                 return;
             }
             more.setAttribute("aria-busy", "true");
+            failed = false;
             more.textContent = "正在加载…";
+            const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+            const count = columns + (columns - grid.childElementCount % columns) % columns;
+            const skeletons = Array.from({length: count}, () => {
+                const card = document.createElement("div");
+                card.setAttribute("aria-hidden", "true");
+                card.innerHTML = '<div class="ratio ratio-poster squircle-card bg-body-tertiary"></div>' +
+                    '<div class="placeholder col-9 rounded mt-2"></div><div class="placeholder col-6 rounded"></div>';
+                grid.append(card);
+                return card;
+            });
             try {
                 const response = await fetch(more.href);
                 if (!response.ok) throw new Error();
@@ -103,6 +141,7 @@
                     if (seen.has(row.dataset.tvId)) continue;
                     seen.add(row.dataset.tvId);
                     grid.append(row);
+                    observeCards(row);
                 }
                 window.bindMediaFallback?.(grid);
                 if (discover) updateCounts("已加载");
@@ -111,8 +150,10 @@
                 else more.parentElement.remove();
                 more.textContent = "加载更多";
             } catch {
+                failed = true;
                 more.textContent = "加载失败，点击重试";
             } finally {
+                skeletons.forEach(card => card.remove());
                 more.removeAttribute("aria-busy");
             }
         });

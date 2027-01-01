@@ -41,10 +41,13 @@
             <div class="ranked-feature-visual">
                 {% if item.backdrop_url %}
                     {% if item.is_portrait_backdrop %}
-                        <img class="media-cover tv-portrait-bg-blur" src="{{ item.backdrop_url }}" alt="" width="640" height="360" loading="lazy" referrerpolicy="no-referrer" data-media-image>
-                        <img class="tv-portrait-bg-inset" src="{{ item.poster_url or item.backdrop_url }}" alt="{{ item.title }}海报" width="240" height="360" loading="lazy" referrerpolicy="no-referrer" data-media-image>
+                        <img class="media-cover tv-portrait-bg-blur" data-chart-src="{{ item.backdrop_url }}" alt="" width="640" height="360" decoding="async" referrerpolicy="no-referrer" data-media-image>
+                        <noscript><img class="media-cover tv-portrait-bg-blur" src="{{ item.backdrop_url }}" alt="" width="640" height="360" loading="lazy" referrerpolicy="no-referrer" data-media-image></noscript>
+                        <img class="tv-portrait-bg-inset" data-chart-src="{{ item.poster_url or item.backdrop_url }}" alt="{{ item.title }}海报" width="240" height="360" decoding="async" referrerpolicy="no-referrer" data-media-image>
+                        <noscript><img class="tv-portrait-bg-inset" src="{{ item.poster_url or item.backdrop_url }}" alt="{{ item.title }}海报" width="240" height="360" loading="lazy" referrerpolicy="no-referrer" data-media-image></noscript>
                     {% else %}
-                        <img class="media-cover" src="{{ item.backdrop_url }}"{% if item.transition_src %} data-transition-src="{{ item.transition_src }}"{% endif %} alt="{{ item.title }}剧照" width="960" height="540" loading="lazy" referrerpolicy="no-referrer" data-media-image>
+                        <img class="media-cover" data-chart-src="{{ item.backdrop_url }}"{% if item.transition_src %} data-transition-src="{{ item.transition_src }}"{% endif %} alt="{{ item.title }}剧照" width="960" height="540" decoding="async" referrerpolicy="no-referrer" data-media-image>
+                        <noscript><img class="media-cover" src="{{ item.backdrop_url }}"{% if item.transition_src %} data-transition-src="{{ item.transition_src }}"{% endif %} alt="{{ item.title }}剧照" width="960" height="540" loading="lazy" referrerpolicy="no-referrer" data-media-image></noscript>
                     {% endif %}
                 {% endif %}
                 {{ image_fallback(item.backdrop_url, "tv") }}
@@ -55,7 +58,8 @@
                 {% endif %}
                 <div class="ranked-feature-content position-absolute bottom-0 start-0 end-0 d-flex align-items-end justify-content-between gap-3 p-3 p-lg-4 text-white">
                     {% if item.logo_url %}
-                        <img class="ranked-feature-logo flex-shrink-1" data-transition-logo src="{{ item.logo_url }}" alt="{{ item.title }}" width="320" height="120" data-media-logo>
+                        <img class="ranked-feature-logo flex-shrink-1" data-transition-logo data-chart-src="{{ item.logo_url }}" alt="{{ item.title }}" width="320" height="120" data-media-logo>
+                        <noscript><img class="ranked-feature-logo flex-shrink-1" data-transition-logo src="{{ item.logo_url }}" alt="{{ item.title }}" width="320" height="120" data-media-logo></noscript>
                     {% endif %}
                     <span class="tv-ranked-title fw-bold{% if item.logo_url %} visually-hidden{% endif %}" data-logo-fallback>{{ item.title }}</span>
                     <div class="ranked-feature-meta d-flex align-items-center gap-2 ms-auto flex-shrink-0 small fw-semibold">
@@ -85,7 +89,8 @@
             <span class="poster-frame squircle-card ratio ratio-poster d-block overflow-hidden bg-body-tertiary shadow-sm" data-tilt-card>
                 <span class="tv-poster-inner">
                     {% if item.poster_url %}
-                        <img class="media-cover" src="{{ item.poster_url }}" alt="{{ item.title }}海报" width="500" height="750" loading="lazy" referrerpolicy="no-referrer" data-media-image>
+                        <img class="media-cover" data-chart-src="{{ item.poster_url }}" alt="{{ item.title }}海报" width="500" height="750" decoding="async" referrerpolicy="no-referrer" data-media-image>
+                        <noscript><img class="media-cover" src="{{ item.poster_url }}" alt="{{ item.title }}海报" width="500" height="750" loading="lazy" referrerpolicy="no-referrer" data-media-image></noscript>
                     {% endif %}
                     {{ image_fallback(item.poster_url, "tv") }}
                     {% if show_rank and item.rank %}

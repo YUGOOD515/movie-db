@@ -260,6 +260,7 @@ internal fun TvChartsPage(
     var nextUrl by remember(page) { mutableStateOf(page.text("next_url")) }
     var pending by remember(initialPage) { mutableStateOf("") }
     var request by remember(initialPage) { mutableStateOf<Job?>(null) }
+    var appendFailed by remember(chart) { mutableStateOf(false) }
     val loading = pending.isNotEmpty()
     val activePeriod = tabs.find { it.text("href") == pending }?.text("key") ?: period
     var preview by remember { mutableStateOf<JSONObject?>(null) }
@@ -269,6 +270,7 @@ internal fun TvChartsPage(
     fun load(url: String, append: Boolean = false) {
         if (url.isBlank() || url == pending) return
         request?.cancel()
+        if (append) appendFailed = false
         pending = url
         request = scope.launch {
             try {
@@ -278,6 +280,7 @@ internal fun TvChartsPage(
                 val result = loaded.getJSONObject("chart")
                 if (append) {
                     if (result.optBoolean("unavailable")) {
+                        appendFailed = true
                         toast("加载失败，请重试")
                         return@launch
                     }
@@ -290,7 +293,7 @@ internal fun TvChartsPage(
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                toast("切换榜单失败")
+                if (append) appendFailed = true else toast("切换榜单失败")
             } finally {
                 if (request == coroutineContext[Job]) pending = ""
             }
@@ -309,6 +312,17 @@ internal fun TvChartsPage(
             val wide = maxWidth >= 740.dp && LocalDensity.current.fontScale <= 1.3f
             val columns = if (wide) 6 else if (maxWidth >= 480.dp) 3 else 2
             val gap = if (maxWidth >= 992.dp) 20.dp else 14.dp
+            val active = LocalPageActive.current
+            val nearEnd by remember(grid, columns) {
+                derivedStateOf {
+                    val layout = grid.layoutInfo
+                    grid.isScrollInProgress && (layout.visibleItemsInfo.lastOrNull()?.index ?: -1) >=
+                        layout.totalItemsCount - 1 - columns * 2
+                }
+            }
+            LaunchedEffect(nearEnd, nextUrl, active) {
+                if (nearEnd && active && !loading && !appendFailed && nextUrl.isNotBlank()) load(nextUrl, append = true)
+            }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = grid,
@@ -373,7 +387,7 @@ internal fun TvChartsPage(
                             openTvItem(item, open) { preview = it }
                         }
                     }
-                    items(rail) { item ->
+                    items(rail, key = { it.text("tmdb_id") }, contentType = { "poster" }) { item ->
                         TvChartPosterCard(
                             item = item,
                             modifier = Modifier.padding(top = if (wide) 10.dp else 0.dp),
@@ -381,11 +395,20 @@ internal fun TvChartsPage(
                             onClick = { openTvItem(item, open) { preview = it } }
                         )
                     }
-                    if (nextUrl.isNotBlank()) {
+                    if (nextUrl.isNotBlank() && pending == nextUrl) {
+                        items(columns + (columns - rail.size % columns) % columns, contentType = { "placeholder" }) {
+                            val tone = MaterialTheme.colorScheme.surfaceContainer
+                            Column(Modifier.padding(top = if (wide) 10.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(tone, MaterialTheme.shapes.small))
+                                Box(Modifier.fillMaxWidth(.8f).height(14.dp).background(tone, MaterialTheme.shapes.small))
+                                Box(Modifier.fillMaxWidth(.5f).height(12.dp).background(tone, MaterialTheme.shapes.small))
+                            }
+                        }
+                    } else if (nextUrl.isNotBlank()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 OutlinedButton({ load(nextUrl, append = true) }, enabled = !loading) {
-                                    Text(if (loading) "正在加载…" else "加载更多", color = MaterialTheme.colorScheme.onSurface)
+                                    Text(if (appendFailed) "加载失败，点击重试" else "加载更多", color = MaterialTheme.colorScheme.onSurface)
                                 }
                             }
                         }

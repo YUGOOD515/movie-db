@@ -273,7 +273,7 @@ def _build_tv_card(
         poster_tone_path = local_match["poster_path"]
         poster_url = url_for("static", filename=poster_tone_path)
     elif item.get("poster_path"):
-        poster_url = _remote_tmdb_url(item["poster_path"], "w500", read_only=read_only)
+        poster_url = _remote_tmdb_url(item["poster_path"], "w342" if rank and rank > 3 else "w500", read_only=read_only)
 
     if in_library and _local_media_readable(local_match.get("backdrop_path")):
         backdrop_url = url_for("static", filename=local_match["backdrop_path"])

@@ -47,7 +47,7 @@ internal val LocalRecService = compositionLocalOf<LocalService?> { null }
 
 internal object RecImageCache {
     private val inFlight = ConcurrentHashMap<String, Deferred<File?>>()
-    private val gate = Semaphore(12)
+    private val gate = Semaphore(6)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun hashKey(url: String): String {
@@ -65,13 +65,19 @@ internal object RecImageCache {
     suspend fun fetch(context: Context, service: LocalService, url: String): File? {
         val target = cacheFile(context, url)
         if (target.isFile && target.length() > 0L) return target
-        val job = inFlight.computeIfAbsent(url) {
-            scope.async {
-                try {
-                    gate.withPermit {
-                        if (target.isFile && target.length() > 0L) return@withPermit target
-                        val bytes = service.requestBytes(url) ?: return@withPermit null
-                        if (bytes.isEmpty()) return@withPermit null
+        // 等待许可的协程随卡片离屏取消。已开始的下载由所有同 URL 的卡片共享。
+        inFlight[url]?.let { return it.await() }
+        gate.acquire()
+        var holdingPermit = true
+        val job: Deferred<File?>
+        try {
+            currentCoroutineContext().ensureActive()
+            if (target.isFile && target.length() > 0L) return target
+            job = inFlight.computeIfAbsent(url) {
+                scope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        val bytes = service.requestBytes(url) ?: return@async null
+                        if (bytes.isEmpty()) return@async null
                         target.parentFile?.mkdirs()
                         val tmp = File(target.parentFile, target.name + ".tmp")
                         tmp.writeBytes(bytes)
@@ -80,13 +86,21 @@ internal object RecImageCache {
                             tmp.delete()
                         }
                         target
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        inFlight.remove(url)
+                        gate.release()
                     }
-                } catch (_: Exception) {
-                    null
-                } finally {
-                    inFlight.remove(url)
-                }
+                }.also { holdingPermit = false }
             }
+            if (holdingPermit) {
+                holdingPermit = false
+                gate.release()
+            }
+            job.start()
+        } finally {
+            if (holdingPermit) gate.release()
         }
         return job.await()
     }
@@ -140,14 +154,13 @@ internal fun TvMediaImage(
     val service = LocalRecService.current
     val localFile = remember(url) { resolveLocalStaticFile(context, url) }
     val remoteProxy = localFile == null && url.startsWith("/") && !url.startsWith("//")
-    val cachedRemote = remember(url, remoteProxy) {
-        if (remoteProxy) RecImageCache.cacheFile(context, url).takeIf { it.isFile && it.length() > 0L } else null
-    }
-    var file by remember(url) { mutableStateOf(localFile ?: cachedRemote) }
+    val active = LocalPageActive.current
+    var file by remember(url) { mutableStateOf(localFile) }
 
-    LaunchedEffect(url, service, remoteProxy) {
+    LaunchedEffect(url, service, remoteProxy, active) {
+        if (!active) return@LaunchedEffect
         if (remoteProxy && file == null && service != null) {
-            val fetched = RecImageCache.fetch(context, service, url)
+            val fetched = withContext(Dispatchers.IO) { RecImageCache.fetch(context.applicationContext, service, url) }
             if (fetched != null) file = fetched
             else onLoaded?.invoke(false)
         } else if (url.isBlank() || (localFile != null && !localFile.isFile)) {

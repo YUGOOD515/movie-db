@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -403,7 +403,7 @@ internal fun TvAwardsPage(
     var loading by remember { mutableStateOf(false) }
     var previewShow by remember { mutableStateOf<JSONObject?>(null) }
     var previewPerson by remember { mutableStateOf<JSONObject?>(null) }
-    val scroll = rememberScrollState()
+    val scroll = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
     fun navigateInHall(href: String) {
@@ -415,7 +415,7 @@ internal fun TvAwardsPage(
                     JSONObject(nativeCall("browse", href).toString())
                 }
                 page = loaded
-                scroll.scrollTo(0)
+                scroll.scrollToItem(0)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 toast("切换奖项失败")
@@ -494,118 +494,102 @@ internal fun TvAwardsPage(
                 }
                 val gap = if (maxWidth >= 900.dp) 18.dp else 12.dp
 
-                Column(
-                    Modifier
-                        .widthIn(max = 1320.dp)
-                        .fillMaxSize()
-                        .verticalScroll(scroll)
-                        .padding(horizontal = edge)
-                        .padding(top = 8.dp, bottom = LocalListBottom.current + 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(28.dp)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(portraitCols),
+                    state = scroll,
+                    modifier = Modifier.widthIn(max = 1320.dp).fillMaxSize(),
+                    contentPadding = PaddingValues(edge, 8.dp, edge, LocalListBottom.current + 28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
                 ) {
-                    // 奖项头图：主题色大徽标 + 中英文名 + 届次切换（无横线）
-                    if (wide) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(18.dp)
-                        ) {
-                            SizedAwardEmblem(
-                                logoUrl = award.text("logo_url"),
-                                logoShape = award.text("logo_shape"),
-                                tint = ink,
-                                boxWidth = 72.dp,
-                                boxHeight = 68.dp,
-                                contentDescription = award.text("name")
-                            )
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(award.text("name"), style = MaterialTheme.typography.headlineSmall, color = ink)
-                                Text(
-                                    award.text("english_name"),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            EditionRow(editionTabs, ink, ::navigateInHall)
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item(key = "award", span = { GridItemSpan(maxLineSpan) }, contentType = "award") {
+                        // 奖项头图：主题色大徽标 + 中英文名 + 届次切换（无横线）
+                        if (wide) {
                             Row(
+                                Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                horizontalArrangement = Arrangement.spacedBy(18.dp)
                             ) {
                                 SizedAwardEmblem(
                                     logoUrl = award.text("logo_url"),
                                     logoShape = award.text("logo_shape"),
                                     tint = ink,
-                                    boxWidth = 56.dp,
-                                    boxHeight = 56.dp,
+                                    boxWidth = 72.dp,
+                                    boxHeight = 68.dp,
                                     contentDescription = award.text("name")
                                 )
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(award.text("name"), style = MaterialTheme.typography.titleLarge, color = ink)
+                                    Text(award.text("name"), style = MaterialTheme.typography.headlineSmall, color = ink)
                                     Text(
                                         award.text("english_name"),
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            }
-                            EditionRow(editionTabs, ink, ::navigateInHall)
-                        }
-                    }
-
-                    // 核心剧集大奖（3 张 16:9 横版剧照）
-                    if (flagship.isNotEmpty()) {
-                        if (wide) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(gap)
-                            ) {
-                                flagship.forEach { item ->
-                                    Box(Modifier.weight(1f)) {
-                                        FlagshipStillCard(item) { openTvItem(item, open) { previewShow = it } }
-                                    }
-                                }
+                                EditionRow(editionTabs, ink, ::navigateInHall)
                             }
                         } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                flagship.forEach { item ->
-                                    FlagshipStillCard(item) { openTvItem(item, open) { previewShow = it } }
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    SizedAwardEmblem(
+                                        logoUrl = award.text("logo_url"),
+                                        logoShape = award.text("logo_shape"),
+                                        tint = ink,
+                                        boxWidth = 56.dp,
+                                        boxHeight = 56.dp,
+                                        contentDescription = award.text("name")
+                                    )
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(award.text("name"), style = MaterialTheme.typography.titleLarge, color = ink)
+                                        Text(
+                                            award.text("english_name"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
+                                EditionRow(editionTabs, ink, ::navigateInHall)
                             }
                         }
                     }
-
-                    // 主角 / 配角 / 导演与编剧分章（留白分章，不画横线）
-                    chapters.forEach { chapter ->
-                        val entries = chapter.rows("entries")
-                        if (entries.isEmpty()) return@forEach
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text(
-                                chapter.text("title"),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = ink
-                            )
-                            val chunked = entries.chunked(portraitCols)
-                            Column(verticalArrangement = Arrangement.spacedBy(gap + 4.dp)) {
-                                chunked.forEach { rowItems ->
+                    if (flagship.isNotEmpty()) {
+                        item(key = "flagship", span = { GridItemSpan(maxLineSpan) }, contentType = "flagship") {
+                            Box(Modifier.padding(top = 28.dp)) {
+                                if (wide) {
                                     Row(
                                         Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(gap)
                                     ) {
-                                        rowItems.forEach { item ->
+                                        flagship.forEach { item ->
                                             Box(Modifier.weight(1f)) {
-                                                AwardWinnerPortraitCard(item) {
-                                                    previewPerson = personPreviewSeed(item)
-                                                }
+                                                FlagshipStillCard(item) { openTvItem(item, open) { previewShow = it } }
                                             }
                                         }
-                                        repeat(portraitCols - rowItems.size) {
-                                            Spacer(Modifier.weight(1f))
+                                    }
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        flagship.forEach { item ->
+                                            FlagshipStillCard(item) { openTvItem(item, open) { previewShow = it } }
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                    chapters.forEachIndexed { section, chapter ->
+                        val entries = chapter.rows("entries")
+                        if (entries.isEmpty()) return@forEachIndexed
+                        item(key = "section-$section", span = { GridItemSpan(maxLineSpan) }, contentType = "title") {
+                            Text(chapter.text("title"), Modifier.padding(top = 28.dp, bottom = 14.dp),
+                                style = MaterialTheme.typography.titleMedium, color = ink)
+                        }
+                        itemsIndexed(entries, key = { index, person ->
+                            "portrait-$section-$index-${person.text("winner_name")}"
+                        }, contentType = { _, _ -> "portrait" }) { index, person ->
+                            Box(Modifier.padding(top = if (index >= portraitCols) gap + 4.dp else 0.dp)) {
+                                AwardWinnerPortraitCard(person) { previewPerson = personPreviewSeed(person) }
                             }
                         }
                     }

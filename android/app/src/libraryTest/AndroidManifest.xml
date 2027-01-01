@@ -1,8 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <application android:icon="@drawable/test_launcher">
-        <activity android:name=".WechatLoginActivity" android:exported="false"
-            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden" />
         <activity android:name=".MainActivity">
             <!-- Only the daily app should receive browser callbacks. -->
             <intent-filter tools:node="removeAll" />

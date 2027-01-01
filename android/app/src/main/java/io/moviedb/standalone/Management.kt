@@ -501,10 +501,7 @@ internal fun Actions.startCloudLogin(context: Context, showPair: () -> Unit) {
     post("/cloud/login/start", json("callback" to "moviedb://cloud-auth")) { result ->
         val url = result.text("login_url")
         if (url.isBlank()) return@post showPair()
-        val intent = if (BuildConfig.BUILD_TYPE == "libraryTest") {
-            Intent().setClassName(context, "io.moviedb.standalone.WechatLoginActivity")
-                .putExtra("login_url", url)
-        } else Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         runCatching { context.startActivity(intent) }
             .onFailure { toast("无法打开授权页，请使用配对码登录") }
     }
@@ -518,22 +515,59 @@ internal fun CloudAccountBlock(cloud: JSONObject?, actions: Actions) {
     var pairCode by rememberSaveable { mutableStateOf("") }
     var redeemCode by rememberSaveable { mutableStateOf("") }
 
+    val tablet = tabletLogin()
+    var scanning by remember(signedIn, tablet) { mutableStateOf(false) }
+    if (scanning && LocalPageActive.current) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { scanning = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(Modifier.widthIn(max = 400.dp).fillMaxWidth(.92f), shape = MaterialTheme.shapes.extraLarge) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("微信扫码登录", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        TextButton({ scanning = false }) { Text("取消") }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    WechatLoginCard(actions, androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 620) {
+                        scanning = false
+                    }
+                }
+            }
+        }
+    }
     Block("账号与订阅", "cloud-check") {
         if (!signedIn || account == null) {
             Muted("登录后可使用 TMDB 加速通道和内置 AI 识别额度。Plus 另享多平台评分。")
-            TextButton({
-                actions.startCloudLogin(context) {
-                    actions.toast("请在账号中心获取 8 位配对码后粘贴到下方")
+            if (tablet) {
+                Button({ scanning = true }, Modifier.fillMaxWidth(), enabled = !actions.busy) {
+                    Text("微信扫码登录")
                 }
-            }, enabled = !actions.busy) { Text("前往微信 / 手机号登录") }
+            } else {
+                TextButton({
+                    actions.startCloudLogin(context) {
+                        actions.toast("请在账号中心获取 8 位配对码后粘贴到下方")
+                    }
+                }, enabled = !actions.busy) { Text("前往微信 / 手机号登录") }
+            }
             Input("8 位配对码（例如 A7K9-M2PX）", pairCode) { pairCode = it }
-            Button({
-                actions.post("/cloud/pair", json("code" to pairCode)) {
-                    pairCode = ""
-                    actions.toast("设备绑定成功")
-                    actions.refresh()
-                }
-            }, Modifier.fillMaxWidth(), enabled = !actions.busy && pairCode.trim().length >= 6) { Text("用配对码绑定设备") }
+            if (tablet) {
+                OutlinedButton({
+                    actions.post("/cloud/pair", json("code" to pairCode)) {
+                        pairCode = ""
+                        actions.toast("设备绑定成功")
+                        actions.refresh()
+                    }
+                }, Modifier.fillMaxWidth(), enabled = !actions.busy && pairCode.trim().length >= 6) { Text("用配对码绑定设备") }
+            } else {
+                Button({
+                    actions.post("/cloud/pair", json("code" to pairCode)) {
+                        pairCode = ""
+                        actions.toast("设备绑定成功")
+                        actions.refresh()
+                    }
+                }, Modifier.fillMaxWidth(), enabled = !actions.busy && pairCode.trim().length >= 6) { Text("用配对码绑定设备") }
+            }
         } else {
             val plus = account.optBoolean("active_plus")
             val name = account.text("display_name").ifBlank { account.text("wb_uid").take(8) }

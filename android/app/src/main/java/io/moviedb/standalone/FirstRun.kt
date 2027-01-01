@@ -82,8 +82,10 @@ private enum class Step(val index: Int) {
 internal fun SetupHeading(title: String, subtitle: String) {
     Text(title, fontSize = 34.sp, lineHeight = 43.sp, fontWeight = FontWeight.Bold, letterSpacing = (-.9).sp)
     Spacer(Modifier.height(12.dp))
-    Text(subtitle, color = Color.White.copy(.7f), fontSize = 16.sp, lineHeight = 25.sp)
-    Spacer(Modifier.height(30.dp))
+    if (subtitle.isNotEmpty()) {
+        Text(subtitle, color = Color.White.copy(.7f), fontSize = 16.sp, lineHeight = 25.sp)
+        Spacer(Modifier.height(30.dp))
+    }
 }
 
 @Composable
@@ -264,11 +266,18 @@ internal fun FirstRun(page: JSONObject, actions: Actions, host: MainActivity) {
                                         if (plus) "MovieDB Plus" else "MovieDB 免费版").joinToString("  ·  "))
                                     TextButton({ step = Step.Redeem }, Modifier.fillMaxWidth()) { Text("兑换订阅码") }
                                 } else {
-                                    SetupHeading("登录 MovieDB", "自动获取海报与影视资料，使用智能识别整理你的电影和剧集。")
-                                    SetupPrimary("微信 / 手机号登录", !actions.busy, ::login)
-                                    Spacer(Modifier.height(6.dp))
-                                    TextButton({ step = Step.Pair }, Modifier.fillMaxWidth(), enabled = !actions.busy) { Text("使用配对码登录", fontSize = 15.sp) }
-                                    Spacer(Modifier.height(30.dp))
+                                    if (tabletLogin() && cloud?.optBoolean("enabled", true) != false) {
+                                        val compact = height - topArt - safe.calculateBottomPadding() - 68.dp < 620.dp
+                                        SetupHeading("微信扫码登录", if (compact) "" else "用手机微信扫一扫，确认后自动登录。")
+                                        WechatLoginCard(actions, compact) { step = Step.Pair }
+                                        Spacer(Modifier.height(12.dp))
+                                    } else {
+                                        SetupHeading("登录 MovieDB", "自动获取海报与影视资料，使用智能识别整理你的电影和剧集。")
+                                        SetupPrimary("微信 / 手机号登录", !actions.busy, ::login)
+                                        Spacer(Modifier.height(6.dp))
+                                        TextButton({ step = Step.Pair }, Modifier.fillMaxWidth(), enabled = !actions.busy) { Text("使用配对码登录", fontSize = 15.sp) }
+                                        Spacer(Modifier.height(30.dp))
+                                    }
                                     TextButton({ proceed(resume) }, enabled = !actions.busy, contentPadding = PaddingValues(0.dp)) {
                                         Text("暂不登录", color = Color.White.copy(.65f))
                                         Spacer(Modifier.width(6.dp))
