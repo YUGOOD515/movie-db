@@ -42,6 +42,11 @@ def _files(rows: list[dict], active_labels: set[str]) -> list[dict]:
     files = []
     for row in rows:
         probes = row["probes"]
+        # 补图期间还没有最终 result，但整批写入完成的文件已经可以播放。
+        complete = row["state"] == "complete" or (
+            row["state"] in ("running", "queued")
+            and row["progress"].get("core", 0) >= len(row["payload"]["items"])
+        )
         written_paths = {item["path"] for item in (row["result"] or {}).get("rows", []) if item.get("written")}
         errors = {item.get("path"): item.get("error") for item in (row["result"] or {}).get("rows", []) if item.get("error")}
         for index, item in enumerate(row["payload"]["items"], 1):
@@ -49,7 +54,7 @@ def _files(rows: list[dict], active_labels: set[str]) -> list[dict]:
             name = PurePosixPath(path).name
             position = _position(item)
             summary = _probe_summary(probes.get(path))
-            written = row["state"] == "complete" or path in written_paths
+            written = complete or path in written_paths
             if written:
                 state, detail = "done", summary or "已关联"
             elif (position or name) in active_labels:

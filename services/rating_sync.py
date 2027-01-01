@@ -10,6 +10,7 @@ import requests
 
 from connectors import douban, mdblist
 from models.database import connect_database
+from models.identifiers import is_imdb_id
 from models.library import update_imdb_ratings, update_title_ratings
 from queries.manager import get_all_title_ids
 from services import background, imdb_identity
@@ -104,6 +105,8 @@ def _display_number(display: str, fallback=None, divisor: float = 1):
 
 
 def fetch_title_rating(title_id: str) -> dict:
+    if not is_imdb_id(title_id):
+        return {"title_id": title_id, "status": "skipped", "ratings": {}, "message": None}
     try:
         summary = mdblist.fetch_title_ratings(title_id)
     except Exception as error:
@@ -130,8 +133,8 @@ def fetch_title_rating(title_id: str) -> dict:
 
 
 def fetch_douban_rating(title_id: str, title_type: str, douban_id: str | None = None) -> dict:
-    """录入时查豆瓣评分：返回要写入的 douban_* 字段；关闭、查不到或失败时返回空字典（保留旧值）。"""
-    if not douban.enabled():
+    """录入时查豆瓣评分：返回要写入的 douban_* 字段；关闭、非 IMDb 且无豆瓣 ID 或失败时返回空字典。"""
+    if not douban.enabled() or (not is_imdb_id(title_id) and not douban_id):
         return {}
     try:
         return douban.lookup(title_id, title_type, douban_id)

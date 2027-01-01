@@ -1,4 +1,5 @@
 {% from "_ui.html" import icon as ui_icon %}
+{% from "_drive_form.html" import drive_form with context %}
 {% extends "layout.html" %}
 
 {% block title %}: 设置{% endblock %}
@@ -196,6 +197,87 @@
                 {% endfor %}
                 {% if section.id == "metadata" %}
                     {% include "_tmdb_credit.html" %}
+                {% elif section.id == "sources" %}
+                    <div class="ui-stack" data-settings-sources data-drive-page data-drive-refresh-url="{{ url_for('settings_page') }}" data-discovery-url="{{ url_for('discover_import_media') }}" data-roots-url="{{ url_for('update_discovery_roots') }}" data-ignore-url="{{ url_for('ignore_discovery_record') }}" data-sources-url="{{ url_for('media_sources') }}">
+                        <div class="ui-stack" data-settings-sources-overview>
+                            <section class="ui-group" aria-labelledby="group-sources-drives">
+                                <header class="ui-group-head">
+                                    <span class="ui-tile" aria-hidden="true">{{ ui_icon('hard-drive', '') }}</span>
+                                    <div class="ui-group-text">
+                                        <h2 class="ui-group-title" id="group-sources-drives">网盘连接</h2>
+                                        <p class="ui-status" data-sources-drive-status data-state="{{ 'warn' if drives|selectattr('has_problem')|list else ('ok' if drives else 'off') }}"><span data-status-text>{% if drives %}已连接 {{ drives|length }} 个网盘{% else %}未配置 · 添加网盘后即可选择扫描目录{% endif %}</span></p>
+                                    </div>
+                                    <div class="ui-group-side d-flex flex-wrap align-items-center gap-2">
+                                        <button class="btn btn-sm chip-btn" type="button" data-drive-import{% if remote %} disabled{% endif %}>{{ ui_icon('download', '') }}<span>从 AList 导入</span></button>
+                                        <button class="btn btn-sm media-primary-action is-compact" type="button" data-drive-add{% if remote %} disabled{% endif %}>{{ ui_icon('plus', '') }}<span>添加网盘</span></button>
+                                    </div>
+                                </header>
+                                <div class="ui-card" data-drive-list>
+                                    {% for drive in drives %}
+                                        <div class="ui-row settings-list-row drive-item{% if not drive.enabled %} is-disabled{% endif %}{% if drive.has_problem %} has-problem{% endif %}" data-drive-card="{{ drive.mount }}" data-drive-summary data-route="{{ drive.route_state }}" data-source-provider="{{ drive.provider or '' }}">
+                                            <div class="ui-row-label d-flex align-items-center gap-3 min-w-0">
+                                                <span class="source-logo flex-shrink-0" aria-hidden="true" data-source-logo>{% if drive.logo %}<img src="{{ url_for('static', filename=drive.logo) }}" alt="">{% else %}{{ ui_icon(drive.icon, '') }}{% endif %}</span>
+                                                <div class="min-w-0">
+                                                    <span class="fw-medium d-block text-truncate">{{ drive.account or drive.display_name }}</span>
+                                                    <p class="ui-row-hint mb-0 text-truncate{% if drive.has_problem %} text-danger{% endif %}">{{ drive.summary }}</p>
+                                                </div>
+                                            </div>
+                                            <div class="ui-row-control d-flex align-items-center justify-content-end gap-2">
+                                                <button class="btn btn-sm chip-btn" type="button" data-drive-details-open="{{ drive.mount }}" aria-expanded="false" aria-controls="settings-drive-detail"{% if remote %} disabled{% endif %}><span>连接与目录</span>{{ ui_icon('chevron-right', '') }}</button>
+                                            </div>
+                                            <template data-drive-details="{{ drive.mount }}">{% include "_drive_details.html" %}</template>
+                                        </div>
+                                    {% else %}
+                                        <div class="ui-row">
+                                            <div class="ui-row-label">
+                                                <p class="ui-row-hint mb-0">尚未添加网盘。点击右上角「添加网盘」或「从 AList 导入」开始。</p>
+                                            </div>
+                                        </div>
+                                    {% endfor %}
+                                </div>
+                            </section>
+
+                            <section class="ui-group" aria-labelledby="group-sources-roots">
+                                <header class="ui-group-head">
+                                    <span class="ui-tile" aria-hidden="true">{{ ui_icon('folder', '') }}</span>
+                                    <div class="ui-group-text">
+                                        <h2 class="ui-group-title" id="group-sources-roots">扫描目录与导入</h2>
+                                        <p class="ui-status" data-sources-scan-status data-state="off"><span data-status-text>正在读取扫描目录…</span></p>
+                                    </div>
+                                    <div class="ui-group-side d-flex flex-wrap align-items-center gap-2">
+                                        <button class="btn btn-sm media-primary-action is-compact" type="button" data-open-ai-import{% if remote %} disabled{% endif %}>{{ ui_icon('sparkles', '') }}<span>AI 导入助手</span></button>
+                                        <button class="btn btn-sm chip-btn" type="button" data-root-open="/"{% if remote or not drives %} disabled{% endif %}>{{ ui_icon('plus', '') }}<span>添加目录</span></button>
+                                        <button class="btn btn-sm chip-btn" type="button" data-sources-scan{% if remote or not drives %} disabled{% endif %}>{{ ui_icon('rotate-cw', '') }}<span>立即扫描</span></button>
+                                        <a class="btn btn-sm chip-btn" href="{{ url_for('media_sources') }}"><span>手动关联</span>{{ ui_icon('chevron-right', '') }}</a>
+                                    </div>
+                                </header>
+                                <div class="ui-card drive-roots">
+                                    <div data-sources-roots-list></div>
+                                    <p class="drive-roots-empty">还没有选择扫描目录。</p>
+                                </div>
+                                <p class="small text-body-secondary mt-2 mb-0">开启自动导入后，识别明确的作品会自动入库；遇到缺集、冷门片或命名异常时，点右上角「AI 导入助手」即可一键解决。</p>
+                            </section>
+
+                            <section class="ui-group" data-sources-ignored-group hidden aria-labelledby="group-sources-ignored">
+                                <header class="ui-group-head">
+                                    <span class="ui-tile" aria-hidden="true">{{ ui_icon('eye-off', '') }}</span>
+                                    <div class="ui-group-text">
+                                        <h2 class="ui-group-title" id="group-sources-ignored">已忽略目录</h2>
+                                        <p class="ui-status" data-sources-ignored-status data-state="off"><span data-status-text></span></p>
+                                    </div>
+                                </header>
+                                <div class="ui-card" data-sources-ignored-list></div>
+                            </section>
+                        </div>
+
+                        <div class="ui-stack" id="settings-drive-detail" data-settings-drive-detail hidden>
+                            <div>
+                                <button class="btn btn-sm chip-btn" type="button" data-settings-drive-back>{{ ui_icon('arrow-left', '') }}<span>返回片源与网盘</span></button>
+                            </div>
+                            <div data-drive-details-body></div>
+                        </div>
+                        <div class="visually-hidden" role="status" aria-live="polite" data-drive-status-live></div>
+                    </div>
                 {% elif section.id == "reset" %}
                     {# 清除数据单独一个分区：存储条 + 每项一行（名称、大小），由 settings.js 填入；警告和确认都在下方的确认弹窗里 #}
                     <section class="ui-group" data-reset data-hue="red" aria-labelledby="group-reset">
@@ -278,9 +360,68 @@
         </div>
     </div>
 </div>
+
+{# 网盘添加、AList 导入与扫描目录选择弹窗：复用源数据页的同一套表单与脚本 #}
+<div class="modal fade drive-modal" id="drive-editor" tabindex="-1" aria-labelledby="drive-editor-heading" data-hue="blue" data-drive-modal>
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+        <div class="modal-content">
+            <div class="modal-header align-items-center">
+                <span class="ui-tile" aria-hidden="true" data-drive-editor-icon>{{ ui_icon('plus', '') }}</span>
+                <div class="ui-group-text">
+                    <h2 class="ui-group-title" id="drive-editor-heading" data-drive-editor-title>添加网盘</h2>
+                    <p class="ui-group-desc">保存前先检测目录与凭据是否可用。</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">{{ drive_form('drive') }}</div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade drive-modal" id="drive-import" tabindex="-1" aria-labelledby="drive-import-heading" data-hue="blue" data-drive-import-modal>
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+        <div class="modal-content">
+            <div class="modal-header align-items-center">
+                <span class="ui-tile" aria-hidden="true">{{ ui_icon('database', '') }}</span>
+                <div class="ui-group-text">
+                    <h2 class="ui-group-title" id="drive-import-heading">从 AList 导入</h2>
+                    <p class="ui-group-desc">读取 AList / OpenList 的存储配置，原文件不会改动。</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="ui-card">
+                    <div class="ui-row">
+                        <div class="ui-row-label">
+                            <label for="drive-import-path">配置文件</label>
+                            <p class="ui-row-hint">AList 数据目录下的 data.db，或后台“备份”导出的 JSON。</p>
+                        </div>
+                        <div class="ui-row-control">
+                            <div class="settings-path">
+                                <input class="form-control" id="drive-import-path" type="text" value="{{ alist_path }}" placeholder="例如：C:/alist/data/data.db" autocomplete="off" spellcheck="false" data-drive-import-path>
+                                <button class="settings-inline-btn" type="button" data-drive-import-pick hidden>选择…</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="ui-card mt-3" data-drive-import-list hidden></div>
+                <div class="settings-result" data-drive-import-result role="status" aria-live="polite"></div>
+                <div class="drive-form-actions">
+                    <button class="btn btn-sm chip-btn" type="button" data-bs-dismiss="modal"><span>取消</span></button>
+                    <button class="btn btn-sm chip-btn" type="button" data-drive-import-read>{{ ui_icon('search', '') }}<span>读取</span></button>
+                    <button class="btn btn-sm media-primary-action is-compact" type="button" data-drive-import-apply hidden>{{ ui_icon('download', '') }}<span>导入</span></button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% include "_root_browser.html" %}
 {% endblock %}
 
 {% block scripts %}
+    <script src="{{ url_for('static', filename='root-browser.js') }}"></script>
+    <script src="{{ url_for('static', filename='drives.js') }}"></script>
     <script src="{{ url_for('static', filename='ai-presets.js') }}"></script>
     <script src="{{ url_for('static', filename='settings.js') }}"></script>
 {% endblock %}

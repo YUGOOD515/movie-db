@@ -4,7 +4,7 @@ import functools
 import hashlib
 import json
 import os
-import re
+from models.identifiers import is_valid_title_id
 import tempfile
 from contextlib import closing
 from pathlib import Path
@@ -87,7 +87,7 @@ def _plan(db, title_id, image_root):
                 shared_uses.setdefault(key, {})[row["work_id"]] = row["work_name"]
     # Include cached/unindexed files owned by the selected work, never a whole parent tree.
     for value in data["ids"]:
-        if not re.fullmatch(r"tt[0-9]+", value):
+        if not is_valid_title_id(value):
             continue
         for folder, boundary in ((image_root / value, image_root),
                                  (image_root.parent / "thumbnails" / "images" / value, image_root.parent / "thumbnails")):

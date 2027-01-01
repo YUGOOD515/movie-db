@@ -9,11 +9,23 @@ GitHub Releases 按架构分别提供 `arm64-v8a` 与 `x86_64` 正式 APK，均�
 | release | `io.moviedb.standalone` | 正式版，开启 R8 裁剪与资源压缩，复用普通调试版的包名，构建后需签名 |
 | smoke | `io.moviedb.standalone.smoke` | 自动校验后显示两段可播放的测试片。不需要电脑服务、网盘账号或 TMDB 密钥 |
 | debug | `io.moviedb.standalone` | 正常首次使用向导。自行添加网盘，未内置 TMDB 密钥时需自行填写 |
-| libraryTest | `io.moviedb.standalone.librarytest` | MovieDB 片库测试。独立调试包，不附带密钥、测试视频或个人片库，可在私有目录放置片库副本 |
+| libraryTest | `io.moviedb.standalone.librarytest` | MovieDB 测试。独立调试包，正常首次引导，不附带密钥、测试视频或个人片库 |
+
+## 平板双版本
+
+在 `android/` 下执行 `.\gradlew.bat :app:assembleArm64Debug :app:assembleArm64LibraryTest`。日用「MovieDB」用同签名的 debug 包覆盖安装，保留全部数据。开发验证、重置和片库副本测试均使用烧瓶图标的「MovieDB 测试」。两者各有独立的私有目录。不要把日用版的凭据或配置复制到测试版。连接同一云账号或网盘时，线上操作仍会影响同一账号或网盘。
+
+需要重做引导时，在系统应用管理中对「MovieDB 测试」清除全部数据，或确认目标设备后执行 `adb -s <序列号> shell pm clear io.moviedb.standalone.librarytest`。日用版签名冲突时停止更新并检查签名，保留原安装。
+
+## 授权回跳复测
+
+测试包 `libraryTest` 只注册桌面入口。首次引导和设置的云服务登录会在应用内打开微信官方扫码页。用手机微信扫码确认，再在平板门户确认登录，检查测试版自动恢复并显示账号权益。验证取消、刷新二维码、切换其他登录方式和冷启动后保留登录状态。测试包附带 [WorkBuddy SDK 副本](app/src/libraryTest/assets/workbuddy/README.md)，供内嵌门户离线加载脚本。登录仍需联网。
+
+普通包 `io.moviedb.standalone` 的签名证书必须与域名 `/.well-known/assetlinks.json` 匹配。`smoke` 包名不同，不能验证正式域名的默认分发。安装后执行 `adb shell pm get-app-links io.moviedb.standalone`，确认 `cloud.yu2yu2.dpdns.org` 为 `verified`。使用 `adb shell am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://cloud.yu2yu2.dpdns.org/android/return` 验证系统默认打开 MovieDB，不指定包名。另测网页确认后手动切回、授权期间进程被回收，以及未确认时切回不应登录。若使用旧版门户，仍按原协议回跳。
 
 ## 原生界面
 
-各版本共用原生界面。手机和平板共用悬浮底栏，依次为媒体库、元数据、个性化、收藏和设置。左上角为同材质毛玻璃灵动岛：首页常驻「浏览」，其他主标签页收成标题左侧的圆形图标，详情等二级页面平时隐藏、有后台任务时浮现在返回按钮右侧。点开灵动岛可进入分类、最近添加、未观看、最受好评，并在同面板内查看任务中心进度（关联四步、逐集小格、等待倒计时、停止与重试）。宽屏右下角提供同材质毛玻璃搜索按钮，窄屏首页右上角提供搜索入口，点击后弹出原位全局搜索浮层。设置页顶部新增「外观」分组，支持跟随系统（默认）、浅色和深色切换。首页顶部海报自动轮播，支持左右滑动。首页和分类页可以按类型、IMDb 评分和年代浏览作品。点一组海报查看对应片单，在右上角可排序、筛选或切换列表视图。点个性化页面的作品卡片或详情页右上角的「更换海报和背景」，可在弹窗内更换背景、标志和海报。详情页支持选择季集、切换媒体版本、收藏和续播。阅览已关联文件时可以打开对应作品，返回后继续查看文件。
+各版本共用原生界面。手机和平板共用悬浮底栏，依次为媒体库、元数据、个性化、收藏和设置。左上角为同材质毛玻璃灵动岛：首页常驻「浏览」，其他主标签页收成标题左侧的圆形图标，详情等二级页面平时隐藏、有后台任务时浮现在返回按钮右侧。最近添加和未观看只在首页横排展示。点开灵动岛可进入分类、剧集热度和权威获奖，并在同面板内查看任务中心进度（关联四步、逐集小格、等待倒计时、停止与重试）。宽屏右下角提供同材质毛玻璃搜索按钮，窄屏首页右上角提供搜索入口，点击后弹出原位全局搜索浮层。设置页顶部新增「外观」分组，支持跟随系统（默认）、浅色和深色切换。首页按桌面端顺序展示顶部轮播、继续观看、收藏夹、最近添加、剧集热度、权威获奖剧集、分类（类型、IMDb 评分、发行年代）与未观看；点击库外剧集弹出居中预览弹窗，点击库内作品进入原生详情页（剧集评分行末尾内联展示代表奖）。点一组分类海报查看对应片单，在右上角可排序、筛选或切换列表视图。点个性化页面的作品卡片或详情页右上角的「更换海报和背景」，可在弹窗内更换背景、标志和海报。详情页支持选择季集、切换媒体版本、收藏和续播。阅览已关联文件时可以打开对应作品，返回后继续查看文件。
 
 构建真实片库测试包使用 `:app:assembleArm64LibraryTest`（或 `:app:assembleX86_64LibraryTest`），产物位于 `app/build/outputs/apk/<flavor>/libraryTest/app-<flavor>-libraryTest.apk`。仅在独立测试包中使用一致性快照 `files/library/library.db` 和对应的 `files/library/static/images/`。不要复制 `local.db`、`.env`、登录凭据和流签名密钥。片库快照支持离线浏览，播放原文件仍需在设备中连接相应网盘。后续用相同签名的 APK 覆盖安装即可保留测试库。
 

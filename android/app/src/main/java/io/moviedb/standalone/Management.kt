@@ -1,9 +1,11 @@
 package io.moviedb.standalone
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import org.json.JSONArray
@@ -51,21 +53,33 @@ internal fun Management(path: String, service: LocalService, host: MainActivity,
                         open: (String) -> Unit, back: () -> Unit, toast: (String) -> Unit,
                         split: Boolean, onSourceEditor: (Boolean) -> Unit,
                         themeMode: String, onThemeChange: (String) -> Unit,
-                        changed: () -> Unit, externalRevision: Int = 0) {
+                        changed: () -> Unit, externalRevision: Int = 0,
+                        initialSection: String = "", onSectionConsumed: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var failure by remember { mutableStateOf(false) }
     val actions = remember { Actions(service, scope, open, back, toast) { revision++; changed() } }
-    LaunchedEffect(revision, externalRevision) {
+    ActivePageEffect(revision, externalRevision) {
         failure = false
         try {
             do {
                 val result = if (path == "/tasks") service.request("/manager/tasks") else
                     withContext(Dispatchers.IO) { JSONObject(nativeCall("management", path).toString()) }
-                if (path == "/settings") result.put("state", service.request("/settings/state"))
+                if (path == "/settings") {
+                    result.put("state", service.request("/settings/state"))
+                    result.optJSONObject("sources")?.let { sourcesData ->
+                        runCatching { service.request("/manager/discovery") }.getOrNull()?.let {
+                            sourcesData.put("scan", it)
+                        }
+                    }
+                }
                 if (path == SOURCES) result.put("scan", service.request("/manager/discovery"))
-                data = result
+                // 重访时先展示原内容，数据未变则保留列表、海报和表单。
+                val previous = data
+                if (previous == null || withContext(Dispatchers.Default) { result.toString() != previous.toString() }) {
+                    data = result
+                }
                 if (path != "/tasks" || !result.optBoolean("active")) break
                 delay(2500)
             } while (isActive)
@@ -79,13 +93,14 @@ internal fun Management(path: String, service: LocalService, host: MainActivity,
         val page = data
         when {
             failure -> Button({ revision++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
-            page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            page == null -> if (LocalPageActive.current) CircularProgressIndicator(Modifier.align(Alignment.Center))
             path == "/media" -> ArtworkEditor(page, actions, host)
-            path == "/settings" -> Preferences(page, actions, themeMode, onThemeChange, split)
+            path == "/settings" -> Preferences(page, actions, themeMode, onThemeChange, split, onSourceEditor, initialSection, onSectionConsumed)
             path == "/tasks" -> TaskList(page, actions)
-            else -> Sources(page, actions, path == SETUP, split, onSourceEditor)
+            path == SETUP -> FirstRun(page, actions, host)
+            else -> Sources(page, actions, split, onSourceEditor, back = back)
         }
-        if (actions.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (actions.busy && LocalPageActive.current) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 }
 
@@ -94,7 +109,7 @@ internal fun Pane(title: String, back: (() -> Unit)? = null, menu: List<MenuActi
                   state: LazyListState? = null, search: (@Composable (Modifier) -> Unit)? = null,
                   toolbar: (@Composable ColumnScope.() -> Unit)? = null,
                   content: LazyListScope.() -> Unit) {
-    if (back != null) BackHandler { back() }
+    if (back != null) BackHandler(enabled = LocalPageActive.current) { back() }
     val edge = LocalPageEdge.current
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         PageHeader(title, back, menu, modifier = Modifier.widthIn(max = MovieLayout.panelWidth), search = search)
@@ -233,9 +248,17 @@ internal fun ManagementItem(
 }
 
 @Composable
-private fun Preferences(page: JSONObject, actions: Actions, themeMode: String, onThemeChange: (String) -> Unit, wide: Boolean) {
+private fun Preferences(page: JSONObject, actions: Actions, themeMode: String, onThemeChange: (String) -> Unit,
+                        wide: Boolean, onSourceEditor: (Boolean) -> Unit,
+                        initialSection: String = "", onSectionConsumed: () -> Unit = {}) {
     val state = page.getJSONObject("state")
     var section by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(initialSection) {
+        if (initialSection.isNotBlank()) {
+            section = initialSection
+            onSectionConsumed()
+        }
+    }
     val appearance = remember {
         json("id" to "appearance", "title" to "外观", "description" to "深浅色主题", "icon" to "theme")
     }
@@ -257,7 +280,14 @@ private fun Preferences(page: JSONObject, actions: Actions, themeMode: String, o
         if (selected != null) key(active) {
             if (active == "appearance") {
                 AppearanceSection(themeMode, onThemeChange, if (wide) null else ({ section = "" }))
-            } else {
+            } else if (active == "sources") {
+                SourcesSettingsSection(
+                    page.optJSONObject("sources") ?: JSONObject(),
+                    actions,
+                    if (wide) null else ({ section = "" }),
+                    onSourceEditor
+                )
+            } else if (LocalPageActive.current) {
                 SettingsSection(state, selected, actions, if (wide) null else ({ section = "" }))
             }
         }
@@ -332,7 +362,7 @@ private fun SettingsSection(state: JSONObject, selected: JSONObject, actions: Ac
             val info = state.getJSONObject("data")
             var confirm by remember { mutableStateOf("") }
             val parts = remember { mutableStateListOf<String>() }
-            Block("永久清除本机数据", "trash-2") {
+            Block("永久清除 ${stringResource(R.string.app_name)} 的本机数据", "trash-2") {
                 Muted("操作不可撤销，不会删除网盘原文件。" + if (info.optBoolean("cloud")) "清除媒体库后云端快照也可能被清空。" else "")
                 info.rows("parts").forEach { part ->
                     val id = part.text("id")
@@ -467,6 +497,19 @@ private fun SettingsSection(state: JSONObject, selected: JSONObject, actions: Ac
     }
 }
 
+internal fun Actions.startCloudLogin(context: Context, showPair: () -> Unit) {
+    post("/cloud/login/start", json("callback" to "moviedb://cloud-auth")) { result ->
+        val url = result.text("login_url")
+        if (url.isBlank()) return@post showPair()
+        val intent = if (BuildConfig.BUILD_TYPE == "libraryTest") {
+            Intent().setClassName(context, "io.moviedb.standalone.WechatLoginActivity")
+                .putExtra("login_url", url)
+        } else Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        runCatching { context.startActivity(intent) }
+            .onFailure { toast("无法打开授权页，请使用配对码登录") }
+    }
+}
+
 @Composable
 internal fun CloudAccountBlock(cloud: JSONObject?, actions: Actions) {
     val context = LocalContext.current
@@ -477,16 +520,10 @@ internal fun CloudAccountBlock(cloud: JSONObject?, actions: Actions) {
 
     Block("账号与订阅", "cloud-check") {
         if (!signedIn || account == null) {
-            Muted("登录后即可免配置使用 TMDB 加速通道、内置 AI 识别额度与多平台评分；自备密钥始终免费。")
+            Muted("登录后可使用 TMDB 加速通道和内置 AI 识别额度。Plus 另享多平台评分。")
             TextButton({
-                actions.post("/cloud/login/start", json("callback" to "moviedb://cloud-auth")) { res ->
-                    val url = res.text("login_url")
-                    if (url.isNotBlank()) {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                            .onFailure { actions.toast("无法打开系统浏览器") }
-                    } else {
-                        actions.toast("请在账号中心获取 8 位配对码后粘贴到下方")
-                    }
+                actions.startCloudLogin(context) {
+                    actions.toast("请在账号中心获取 8 位配对码后粘贴到下方")
                 }
             }, enabled = !actions.busy) { Text("前往微信 / 手机号登录") }
             Input("8 位配对码（例如 A7K9-M2PX）", pairCode) { pairCode = it }
@@ -532,6 +569,14 @@ internal fun CloudAccountBlock(cloud: JSONObject?, actions: Actions) {
                         actions.refresh()
                     }
                 }, enabled = !actions.busy) { Text("退出") }
+            }
+        }
+
+        val portal = cloud?.text("portal_url")?.let(Uri::parse)
+        if (portal != null && portal.scheme in setOf("https", "http") && !portal.host.isNullOrBlank()) {
+            Link("账号中心", "管理订阅和已绑定设备") {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, portal)) }
+                    .onFailure { actions.toast("无法打开系统浏览器") }
             }
         }
     }

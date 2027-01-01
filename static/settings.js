@@ -78,7 +78,10 @@
         if (!sections.some(section => section.dataset.section === id)) id = sections[0].dataset.section;
         const changed = sections.some(section => !section.hidden && section.dataset.section !== id);
         sections.forEach(section => { section.hidden = section.dataset.section !== id; });
-        if (changed) form.scrollTo({ top: 0 });
+        if (changed) {
+            if (id !== "sources") document.dispatchEvent(new CustomEvent("drives:close-details"));
+            form.scrollTo({ top: 0 });
+        }
         tabs.forEach(tab => {
             const active = tab.dataset.tab === id;
             tab.classList.toggle("active", active);
@@ -764,6 +767,246 @@
             diagSubmit.disabled = false;
         }
     });
+
+    // ------------------------------------------------------------ 片源与网盘（原源数据配置迁移至此）
+
+    const sourcesRoot = root.querySelector("[data-settings-sources]");
+    if (sourcesRoot) {
+        const overview = sourcesRoot.querySelector("[data-settings-sources-overview]");
+        const detail = sourcesRoot.querySelector("[data-settings-drive-detail]");
+        const backBtn = sourcesRoot.querySelector("[data-settings-drive-back]");
+        const driveStatus = sourcesRoot.querySelector("[data-sources-drive-status]");
+        const scanStatus = sourcesRoot.querySelector("[data-sources-scan-status]");
+        const scanBtn = sourcesRoot.querySelector("[data-sources-scan]");
+        const addRootBtn = sourcesRoot.querySelector('[data-root-open="/"]');
+        const rootsList = sourcesRoot.querySelector("[data-sources-roots-list]");
+        const ignoredGroup = sourcesRoot.querySelector("[data-sources-ignored-group]");
+        const ignoredStatus = sourcesRoot.querySelector("[data-sources-ignored-status]");
+        const ignoredList = sourcesRoot.querySelector("[data-sources-ignored-list]");
+        let discoveryRoots = [];
+        let discoveryIgnored = [];
+        let discoveryData = null;
+
+        const matchDriveRoot = (path, scope) => {
+            if (scope === "/") return true;
+            if (scope === "*") {
+                const mount = path.replace(/^\/+/, "").split("/")[0];
+                return ![...sourcesRoot.querySelectorAll("[data-drive-list] [data-drive-card]")].some(
+                    node => node.dataset.driveCard === mount && node.dataset.sourceProvider !== "*"
+                );
+            }
+            return path === scope || path.startsWith(`${scope}/`);
+        };
+
+        const renderDriveStatusSummary = () => {
+            const cards = [...sourcesRoot.querySelectorAll("[data-drive-list] [data-drive-card]")];
+            const problems = cards.filter(node => node.classList.contains("has-problem")).length;
+            const enabled = cards.filter(node => !node.classList.contains("is-disabled")).length;
+            if (!cards.length) {
+                driveStatus.dataset.state = "off";
+                driveStatus.querySelector("[data-status-text]").textContent = "未配置 · 添加网盘后即可选择扫描目录";
+            } else if (problems) {
+                driveStatus.dataset.state = "warn";
+                driveStatus.querySelector("[data-status-text]").textContent = `已连接 ${cards.length} 个网盘 · ${problems} 个连接异常`;
+            } else {
+                driveStatus.dataset.state = "ok";
+                driveStatus.querySelector("[data-status-text]").textContent = `正常 · 已连接 ${enabled}/${cards.length} 个网盘`;
+            }
+            if (scanBtn) scanBtn.disabled = !cards.length;
+            if (addRootBtn) addRootBtn.disabled = !cards.length;
+        };
+
+        const buildRootRow = entry => {
+            const row = el("div", "ui-row settings-list-row drive-root-row");
+            const label = el("div", "ui-row-label min-w-0");
+            const name = entry.path.split("/").filter(Boolean).pop() || entry.path;
+            label.append(el("span", "fw-medium d-block text-truncate", name), el("p", "ui-row-hint mb-0 text-truncate", entry.path));
+            const control = el("div", "ui-row-control d-flex align-items-center justify-content-end gap-3");
+            if (entry.auto) {
+                control.append(el("span", "small text-body-secondary", "自动识别"));
+            } else {
+                const toggleWrap = el("label", "d-inline-flex align-items-center gap-2 small text-body-secondary mb-0");
+                const toggle = document.createElement("input");
+                toggle.type = "checkbox";
+                toggle.className = "form-check-input m-0";
+                toggle.role = "switch";
+                toggle.checked = Boolean(entry.auto_import);
+                toggle.addEventListener("change", async () => {
+                    toggle.disabled = true;
+                    const res = await request(sourcesRoot.dataset.rootsUrl, { action: "mode", path: entry.path, auto_import: toggle.checked });
+                    toggle.disabled = false;
+                    if (res.error) {
+                        toggle.checked = !toggle.checked;
+                        window.showAppToast?.(res.error, "danger");
+                        return;
+                    }
+                    await request(sourcesRoot.dataset.discoveryUrl, {});
+                    window.showAppToast?.(toggle.checked ? "已开启自动导入并开始扫描" : "已改为手动核对");
+                    loadSourcesDiscovery();
+                });
+                const sw = el("span", "form-check form-switch m-0 d-inline-flex align-items-center");
+                sw.append(toggle);
+                toggleWrap.append(sw, el("span", null, "自动导入"));
+                const removeBtn = el("button", "btn btn-sm chip-btn", "移除");
+                removeBtn.type = "button";
+                removeBtn.addEventListener("click", async () => {
+                    removeBtn.disabled = true;
+                    const res = await request(sourcesRoot.dataset.rootsUrl, { action: "remove", path: entry.path });
+                    if (res.error) {
+                        removeBtn.disabled = false;
+                        window.showAppToast?.(res.error, "danger");
+                        return;
+                    }
+                    window.showAppToast?.(`已移除扫描目录 ${name}`);
+                    loadSourcesDiscovery();
+                });
+                control.append(toggleWrap, removeBtn);
+            }
+            row.append(label, control);
+            return row;
+        };
+
+        const renderRootsInto = (container, scope) => {
+            if (!container) return;
+            const list = discoveryRoots.filter(entry => matchDriveRoot(entry.path, scope));
+            container.replaceChildren(...list.map(buildRootRow));
+            const empty = container.parentElement?.querySelector(".drive-roots-empty");
+            if (empty) empty.hidden = list.length > 0;
+        };
+
+        const renderSourcesSummary = () => {
+            renderDriveStatusSummary();
+            renderRootsInto(rootsList, "/");
+            const detailRoots = detail.querySelector("[data-source-roots]");
+            if (detailRoots) renderRootsInto(detailRoots, detailRoots.dataset.sourceRoots || "/");
+
+            if (discoveryData) {
+                const status = discoveryData.status || "idle";
+                const pending = (discoveryData.records || []).length;
+                if (status === "running" || status === "recognizing") {
+                    scanStatus.dataset.state = "busy";
+                    scanStatus.querySelector("[data-status-text]").textContent = `正在扫描 (${discoveryData.done || 0}/${discoveryData.total || 0})…`;
+                } else if (discoveryData.error) {
+                    scanStatus.dataset.state = "fail";
+                    scanStatus.querySelector("[data-status-text]").textContent = `扫描异常 · ${discoveryData.error}`;
+                } else if (!discoveryRoots.length) {
+                    scanStatus.dataset.state = "off";
+                    scanStatus.querySelector("[data-status-text]").textContent = "尚未添加扫描目录";
+                } else {
+                    scanStatus.dataset.state = "ok";
+                    const parts = [`已配置 ${discoveryRoots.length} 个扫描目录`];
+                    if (pending > 0) parts.push(`${pending} 项待 AI 处理`);
+                    scanStatus.querySelector("[data-status-text]").textContent = parts.join(" · ");
+                }
+            }
+
+            ignoredGroup.hidden = !discoveryIgnored.length;
+            if (discoveryIgnored.length) {
+                ignoredStatus.querySelector("[data-status-text]").textContent = `共 ${discoveryIgnored.length} 个已忽略目录，恢复后下次扫描将重新纳入`;
+                ignoredList.replaceChildren(...discoveryIgnored.map(entry => {
+                    const row = el("div", "ui-row settings-list-row");
+                    const label = el("div", "ui-row-label min-w-0");
+                    label.append(el("span", "fw-medium d-block text-truncate", entry.name || entry.path), el("p", "ui-row-hint mb-0 text-truncate", entry.path));
+                    const control = el("div", "ui-row-control d-flex justify-content-end");
+                    const restoreBtn = el("button", "btn btn-sm chip-btn", "恢复");
+                    restoreBtn.type = "button";
+                    restoreBtn.addEventListener("click", async () => {
+                        restoreBtn.disabled = true;
+                        const res = await request(sourcesRoot.dataset.ignoreUrl, { path: entry.path, name: entry.name || entry.path, ignored: false });
+                        if (res.error) {
+                            restoreBtn.disabled = false;
+                            window.showAppToast?.(res.error, "danger");
+                            return;
+                        }
+                        window.showAppToast?.(`已恢复 ${entry.name || entry.path}`);
+                        loadSourcesDiscovery();
+                    });
+                    control.append(restoreBtn);
+                    row.append(label, control);
+                    return row;
+                }));
+            }
+        };
+
+        async function loadSourcesDiscovery() {
+            try {
+                const res = await fetch(sourcesRoot.dataset.discoveryUrl, { cache: "no-store" });
+                if (!res.ok) return;
+                discoveryData = await res.json();
+                discoveryRoots = discoveryData.roots || [];
+                discoveryIgnored = discoveryData.ignored || [];
+                renderSourcesSummary();
+            } catch {}
+        }
+
+        const openRootBrowser = window.createRootBrowser?.(
+            path => discoveryRoots.some(entry => entry.path === path),
+            async (path, automatic) => {
+                const res = await request(sourcesRoot.dataset.rootsUrl, { action: "add", path, auto_import: automatic });
+                if (res.error) {
+                    window.showAppToast?.(res.error, "danger");
+                    return false;
+                }
+                await request(sourcesRoot.dataset.discoveryUrl, {});
+                window.showAppToast?.("已添加扫描目录并开始扫描");
+                loadSourcesDiscovery();
+                return true;
+            }
+        );
+
+        sourcesRoot.addEventListener("click", event => {
+            if (event.target.closest("[data-open-ai-import]")) {
+                window.TaskCenter?.openAiImport();
+                return;
+            }
+            const rootBtn = event.target.closest("[data-root-open]");
+            if (rootBtn && openRootBrowser) {
+                openRootBrowser(rootBtn.dataset.rootOpen || "/");
+                return;
+            }
+            const assocBtn = event.target.closest("[data-drive-details-body] [data-source-path]");
+            if (assocBtn) {
+                location.assign(sourcesRoot.dataset.sourcesUrl);
+            }
+        });
+        window.addEventListener("tasks:action", event => {
+            if (event.detail?.kind === "ai-import") loadSourcesDiscovery();
+        });
+
+        scanBtn?.addEventListener("click", async () => {
+            scanBtn.disabled = true;
+            try {
+                const res = await request(sourcesRoot.dataset.discoveryUrl, {});
+                discoveryData = res;
+                discoveryRoots = res.roots || discoveryRoots;
+                discoveryIgnored = res.ignored || discoveryIgnored;
+                renderSourcesSummary();
+                window.showAppToast?.("已开始扫描全部目录");
+            } finally {
+                renderDriveStatusSummary();
+            }
+        });
+
+        backBtn?.addEventListener("click", () => document.dispatchEvent(new CustomEvent("drives:close-details")));
+
+        document.addEventListener("drives:details", () => {
+            overview.hidden = true;
+            detail.hidden = false;
+            renderSourcesSummary();
+            form.scrollTo({ top: 0 });
+        });
+        document.addEventListener("drives:details-closed", () => {
+            detail.hidden = true;
+            overview.hidden = false;
+            renderSourcesSummary();
+        });
+        document.addEventListener("drives:updated", () => {
+            renderDriveStatusSummary();
+            loadSourcesDiscovery();
+        });
+
+        loadSourcesDiscovery();
+    }
 
     // ------------------------------------------------------------ 事件
 

@@ -6,10 +6,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -22,12 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -36,21 +37,35 @@ import com.chaquo.python.Python
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
+internal val LocalPageActive = compositionLocalOf { true }
+
+// 把可见性读取限于副作用，切换标签时不用重组整个列表。
+@Composable
+internal fun ActivePageEffect(vararg keys: Any?, block: suspend CoroutineScope.() -> Unit) {
+    if (LocalPageActive.current) LaunchedEffect(*keys, block = block)
+}
+
 internal const val HOME = "/"
+internal const val DISCOVER = "/discover"
 internal const val SOURCES = "/media/sources"
 internal const val SETUP = "/setup"
 internal fun isTab(path: String) = path in mainTabs || path.startsWith("/collection/")
 private fun isLibrary(path: String) = path.startsWith("/collection/") || path.startsWith("/shelves/") ||
-    path in listOf("/catalog", "/favorites", "/recent", "/unwatched", "/top")
+    path == DISCOVER || path.startsWith("/discover") ||
+    path.startsWith("/tv/charts") || path.startsWith("/tv/awards") ||
+    path in listOf("/catalog", "/favorites")
 
 private class Navigation(start: String) {
     var current by mutableStateOf(start)
     private val history = mutableListOf<String>()
+    val visitedTabs = mainTabs.filterTo(linkedSetOf()) { it == start }
     val previous get() = history.lastOrNull() ?: HOME
     var artwork: ArtworkOrigin? = null
         private set
     fun open(path: String, origin: ArtworkOrigin? = null) {
         if (path == current) return
+        if (path == SETUP) visitedTabs.clear()
+        if (path in mainTabs) visitedTabs.add(path)
         artwork = origin
         if (isTab(path) || path == SETUP) history.clear() else history.add(current)
         current = path
@@ -69,7 +84,8 @@ internal suspend fun nativeCall(method: String, vararg args: Any) = withContext(
 internal fun NativeApp(host: MainActivity, service: LocalService, start: String) {
     val pages = remember { Navigation(start) }
     val scope = rememberCoroutineScope()
-    val scroll = rememberLazyListState()
+    val scroll = rememberScrollState()
+    val focus = LocalFocusManager.current
     var lastPayload by remember { mutableStateOf("") }
     var home by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf(false) }
@@ -83,14 +99,15 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
     val libraryState = rememberSaveableStateHolder()
     var foreground by remember { mutableStateOf(true) }
     val path = pages.current
-    var sourceEditor by remember(path) { mutableStateOf(false) }
+    var sourceEditor by remember { mutableStateOf(false) }
+    var settingsSection by remember { mutableStateOf("") }
     val toast = { text: String -> Toast.makeText(host, text, Toast.LENGTH_SHORT).show() }
     val island = remember(service, scope) {
         TaskIslandController(service, scope, toast) { refreshing++ }
     }
 
     val systemDark = isSystemInDarkTheme()
-    val light = when (themeMode) {
+    val light = path != SETUP && when (themeMode) {
         "light" -> true
         "dark" -> false
         else -> !systemDark
@@ -117,18 +134,23 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
         onDispose { host.lifecycle.removeObserver(observer) }
     }
 
-    val pendingCloudCode = host.cloudAuthCode.value
-    LaunchedEffect(pendingCloudCode) {
-        val code = pendingCloudCode ?: return@LaunchedEffect
-        host.cloudAuthCode.value = null
-        runCatching {
-            service.request("/cloud/pair", json("code" to code))
-        }.onSuccess {
-            toast("云服务登录成功")
-            cloudRevision++
-            refreshing++
-        }.onFailure { err ->
-            toast(if (err is ServiceError) err.message.orEmpty() else "云服务绑定失败，请重试或手动输入配对码")
+    LaunchedEffect(host, service) {
+        for (auth in host.cloudReturns) {
+            try {
+                if (auth == null) {
+                    if (!service.request("/cloud/login/resume", JSONObject()).optBoolean("completed")) continue
+                } else {
+                    service.request("/cloud/login/finish", json("code" to auth.code, "state" to auth.state))
+                }
+                toast("云服务登录成功")
+                cloudRevision++
+                refreshing++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is ServiceError) toast(e.message.orEmpty())
+                else if (auth != null) toast("云服务绑定失败，请重试或手动输入配对码")
+            }
         }
     }
 
@@ -147,6 +169,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 themeMode = if (saved in setOf("system", "light", "dark")) saved else "system"
                 themeLoaded = true
             }
+            if (data.optBoolean("setup") && path == HOME) pages.open(SETUP)
             home = data
             lastPayload = payload
             error = false
@@ -163,16 +186,12 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
         while (isActive) {
             island.pollOnce()
             val fast = island.active || island.expanded || island.hasActivity()
-            if (!fast) {
-                delay(12000)
-            } else {
-                // Coalesce bursts without querying the entire library on every tick.
-                repeat(5) {
-                    delay(500)
-                    if (runCatching { nativeCall("consume_poster_update").toBoolean() }.getOrDefault(false)) {
-                        refreshing++
-                    }
+            // 最后一张横图可能在任务刚结束时发布，空闲轮询也要接收更新。
+            repeat(if (fast) 5 else 1) {
+                if (runCatching { nativeCall("consume_poster_update").toBoolean() }.getOrDefault(false)) {
+                    refreshing++
                 }
+                delay(if (fast) 500L else 12000L)
             }
         }
     }
@@ -190,14 +209,16 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
         }
     }
 
-    val back = rememberBackProgress(path != HOME && !island.expanded && !searchOpen, pages::back)
+    val back = remember { Animatable(0f) }
+    var showcaseOpen by remember { mutableStateOf(false) }
+    PageBackHandler(path != SETUP && path != HOME && !searchOpen && !showcaseOpen, island, back, pages::back)
     val title = remember(path) { if (path.startsWith("/title/")) TitleMotion(pages.artwork) else null }
 
     MovieTheme(light) {
         val background = MaterialTheme.colorScheme.background
-        val imageHeader = path.startsWith("/title/") || (path == HOME && ready && home?.optBoolean("empty_library") == false)
+        val imageHeader = path.startsWith("/title/") || (path == HOME && (home?.optJSONArray("featured")?.length() ?: 0) > 0)
 
-        LaunchedEffect(light, imageHeader) {
+        LaunchedEffect(light, imageHeader, showcaseOpen) {
             val window = host.window
             window.decorView.setBackgroundColor(background.toArgb())
             @Suppress("DEPRECATION")
@@ -206,8 +227,8 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             window.statusBarColor = android.graphics.Color.TRANSPARENT
             if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(window, window.decorView).apply {
-                isAppearanceLightStatusBars = light && !imageHeader
-                isAppearanceLightNavigationBars = light
+                isAppearanceLightStatusBars = light && !imageHeader && !showcaseOpen
+                isAppearanceLightNavigationBars = light && !showcaseOpen
             }
         }
 
@@ -218,12 +239,14 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
         val top = safe.calculateTopPadding()
         var rootPos by remember { mutableStateOf(Offset.Zero) }
 
-        BoxWithConstraints(
-            Modifier.fillMaxSize()
-                .background(background)
-                .onGloballyPositioned { rootPos = it.positionInRoot() }
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-        ) {
+        Box(Modifier.fillMaxSize().background(background)) {
+            BoxWithConstraints(
+                Modifier.fillMaxSize()
+                    .background(background)
+                    .then(if (showcaseOpen) Modifier.clearAndSetSemantics {} else Modifier)
+                    .onGloballyPositioned { rootPos = it.positionInRoot() }
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            ) {
             val wide = maxWidth >= MovieLayout.wide
             val short = maxHeight < 480.dp
             val isPrimaryTab = ready && isTab(path) && !sourceEditor
@@ -239,20 +262,27 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             val layer = if (ready && android.os.Build.VERSION.SDK_INT >= 31)
                 rememberGraphicsLayer() else null
             val edge = if (wide) MovieLayout.wideEdge else MovieLayout.compactEdge
+            val islandVisible = isPrimaryTab || island.hasActivity() || island.pendingIssues > 0 || island.moment != null
             val islandSlot = when {
-                !ready || imageHeader || path == HOME -> IslandSlot.None
+                !ready || imageHeader || path == HOME || !islandVisible -> IslandSlot.None
                 isPrimaryTab -> IslandSlot.Leading
-                island.hasActivity() || island.moment != null -> IslandSlot.AfterBack
-                else -> IslandSlot.None
+                else -> IslandSlot.AfterBack
             }
 
             val open: (String) -> Unit = { route ->
                 if (route == "/tasks") {
                     island.openPanel()
+                } else if (route == "/settings/sources") {
+                    island.closePanel()
+                    searchOpen = false
+                    settingsSection = "sources"
+                    focus.clearFocus()
+                    pages.open("/settings")
                 } else {
                     island.closePanel()
                     searchOpen = false
-                    if (route == HOME && path == HOME) scope.launch { scroll.animateScrollToItem(0) }
+                    if (route != pages.current) focus.clearFocus()
+                    if (route == HOME && pages.current == HOME) scope.launch { scroll.animateScrollTo(0) }
                     else pages.open(route)
                 }
             }
@@ -267,7 +297,8 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 LocalListBottom provides (if (insetForKeyboard) 0.dp else bottom),
                 LocalPageEdge provides edge,
                 LocalIslandSlot provides islandSlot,
-                LocalRootPosition provides rootPos
+                LocalRootPosition provides rootPos,
+                LocalRecService provides service
             ) {
                 Box(Modifier.fillMaxSize().drawWithContent {
                     if (layer == null) drawContent() else {
@@ -276,33 +307,33 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                     }
                 }.background(background)) {
                     // Retain the measured home, including pager, rail positions and decoded artwork.
-                    // Unplaced children are neither drawn nor touch targets on the other tabs.
                     val library = home
                     if (ready && library != null && !library.optBoolean("empty_library") && !error) {
                         val homeInput = if (path == HOME) Modifier else Modifier.clearAndSetSemantics {}
-                        Box(homeInput.layout { measurable, constraints ->
-                            val child = measurable.measure(constraints)
-                            layout(child.width, child.height) {
-                                if (pages.current == HOME ||
-                                    (pages.previous == HOME && (back.value > 0f || title?.moving == true))) {
-                                    child.placeRelative(0, 0)
-                                }
-                            }
+                        Box(homeInput.tabLayer {
+                            pages.current == HOME || (pages.previous == HOME && (back.value > 0f || title?.moving == true))
                         }) {
+                            val motion = motionEnabled()
                             LibraryHome(
                                 home = library,
                                 scroll = scroll,
                                 width = contentWidth,
                                 height = contentHeight,
                                 bottom = bottom,
-                                autoPlay = motionEnabled() && foreground && path == HOME && !island.expanded && !searchOpen && !playing,
+                                autoPlay = { motion && foreground && pages.current == HOME && !island.expanded && !searchOpen && !showcaseOpen && !playing },
                                 service = service,
                                 open = open,
                                 play = play,
+                                toast = toast,
                                 openArtwork = pages::open,
                                 onSearch = openSearch,
                                 onRefresh = { refreshing++ },
-                                onOpenIsland = { island.openPanel() }
+                                onOpenIsland = { island.openPanel() },
+                                onOpenShowcase = {
+                                    island.closePanel()
+                                    searchOpen = false
+                                    showcaseOpen = true
+                                }
                             )
                         }
                     }
@@ -319,8 +350,8 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                         when {
                             error -> Button({ refreshing++ }, Modifier.align(Alignment.Center)) { Text("读取失败，重试") }
                             home == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                            !ready || home!!.optBoolean("empty_library") -> Welcome(ready, short) {
-                                pages.open(if (ready) SOURCES else SETUP)
+                            ready && home!!.optBoolean("empty_library") -> EmptyLibrary(short) {
+                                open("/settings/sources")
                             }
                             else -> Unit
                         }
@@ -346,27 +377,43 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                                 editing?.let { ArtworkDialog(it, actions, host, fromDetail = true) { editing = null } }
                             }
                         }
-                    } else Box(screen.background(background).padding(top = top, bottom = if (insetForKeyboard) systemBottom else 0.dp)) {
-                        libraryState.SaveableStateProvider(path) {
-                            if (isLibrary(path)) {
-                                Box(if (isTab(path)) Modifier else Modifier.paneEntrance(path, false)) {
-                                    LibraryPage(path, host.playbackRevision.intValue, open, pages::back, play, toast)
+                    }
+
+                    // 只保留访问过的主标签；未选中的页面移出视口、不接收输入，也不参与返回手势。
+                    val routes = if (path in mainTabs || title != null) pages.visitedTabs else pages.visitedTabs + path
+                    // 网盘登录和编辑有独立的生命周期，离开时仍按原逻辑释放。
+                    val retained = if (sourceEditor && path != SOURCES && path != "/settings") routes - SOURCES else routes
+                    for (route in retained) if (route != HOME) key(route) {
+                        val active = path == route
+                        val slot = if (route in mainTabs && !active) (if (islandVisible) IslandSlot.Leading else IslandSlot.None) else islandSlot
+                        val input = if (active) Modifier else Modifier.clearAndSetSemantics {}
+                        Box(input.tabLayer { active }.then(screen).background(background)
+                            .padding(top = if (route == SETUP) 0.dp else top, bottom = if (insetForKeyboard) systemBottom else 0.dp)) {
+                            CompositionLocalProvider(LocalPageActive provides active, LocalIslandSlot provides slot) {
+                                libraryState.SaveableStateProvider(route) {
+                                    if (isLibrary(route)) {
+                                        Box(if (isTab(route)) Modifier else Modifier.paneEntrance(route, false)) {
+                                            LibraryPage(route, host.playbackRevision.intValue, open, pages::back, play, toast)
+                                        }
+                                    } else {
+                                        Management(
+                                            path = route,
+                                            service = service,
+                                            host = host,
+                                            open = open,
+                                            back = pages::back,
+                                            toast = toast,
+                                            split = split,
+                                            onSourceEditor = { if (pages.current == route) sourceEditor = it },
+                                            themeMode = themeMode,
+                                            onThemeChange = updateTheme,
+                                            changed = { refreshing++ },
+                                            externalRevision = cloudRevision,
+                                            initialSection = if (route == "/settings") settingsSection else "",
+                                            onSectionConsumed = { if (route == "/settings") settingsSection = "" }
+                                        )
+                                    }
                                 }
-                            } else {
-                                Management(
-                                    path = path,
-                                    service = service,
-                                    host = host,
-                                    open = open,
-                                    back = pages::back,
-                                    toast = toast,
-                                    split = split,
-                                    onSourceEditor = { sourceEditor = it },
-                                    themeMode = themeMode,
-                                    onThemeChange = updateTheme,
-                                    changed = { refreshing++ },
-                                    externalRevision = cloudRevision
-                                )
                             }
                         }
                     }
@@ -385,26 +432,26 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
 
                 // Bottom floating dock + tablet bottom-right search button
                 AnimatedVisibility(
-                    visible = navigation && !island.expanded && !searchOpen && !keyboard,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    visible = navigation && !searchOpen && !keyboard,
+                    modifier = Modifier.align(Alignment.BottomCenter).islandChrome(island),
                     enter = fadeIn(tween(180)),
                     exit = fadeOut(tween(100))
                 ) {
                     NativeDock(path, wide, contentWidth, light, dockHeight, dockBottom, layer, hasSearchFab, open)
                 }
                 AnimatedVisibility(
-                    visible = hasSearchFab && !island.expanded && !searchOpen && !keyboard,
-                    modifier = Modifier.align(Alignment.BottomEnd),
+                    visible = hasSearchFab && !searchOpen && !keyboard,
+                    modifier = Modifier.align(Alignment.BottomEnd).islandChrome(island),
                     enter = fadeIn(tween(180)),
                     exit = fadeOut(tween(100))
                 ) {
                     SearchFab(light, dockHeight, dockBottom, layer, openSearch)
                 }
 
-                // Top-left frosted Dynamic Island pill
+                // Top-left frosted Dynamic Island pill (only shown when tasks or live moments are active)
                 AnimatedVisibility(
-                    visible = ready && !island.expanded && !searchOpen,
-                    modifier = Modifier.align(Alignment.TopStart),
+                    visible = ready && path != SETUP && !searchOpen && islandVisible,
+                    modifier = Modifier.align(Alignment.TopStart).islandChrome(island, pill = true),
                     enter = fadeIn(tween(90, delayMillis = 90)),
                     exit = fadeOut(tween(70))
                 ) {
@@ -444,6 +491,29 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                     close = { searchOpen = false }
                 )
             }
+            }
+
+            // 全屏沉浸式海报墙（位于安全边距与所有浮层之上，铺满整块屏幕）
+            CinemaShowcaseOverlay(
+                visible = showcaseOpen,
+                fallback = remember(home) { home?.rows("featured").orEmpty() },
+                onClose = { showcaseOpen = false }
+            )
         }
     }
 }
+
+// 隐藏时把图层移出触控范围，避免再进入时逐个放置海报和嵌套列表。
+private fun Modifier.tabLayer(visible: () -> Boolean) = graphicsLayer {
+    val show = visible()
+    translationX = if (show) 0f else size.width * 2f
+    alpha = if (show) 1f else 0f
+}
+
+// 展开时保留导航控件的布局。浮层拦截点击，收回时直接恢复已有图层。
+private fun Modifier.islandChrome(island: TaskIslandController, pill: Boolean = false) =
+    graphicsLayer {
+        val p = island.reveal.value
+        alpha = if (pill) ((.35f - p) / .19f).coerceIn(0f, 1f)
+            else (1f - p / .65f).coerceIn(0f, 1f)
+    }

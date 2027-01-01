@@ -42,7 +42,7 @@
 - 用 HTML、CSS、JavaScript 完成，前端优先使用 Bootstrap 原生组件和工具类；只有媒体展示和 Bootstrap 做不到的交互才写自定义 CSS。不使用 `design-taste-frontend` skill。
 - 强调色只有 `--media-accent`（深色主题白、浅色主题近黑），任何状态都不出现 Bootstrap 蓝；原生组件照用，蓝色状态色统一在 `style.css` 的 Accent 覆盖层改掉（见 frontend.md）。
 - 可以引入第三方库来加快进度，放进 `static/vendor/` 并在其 README 登记，不走 CDN。
-- 卡片要对齐成竖线：内容包在 `container-xl` 里；卡片水平间距全站统一，小于 992px 用 1rem、992px 及以上用 1.5rem（网格 `g-3 g-lg-4`，轨道 `gap-3 gap-lg-4`）；按栏定宽时用 `--grid-col` / `--grid-gap` 计算。完整规则见 frontend.md。
+- 首页卡片严格对齐 `container-xl` 的竖向网格。桌面端轨道共 18 栏，横图占 6 栏、收藏夹 3 栏、竖海报 2 栏，跨栏宽度包含内部间距。滚动区延伸到窗口两侧，首尾与标题对齐，禁止为露出下一张单独缩放各排。用 `--grid-col` / `--grid-gap` 计算，小于 992px 间距 1rem，992px 及以上 1.5rem（网格 `g-3 g-lg-4`，轨道 `gap-3 gap-lg-4`）。详情页与管理页保留 12 栏，完整规则见 frontend.md。
 - 设置页、网盘页等管理页面复用 `ui-*` 类和 A–D 对齐线，不另写一套。
 - 界面文案用中文。
 

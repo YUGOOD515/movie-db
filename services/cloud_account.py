@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import platform
@@ -21,6 +22,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 
+from connectors import cloud_http
 from models import local_store as store
 from services import paths
 
@@ -31,9 +33,13 @@ DEFAULT_PORTAL_URL = "https://moviedb-portal.app.workbuddy.host/?sharecode=QXVNG
 OFFLINE_GRACE_SECONDS = 7 * 86400
 REFRESH_INTERVAL_SECONDS = 6 * 3600
 PAIR_STATE_TTL_SECONDS = 600
+ANDROID_CALLBACK = "moviedb://cloud-auth"
 REQUEST_TIMEOUT = (6, 15)
 
 _lock = threading.RLock()
+# 手动配对、旧版回跳、前台恢复共用同一条登录请求，不阻塞普通账号状态读取。
+_binding_lock = threading.RLock()
+_ANDROID_LOGIN = "cloud.android.login"
 _active_database: Path | None = None
 _cached_key: str | None = None
 _cached_session: dict | None = None
@@ -207,20 +213,46 @@ def can_use_tmdb_cloud(database: str | Path | None = None) -> bool:
     return True
 
 
+_ANON_CLIENT_KEY = "cloud.anon.client_id"
+_ANON_CLIENT_TTL = 10 * 365 * 86400
+
+
+def anonymous_client_id(database: str | Path | None = None) -> str:
+    """本机匿名设备标识（纯随机串，不含隐私信息），用于免登录无限量 AI 通道的独立限速与异常保护。"""
+    target = _db_path(database)
+    try:
+        saved = store.cache_get(target, _ANON_CLIENT_KEY)
+        if isinstance(saved, str) and len(saved) >= 16:
+            return saved
+        generated = secrets.token_hex(16)
+        store.cache_put(target, _ANON_CLIENT_KEY, generated, _ANON_CLIENT_TTL)
+        return generated
+    except Exception:
+        return secrets.token_hex(16)
+
+
 def can_use_llm_cloud(database: str | Path | None = None) -> bool:
-    """已登录、未自配个人 AI Key、未手动关闭云 AI 时启用。"""
-    session = active_session(database)
-    if not session:
+    """未自配个人 AI Key 且未关闭云 AI 时始终启用：已登录优先走账号加速，未登录或额度用尽自动走无限量受保护通道。"""
+    if not cloud_enabled():
         return False
     if os.environ.get("LLM_API_KEY", "").strip():
         return False
     if os.environ.get("MOVIEDB_CLOUD_AI_DISABLED", "").strip().casefold() in ("1", "true", "yes", "on"):
         return False
-    quota = (session.get("account") or {}).get("quota") or {}
+    return True
+
+
+def llm_cloud_mode(database: str | Path | None = None) -> str:
+    """返回当前云端 AI 通道模式：plus / account / unlimited_free。"""
+    session = active_session(database)
+    if not session:
+        return "unlimited_free"
+    account = session.get("account") or {}
+    quota = account.get("quota") or {}
     remaining = quota.get("remaining")
     if remaining is not None and int(remaining) <= 0:
-        return False
-    return True
+        return "unlimited_free"
+    return "plus" if _is_active_plus(account) else "account"
 
 
 def can_use_mdblist_cloud(database: str | Path | None = None) -> bool:
@@ -240,15 +272,21 @@ def can_use_remote_artwork(database: str | Path | None = None) -> bool:
     return _is_active_plus(session.get("account"))
 
 
-def begin_login(callback_url: str | None = None) -> dict:
+def begin_login(callback_url: str | None = None, *, database: str | Path | None = None) -> dict:
     """生成一次性防 CSRF state 并拼接 WorkBuddy 登录门户地址。"""
     now = time.time()
     state = secrets.token_urlsafe(18)
-    with _lock:
-        expired = [k for k, exp in _pending_states.items() if exp < now]
-        for k in expired:
-            _pending_states.pop(k, None)
-        _pending_states[state] = now + PAIR_STATE_TTL_SECONDS
+    if callback_url == ANDROID_CALLBACK:
+        verifier = secrets.token_hex(32)
+        state = hashlib.sha256(verifier.encode("ascii")).hexdigest()
+        with _binding_lock:
+            store.cache_put(_db_path(database), _ANDROID_LOGIN, "v2:" + verifier, PAIR_STATE_TTL_SECONDS)
+    else:
+        with _lock:
+            expired = [k for k, exp in _pending_states.items() if exp < now]
+            for k in expired:
+                _pending_states.pop(k, None)
+            _pending_states[state] = now + PAIR_STATE_TTL_SECONDS
     base = portal_url()
     login_url = ""
     if base:
@@ -273,20 +311,44 @@ def exchange_code(code: str, *, database: str | Path | None = None, device_name:
     clean_code = str(code or "").strip().upper().replace("-", "").replace(" ", "")
     if len(clean_code) < 6:
         raise CloudError("请输入完整的 8 位配对码。", code="invalid_code", status=400)
+    with _binding_lock:
+        return _exchange_device({"code": clean_code}, database, device_name)
+
+
+def resume_android_login(database: str | Path) -> dict | None:
+    """只在前台恢复时检查本机未过期的请求，未确认时不签发凭据。"""
+    with _binding_lock:
+        pending = store.cache_get(database, _ANDROID_LOGIN)
+        if not pending or not pending.startswith("v2:"):
+            return None
+        try:
+            return _exchange_device({"verifier": pending[3:]}, database, None)
+        except CloudError as error:
+            if error.status in (401, 409):
+                store.consume_android_login(database, pending)
+            raise
+
+
+def _exchange_device(proof: dict, database: str | Path | None, device_name: str | None) -> dict | None:
     gw = gateway_url()
+    resume = "verifier" in proof
+    endpoint = "device-resume" if resume else "device-exchange"
     try:
-        response = requests.post(
-            f"{gw}/v1/auth/device-exchange",
+        response = cloud_http.post(
+            f"{gw}/v1/auth/{endpoint}",
             json={
-                "code": clean_code,
+                **proof,
                 "device_name": (device_name or default_device_name())[:64],
                 "platform": platform_name(),
                 "app_version": app_version(),
             },
-            timeout=REQUEST_TIMEOUT,
+            timeout=(4, 8) if resume else REQUEST_TIMEOUT,
+            **({"allow_redirects": False} if resume else {}),
         )
     except requests.RequestException as error:
         raise CloudError("无法连接 MovieDB 云服务，请检查网络后重试。", code="network_error", status=502) from error
+    if resume and response.status_code in (202, 404):  # 等待用户确认，或网关尚未升级。
+        return None
     if response.status_code != 200:
         err_code, message = _extract_error(response)
         raise CloudError(message, code=err_code, status=response.status_code)
@@ -325,10 +387,22 @@ def exchange_code(code: str, *, database: str | Path | None = None, device_name:
     return status(database)
 
 
-def finish_callback(code: str, state: str, *, database: str | Path | None = None, device_name: str | None = None) -> dict:
-    if not consume_login_state(state):
-        raise CloudError("登录授权已过期或校验失败，请重新点击登录。", code="invalid_state", status=400)
-    return exchange_code(code, database=database, device_name=device_name)
+def finish_callback(code: str, state: str, *, database: str | Path | None = None, device_name: str | None = None,
+                    android: bool = False) -> dict:
+    if android and (not isinstance(code, str) or not code.isascii() or len(code) != 8 or not code.isalnum()):
+        raise CloudError("授权码无效，请重新登录。", code="invalid_code", status=400)
+    with _binding_lock:
+        if android:
+            target = _db_path(database)
+            pending = store.cache_get(target, _ANDROID_LOGIN)
+            # 旧门户仍会把 code 和 state 交回应用。升级前未完成的请求保留原来的校验方式。
+            expected = hashlib.sha256(pending[3:].encode("ascii")).hexdigest() if pending and pending.startswith("v2:") else pending
+            valid = bool(expected and state == expected and store.consume_android_login(target, pending))
+        else:
+            valid = consume_login_state(state)
+        if not valid:
+            raise CloudError("登录授权已过期或校验失败，请重新点击登录。", code="invalid_state", status=400)
+        return exchange_code(code, database=database, device_name=device_name)
 
 
 def refresh(database: str | Path | None = None, *, force: bool = False) -> dict:
@@ -344,7 +418,7 @@ def refresh(database: str | Path | None = None, *, force: bool = False) -> dict:
         _last_refresh_attempt = now
     gw = session.get("gateway_url") or gateway_url()
     try:
-        response = requests.get(
+        response = cloud_http.get(
             f"{gw}/v1/account/me",
             headers={"Authorization": f"Bearer {session['device_token']}"},
             timeout=REQUEST_TIMEOUT,
@@ -387,7 +461,7 @@ def redeem(code: str, *, database: str | Path | None = None) -> dict:
         raise CloudError("请输入兑换码。", code="invalid_code", status=400)
     gw = session.get("gateway_url") or gateway_url()
     try:
-        response = requests.post(
+        response = cloud_http.post(
             f"{gw}/v1/account/redeem",
             headers={"Authorization": f"Bearer {session['device_token']}"},
             json={"code": clean_code},
@@ -414,11 +488,16 @@ def redeem(code: str, *, database: str | Path | None = None) -> dict:
 
 def logout(database: str | Path | None = None) -> dict:
     """撤销当前设备令牌并清空本机云会话。"""
+    with _binding_lock:
+        return _logout(database)
+
+
+def _logout(database: str | Path | None) -> dict:
     session = _load_session(database)
     if session and session.get("device_token"):
         gw = session.get("gateway_url") or gateway_url()
         try:
-            requests.delete(
+            cloud_http.delete(
                 f"{gw}/v1/account/devices/current",
                 headers={"Authorization": f"Bearer {session['device_token']}"},
                 timeout=(4, 6),

@@ -118,12 +118,17 @@ class FairPool:
             thread.join()
 
 
+def default_image_concurrency():
+    return 2 if os.environ.get("MOVIEDB_ANDROID") == "1" else 4
+
+
 def pool(name):
     with _lock:
         workers = {"probe": throttle.ffprobe_workers, "metadata": lambda: 4,
-                   "artwork": lambda: 4, "image": lambda: 6,
+                   "artwork": lambda: 6, "poster": lambda: 2,
+                   "image": lambda: 12,
                    "rating": lambda: 2, "douban": lambda: 1, "imdb": lambda: 1,
-                   "derive": lambda: setting("IMAGE_CONCURRENCY", 2, 8)}[name]()
+                   "derive": lambda: setting("IMAGE_CONCURRENCY", default_image_concurrency(), 8)}[name]()
         if name not in _pools:
             _pools[name] = FairPool(workers, f"import-{name}")
         else:

@@ -1,0 +1,70 @@
+{# 发现页剧集 / 人物共用预览弹窗。挂在 layout.html 的 modals 区块。 #}
+{% from "_ui.html" import icon as ui_icon with context %}
+<div class="modal fade" id="tv-preview-modal" tabindex="-1" aria-labelledby="tv-preview-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-fullscreen-sm-down tv-preview-dialog">
+        <div class="modal-content tv-preview-modal squircle-card overflow-hidden">
+            <button type="button" class="btn-close tv-preview-close" data-bs-dismiss="modal" aria-label="关闭预览"></button>
+            <button type="button" class="tv-preview-back d-none" data-preview-back aria-label="返回人物">{{ ui_icon('chevron-left', '') }}返回</button>
+            <div class="tv-preview-skeleton" data-preview-skeleton hidden>
+                <div class="tv-preview-skel-hero"></div>
+                <div class="tv-preview-skel-body">
+                    <div class="tv-preview-skel-line tv-preview-skel-line--lg"></div>
+                    <div class="tv-preview-skel-line"></div>
+                    <div class="tv-preview-skel-line tv-preview-skel-line--sm"></div>
+                </div>
+            </div>
+            <div class="tv-preview-show" data-preview-show>
+                <div class="tv-preview-hero" data-preview-hero>
+                    <img class="tv-preview-backdrop media-cover d-none" src="" alt="" referrerpolicy="no-referrer" data-preview-backdrop>
+                    <span class="tv-preview-hero-scrim" aria-hidden="true"></span>
+                    <div class="tv-preview-hero-copy">
+                        <img class="tv-preview-logo d-none" src="" alt="" referrerpolicy="no-referrer" data-preview-logo>
+                        <h3 class="tv-preview-hero-title" id="tv-preview-title" data-preview-title></h3>
+                    </div>
+                </div>
+                <div class="modal-body tv-preview-body">
+                    <p class="small text-body-secondary mb-2 d-none" data-preview-original></p>
+                    <div class="tv-preview-meta small text-body-secondary mb-3" data-preview-meta></div>
+                    <div class="detail-ratings-row tv-preview-ratings mb-3 d-none" data-preview-ratings></div>
+                    <div class="tv-preview-honors mb-3 d-none" data-preview-honors></div>
+                    <div class="tv-preview-overview-wrap" data-preview-overview-wrap>
+                        <p class="tv-preview-overview is-clamped mb-0" data-preview-overview></p>
+                        <button type="button" class="btn btn-link p-0 mt-1 text-decoration-none small text-body-secondary fw-semibold" data-preview-overview-toggle hidden>展开简介</button>
+                    </div>
+                    <div class="tv-preview-actions d-flex flex-wrap align-items-center gap-3 mt-3">
+                        <a class="btn media-primary-action d-none" href="#" data-preview-detail-link>打开详情</a>
+                        <div class="tv-preview-extlinks d-flex flex-wrap align-items-center gap-3" data-preview-links></div>
+                    </div>
+                </div>
+            </div>
+            <div class="tv-preview-person d-none" data-preview-person>
+                <div class="modal-body tv-preview-person-body">
+                    <div class="tv-preview-person-head">
+                        <div class="tv-preview-portrait squircle-card">
+                            <img class="media-cover d-none" src="" alt="" referrerpolicy="no-referrer" data-person-portrait>
+                            <span class="tv-preview-portrait-fallback" data-person-portrait-fallback aria-hidden="true">{{ ui_icon('user-round', '') }}</span>
+                        </div>
+                        <div class="tv-preview-person-copy min-w-0">
+                            <h3 class="tv-preview-person-name" data-person-name></h3>
+                            <p class="small text-body-secondary mb-2 d-none" data-person-secondary></p>
+                            <p class="small text-body-secondary mb-2 d-none" data-person-meta></p>
+                            <div class="tv-preview-overview-wrap" data-person-overview-wrap>
+                                <p class="tv-preview-overview is-clamped mb-0" data-person-overview></p>
+                                <button type="button" class="btn btn-link p-0 mt-1 text-decoration-none small text-body-secondary fw-semibold" data-person-overview-toggle hidden>展开简介</button>
+                            </div>
+                            <div class="tv-preview-extlinks d-flex flex-wrap align-items-center gap-3 mt-3" data-person-links></div>
+                        </div>
+                    </div>
+                    <section class="tv-preview-awards d-none" data-person-awards-wrap>
+                        <h4 class="tv-preview-section-title">获奖记录</h4>
+                        <ul class="tv-preview-award-list" data-person-awards></ul>
+                    </section>
+                    <section class="tv-preview-credits d-none" data-person-credits-wrap>
+                        <h4 class="tv-preview-section-title">代表作品</h4>
+                        <div class="tv-preview-credit-rail" data-person-credits></div>
+                    </section>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

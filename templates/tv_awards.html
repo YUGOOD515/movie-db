@@ -1,0 +1,102 @@
+{% from "_ui.html" import empty_state, image_fallback, icon as ui_icon %}
+{% from "_tv_recommendations.html" import discover_header, tv_preview_modal %}
+{% extends "layout.html" %}
+
+{% block title %} - 发现 · {{ page.title }}{% endblock %}
+
+{% macro entry_link(item, classes, person=false) %}
+    {% if person %}
+        <button class="{{ classes }} tv-poster-btn border-0 bg-transparent p-0 text-start w-100" type="button" data-tv-person='{{ item.person|tojson }}' aria-label="查看人物《{{ item.winner_name }}》">{{ caller() }}</button>
+    {% elif item.in_library and item.detail_url %}
+        <a class="{{ classes }} text-decoration-none" href="{{ item.detail_url }}" aria-label="查看库内{{ '电影' if item.media_type == 'movie' else '剧集' }}《{{ item.title }}》详情">{{ caller() }}</a>
+    {% else %}
+        <button class="{{ classes }} tv-poster-btn border-0 bg-transparent p-0 text-start w-100" type="button" data-tv-preview='{{ item.preview|tojson }}' aria-label="预览{{ '电影' if item.media_type == 'movie' else '剧集' }}《{{ item.title }}》">{{ caller() }}</button>
+    {% endif %}
+{% endmacro %}
+
+{% macro library_mark(item) %}
+    {% if item.in_library %}<span class="tv-lib-mark" title="已入库">{{ ui_icon('library', '') }}<span class="visually-hidden">已入库</span></span>{% endif %}
+{% endmacro %}
+
+{% block main %}
+    <section class="container-xl tv-hall-page">
+        {{ discover_header('awards') }}
+
+        <nav class="tv-hall-award-tabs" aria-label="奖项切换">
+            {% for tab in page.award_tabs %}
+                <a class="tv-hall-award-tab" href="{{ tab.href }}"{% if tab.active %} aria-current="page"{% endif %}>{{ tab.label }}</a>
+            {% endfor %}
+        </nav>
+
+        {% if page.award %}
+            <header class="tv-hall-mast">
+                <span class="tv-hall-emblem tv-hall-emblem--{{ page.award.logo_shape }} tv-award-emblem" style="--emblem: url('{{ page.award.logo_url }}')" aria-hidden="true"></span>
+                <div>
+                    <h2 class="tv-hall-mast-title">{{ page.award.name }}</h2>
+                    <span class="text-body-secondary" lang="en">{{ page.award.english_name }}</span>
+                </div>
+                <nav class="tv-hall-edition-tabs" aria-label="切换获奖届次">
+                    {% for tab in page.edition_tabs %}
+                        <a href="{{ tab.href }}" title="{{ tab.full_label }}"{% if tab.active %} aria-current="page"{% endif %}>{{ tab.label }}</a>
+                    {% endfor %}
+                </nav>
+            </header>
+
+            {% if page.flagship %}
+                <section class="tv-triptych-grid" aria-label="获奖剧集">
+                    {% for item in page.flagship %}
+                        {% call entry_link(item, "tv-triptych-link") %}
+                            <span class="tv-triptych-still squircle-card">
+                                {% if item.backdrop_url %}
+                                    <img class="tv-triptych-img media-cover" src="{{ item.backdrop_url }}" alt="" width="960" height="540" referrerpolicy="no-referrer" data-media-image>
+                                {% endif %}
+                                {{ image_fallback(item.backdrop_url, "tv") }}
+                                {% if item.logo_url %}
+                                    <img class="tv-triptych-logo{% if item.logo_lifted %} is-lifted{% endif %}" src="{{ item.logo_url }}" alt="" referrerpolicy="no-referrer" data-media-logo>
+                                {% endif %}
+                            </span>
+                            <span class="tv-triptych-foot">
+                                <strong>{{ item.title }}{{ library_mark(item) }}</strong>
+                                <span>{{ item.category }}</span>
+                            </span>
+                        {% endcall %}
+                    {% endfor %}
+                </section>
+            {% endif %}
+
+            <div class="tv-hall-awards">
+                {% for chapter in page.chapters %}
+                    <section class="tv-hall-chapter" style="--winners: {{ chapter.entries|length }}" aria-labelledby="chapter-{{ chapter.key }}">
+                        <h2 id="chapter-{{ chapter.key }}">{{ chapter.title }}</h2>
+                        <div class="tv-portrait-grid">
+                            {% for item in chapter.entries %}
+                                {% call entry_link(item, "tv-portrait-link", person=true) %}
+                                    <span class="tv-portrait-frame squircle-card">
+                                        {% if item.portrait_url %}
+                                            <img class="tv-portrait-img media-cover" src="{{ item.portrait_url }}" alt="{{ item.winner_name }}" width="342" height="513" loading="lazy" referrerpolicy="no-referrer" data-media-image>
+                                        {% endif %}
+                                        <span class="tv-portrait-initials image-fallback{% if item.portrait_url %} d-none{% endif %}" aria-hidden="true">{% if item.portrait_url or item.winner_initials %}{{ item.winner_initials }}{% else %}{{ ui_icon('user-round', '') }}{% endif %}</span>
+                                    </span>
+                                    <strong class="tv-portrait-name">{{ item.winner_name }}</strong>
+                                    <span class="tv-portrait-work">{{ item.title }}{{ library_mark(item) }}</span>
+                                    <span class="tv-portrait-category">{{ item.category }}</span>
+                                {% endcall %}
+                            {% endfor %}
+                        </div>
+                    </section>
+                {% endfor %}
+            </div>
+        {% else %}
+            {{ empty_state('暂未找到权威获奖剧集档案。', icon='sparkles') }}
+        {% endif %}
+    </section>
+{% endblock %}
+
+{% block modals %}
+    {{ tv_preview_modal() }}
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ url_for('static', filename='tv-preview.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='tv-recommendations.js') }}" defer></script>
+{% endblock %}

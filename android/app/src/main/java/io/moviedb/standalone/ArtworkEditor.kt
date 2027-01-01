@@ -82,7 +82,7 @@ internal fun ArtworkEditor(page: JSONObject, actions: Actions, host: MainActivit
                 }
                 if (results.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                        if (entries.isEmpty()) TextButton({ actions.open(SOURCES) }) { Text("前往元数据添加作品") }
+                        if (entries.isEmpty()) TextButton({ actions.open("/settings/sources") }) { Text("前往片源与网盘添加作品") }
                         else Muted("没有匹配的作品")
                     }
                 }

@@ -14,7 +14,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
@@ -23,6 +22,7 @@ import java.io.File
 import java.lang.ref.WeakReference
 import java.util.UUID
 import java.util.concurrent.Executors
+import kotlinx.coroutines.channels.Channel
 
 
 internal data class Playback(
@@ -121,17 +121,24 @@ object Backend {
 
 class MainActivity : ComponentActivity() {
     internal val playbackRevision = mutableIntStateOf(0)
-    internal val cloudAuthCode = mutableStateOf<String?>(null)
+    internal data class CloudReturn(val code: String, val state: String)
+    internal val cloudReturns = Channel<CloudReturn?>(Channel.BUFFERED)
     private var pendingArtwork: File? = null
 
     private fun handleCloudAuthIntent(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme == "moviedb" && data.host == "cloud-auth") {
-            val code = data.getQueryParameter("code")?.trim().orEmpty()
-            if (code.isNotEmpty()) {
-                cloudAuthCode.value = code
-            }
+        if (intent.action != Intent.ACTION_VIEW) return
+        // HTTPS 和备用的无参数协议只负责唤起，授权结果统一在 onResume 查询。
+        if (data.scheme != "moviedb" || data.encodedAuthority != "cloud-auth" || !data.path.isNullOrEmpty()) return
+        intent.data = null
+        if (data.query == null) return
+        val code = data.getQueryParameter("code").orEmpty()
+        val state = data.getQueryParameter("state").orEmpty()
+        if (code.length != 8 || state.length !in 1..128) {
+            Toast.makeText(this, "登录信息不完整，请重新登录或使用配对码", Toast.LENGTH_LONG).show()
+            return
         }
+        cloudReturns.trySend(CloudReturn(code, state))
     }
 
     internal fun exportArtwork(path: String) {
@@ -185,6 +192,11 @@ class MainActivity : ComponentActivity() {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         status(if (BuildConfig.BUILD_TYPE == "smoke") "正在验证网盘读取与视频入库…" else "正在打开 MovieDB…")
         Backend.start(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        cloudReturns.trySend(null)
     }
 
     override fun onNewIntent(intent: Intent) {

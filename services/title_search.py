@@ -3,6 +3,7 @@
 import re
 
 from connectors import tmdb
+from models.identifiers import is_valid_title_id
 
 
 def _validate_type(media_type):
@@ -29,7 +30,7 @@ def select_title(media_type: str, tmdb_id: str) -> dict:
     if not re.fullmatch(r"[1-9][0-9]{0,9}", tmdb_id):
         raise ValueError("TMDB ID 无效。")
     title = tmdb.fetch_title_summary(media_type, int(tmdb_id))
-    if not re.fullmatch(r"tt[0-9]+", title["title_id"]):
-        raise ValueError("该作品没有 IMDb 映射，请选择其他结果或手动填写 IMDb ID。")
+    if not is_valid_title_id(title.get("title_id")):
+        raise ValueError("未能解析该作品编号，请选择其他结果。")
     tmdb.remember_media_identity(title["title_id"], media_type, int(tmdb_id))
     return title

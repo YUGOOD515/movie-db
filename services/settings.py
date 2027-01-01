@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 from connectors import llm, player, throttle, tmdb
 from services import env_file, setup_wizard
+from services.import_runtime import default_image_concurrency
 
 KEEP = object()  # 密钥留空：保持已保存的值
 
@@ -160,6 +161,8 @@ SECTIONS: tuple[Section, ...] = (
               hint="关闭后不再上报任何匿名运行统计；主动提交诊断日志不受此开关影响。"),
         ), icon="shield-check"),
     ), icon="cloud-check", hue="blue"),
+    # 片源与网盘不通过 .env 保存：网盘连接与扫描目录由 settings.html 复用网盘管理组件渲染
+    Section("sources", "片源与网盘", "网盘连接、扫描目录与片源导入", icon="hard-drive", hue="blue"),
     Section("connection", "连接", "播放器与本机服务", (
         Group("player", "播放器", "播放影片并记录观看进度", PLAYER_SETTINGS, test="player", icon="circle-play"),
         Group("ffprobe", "ffprobe", "读取分辨率、HDR 与音轨", (
@@ -168,7 +171,8 @@ SECTIONS: tuple[Section, ...] = (
             S("FFPROBE_CONCURRENCY", "并行进程数", "int", 3, advanced=True, low=1, high=8, placeholder="3"),
             S("FFPROBE_PER_SOURCE", "每个来源的并行数", "int", advanced=True, low=1, high=8, placeholder="跟随总并行数",
               hint="按挂载路径的第一级目录区分来源，风控严格时调低。"),
-            S("IMAGE_CONCURRENCY", "图片处理并行数", "int", 2, advanced=True, low=1, high=8, placeholder="2"),
+            S("IMAGE_CONCURRENCY", "图片处理并行数", "int", default_image_concurrency(),
+              advanced=True, low=1, high=8, placeholder=str(default_image_concurrency())),
         ), test="ffprobe", icon="film"),
         Group("sync", "云端只读快照", "本机离线时，在 Cloudflare 上浏览片库", (
             S("MOVIEDB_SYNC_TOKEN", "同步令牌", "secret", hint="设置后，媒体库变化时自动同步到云端。"),
@@ -302,9 +306,13 @@ def statuses() -> dict:
     if llm.has_user_config():
         llm_state = _ok("自己的密钥")
     elif llm.using_cloud():
-        quota = ((cloud_account.status().get("account") or {}).get("quota") or {})
-        rem = quota.get("remaining")
-        llm_state = _ok(f"云端 AI · 剩余 {rem} 次" if rem is not None else "云端 AI")
+        mode = cloud_account.llm_cloud_mode()
+        if mode == "plus":
+            llm_state = _ok("云端无限量 AI（Plus 高速）")
+        elif mode == "account":
+            llm_state = _ok("云端无限量 AI")
+        else:
+            llm_state = _ok("云端无限量 AI（免登录 · 限速保护）")
     else:
         llm_state = {"state": "off", "text": "已关闭"}
 

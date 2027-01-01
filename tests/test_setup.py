@@ -99,7 +99,7 @@ def test_save_writes_env_creates_library_and_hides_secrets(setup_env):
     response = client.post("/setup/save", json=_form(TMDB_PROXY="http://127.0.0.1:7890"), headers=SAME_ORIGIN)
     assert response.status_code == 200, response.get_json()
     data = response.get_json()
-    assert data["ok"] and data["library_created"] and "add_root=1" in data["next"]
+    assert data["ok"] and data["library_created"] and data["next"] == "/"
     assert "secret_key" not in data
 
     text = setup_env["env"].read_text(encoding="utf-8")
@@ -123,6 +123,51 @@ def test_save_writes_env_creates_library_and_hides_secrets(setup_env):
     assert "MDBLIST_APIKEY=mdb" in text and text.count("FLASK_SECRET_KEY=") == 1
 
 
+def test_setup_cloud_needs_no_personal_keys(setup_env, tmdb_state, monkeypatch):
+    monkeypatch.setattr(tmdb_state, "using_cloud", lambda: True)
+    response = setup_env["client"].post("/setup/save", json={"scan_roots": ["/local/电影"]},
+                                        headers=SAME_ORIGIN)
+    assert response.get_json()["ok"]
+    assert not any(os.environ.get(key) for key in ("TMDB_TOKEN", "MDBLIST_APIKEY", "LLM_API_KEY"))
+
+
+def test_setup_scan_roots(setup_env):
+    from models import local_store
+    client = setup_env["client"]
+    for invalid in ("/local", ["/local/电影", "/"], ["/local/../其他"], [None]):
+        response = client.post("/setup/save", json=_form(scan_roots=invalid), headers=SAME_ORIGIN)
+        assert response.status_code == 400
+        assert not setup_env["db"].exists()
+    assert local_store.list_roots(setup_env["db"]) == []
+    paths = ["/local/电影", "/local/电视剧"]
+    for invalid in (True, ["/local/其他"], [1]):
+        response = client.post("/setup/save", json=_form(scan_roots=paths, auto_import_roots=invalid), headers=SAME_ORIGIN)
+        assert response.status_code == 400
+        assert local_store.list_roots(setup_env["db"]) == []
+    response = client.post("/setup/save", json=_form(scan_roots=paths + paths, auto_import_roots=paths[:1]), headers=SAME_ORIGIN)
+    assert response.get_json()["ok"] and response.get_json()["next"] == "/"
+    assert local_store.root_modes(setup_env["db"]) == {paths[0]: True, paths[1]: False}
+
+
+def test_root_mode_upgrade_and_explicit_switch(setup_env, monkeypatch):
+    from models import local_store
+    old_db = setup_env["tmp"] / "legacy.db"
+    monkeypatch.setenv("MOVIEDB_LOCAL_DATABASE", str(old_db))
+    with closing(sqlite3.connect(old_db)) as db, db:
+        db.execute("CREATE TABLE scan_root (path TEXT PRIMARY KEY, added_at REAL NOT NULL)")
+        db.execute("INSERT INTO scan_root VALUES ('/local/电影', 1)")
+    def update(**fields):
+        return setup_env["client"].post("/manager/discovery/roots", json=fields, headers=SAME_ORIGIN)
+    path = "/local/电影"
+    assert local_store.root_modes(setup_env["db"]) == {path: False}
+    assert update(path=path, action="add", auto_import=True).json["auto_import_roots"] == []
+    assert update(path=path, action="mode", auto_import="false").status_code == 400
+    assert update(path=path, action="mode", auto_import=True).json["auto_import_roots"] == [path]
+    assert update(path=path, action="mode", auto_import=False).json["auto_import_roots"] == []
+    assert update(path=path, action="remove").json["roots"] == []
+    assert update(path=path, action="mode", auto_import=True).status_code == 400
+
+
 def test_save_validates_required_and_ai_fields(setup_env):
     client = setup_env["client"]
     drive_store.delete_drive("local")
@@ -131,7 +176,7 @@ def test_save_validates_required_and_ai_fields(setup_env):
     drive_store.save_drive("local", "local", {"root": str(setup_env["tmp"])}, True)
     # 没有内置密钥的版本（源码运行）仍需要自己的 TMDB 密钥
     no_token = client.post("/setup/save", json=_form(TMDB_TOKEN=""), headers=SAME_ORIGIN)
-    assert no_token.status_code == 400 and "内置" in no_token.get_json()["message"]
+    assert no_token.status_code == 400 and "TMDB" in no_token.get_json()["message"]
     ai = client.post("/setup/save", json=_form(ai_enabled=True, LLM_BASE_URL="https://x.test/v1"), headers=SAME_ORIGIN)
     assert ai.status_code == 400
     assert not setup_env["env"].exists() and not setup_env["db"].exists()
@@ -471,8 +516,59 @@ def test_setup_drive_picker_groups_brands_with_qr_first(setup_env):
     assert order == sorted(order)
     assert 'data-kinds="quark_tv quark"' in text and 'data-alt-label="改用 Cookie 登录"' in text
     assert 'data-drive-fields="quark_tv" data-login="qr"' in text and "使用夸克 App 扫码确认" in text
-    # AI 识别与评分是可跳过的引导步骤
-    assert 'data-scene="ai"' in text and 'data-skip="ai"' in text and 'data-scene="mdblist"' in text
+    assert text.count("data-progress-step=") == 3
+    for step in ("welcome", "drive", "folders"):
+        assert f'data-progress-step="{step}"' in text
+    for step in ("ai", "mdblist", "finale"):
+        assert f'data-scene="{step}"' not in text
+    assert "开始建立媒体库" in text and "ai-presets.js" not in text
+
+
+def test_setup_metadata_source_shared_by_clients(setup_env, tmdb_state, monkeypatch):
+    import json
+    from android.app.src.main.python import native_library
+    from services import cloud_account
+
+    def check(source):
+        assert setup_env["client"].get("/setup/status").get_json()["metadata_source"] == source
+        assert json.loads(native_library.management("/setup"))["metadata_source"] == source
+
+    check("")
+    tmdb_state.BUILTIN_TOKEN = "builtin"
+    check("builtin")
+    with patch.object(cloud_account, "status", return_value={"active_channels": {"tmdb": True}}):
+        check("cloud")
+        monkeypatch.setenv("TMDB_PROXY", "http://localhost:1234")
+        check("builtin")
+        monkeypatch.setenv("TMDB_TOKEN", TOKEN)
+        check("user")
+
+
+def test_onboarding_keeps_optional_service_settings(setup_env, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "existing")
+    monkeypatch.setenv("MDBLIST_APIKEY", "existing")
+    client = setup_env["client"]
+    with patch("connectors.tmdb.using_cloud", return_value=True):
+        assert client.post("/setup/save", json={"TMDB_PROXY": "http://localhost:1234"}, headers=SAME_ORIGIN).status_code == 400
+        assert client.post("/setup/save", json={}, headers=SAME_ORIGIN).get_json()["next"] == "/"
+    assert os.environ["LLM_API_KEY"] == os.environ["MDBLIST_APIKEY"] == "existing"
+    assert client.get("/", headers=HTML).status_code == 200
+
+
+def test_android_setup_groups_alternate_logins(setup_env):
+    import json
+    from android.app.src.main.python import native_library
+
+    types = {item["kind"]: item for item in json.loads(native_library.management("/setup"))["types"]}
+    for primary, other in (("quark_tv", "quark"), ("uc_tv", "uc"), ("pan123_web", "pan123")):
+        assert other not in types
+        assert types[primary]["alternate"]["kind"] == other
+        assert types[primary]["alternate_label"]
+    for primary in ("quark_tv", "uc_tv"):
+        assert types[primary]["alternate_label"] == "Cookie 登录"
+        assert any(field["name"] == "cookie" and field["kind"] == "secret"
+                   for field in types[primary]["alternate"]["fields"])
+        assert any(field["name"] == "refresh_token" for field in types[primary]["fields"])
 
 
 def test_build_drive_picker_hides_brands_whose_default_kind_is_unavailable():

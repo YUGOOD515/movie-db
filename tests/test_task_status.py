@@ -28,6 +28,22 @@ class TaskStatusTest(unittest.TestCase):
     def task(self, response=None):
         return next(item for item in (response or self.client.get('/manager/tasks')).json['tasks'] if item['kind'] == 'import')
 
+    def test_background_progress_survives_manual_import_without_scan(self):
+        job = self.queued()
+        progress = {"phase": "enrich", "core": 1, "stages": {
+            "image": {"total": 12, "done": 7, "failed": 1},
+            "rating": {"total": 2, "done": 1}}}
+        with closing(import_store._connect(self.database_path)) as db, db:
+            db.execute("UPDATE import_job SET state = 'running', progress = ? WHERE job_id = ?",
+                       (json.dumps(progress), job["id"]))
+        response = self.client.get("/manager/tasks")
+        stats = response.json["pipeline"]
+        self.assertEqual((stats["titles"], stats["files"], stats["file_total"]), (1, 1, 1))
+        self.assertEqual((stats["images"], stats["planned"]), (6, 12))
+        self.assertEqual((stats["ratings"], stats["rating_total"]), (1, 2))
+        self.assertEqual(self.task(response)["phase"], "image")
+        self.assertIn("bytes_per_second", stats["transfer"])
+
     def test_summary_is_small_conditional_and_does_not_expose_checkpoints(self):
         job = self.queued()
         with closing(import_store._connect(self.database_path)) as db, db:
@@ -144,6 +160,32 @@ class TaskStatusTest(unittest.TestCase):
         self.assertEqual(json.loads(saved['probes'])['/share/S01E01.mkv']['duration_ms'],42)
         self.assertEqual(saved['attempts'],0)
 
+    def test_enrichment_stays_visible_after_writing_even_with_a_failed_episode(self):
+        paths = ['/share/S01E01.mkv', '/share/S01E02.mkv']
+        self.seed(paths)
+        with patch.object(import_jobs, 'start'):
+            self.submit([self.selection(paths, 'tt9000002')])
+        row = import_jobs._claim(self.database_path)
+        with task_progress.Reporter(self.database_path, row) as reporter:
+            events.emit('plan', stage='image', total=2)
+            with events.activity('image', '1', '海报'):
+                pass
+            for written in (1, 2):
+                reporter.progress('enrich', written, 2)
+                task = self.task()
+                self.assertEqual((task['state'], task['core'], task['phase'], task['done'], task['total']),
+                                 ('running', written, 'image', 1, 2))
+            with events.activity('image', '2', '剧照'):
+                self.assertTrue(self.client.get('/manager/tasks').json['active'])
+                self.assertEqual(self.task()['phase'], 'image')
+                detail = self.client.get('/manager/tasks/detail', query_string={'id': task['id']}).json
+                self.assertEqual([file['state'] for file in detail['files']], ['done', 'done'])
+            with events.activity('rating', 'IMDb'):
+                self.assertEqual(self.task()['phase'], 'rating')
+            with events.activity('derive', 'thumb'):
+                self.assertEqual(self.task()['phase'], 'derive')
+            self.assertEqual(self.task()['phase'], 'enrich')
+
     def test_progress_is_coalesced_and_cancellation_fences_observer(self):
         self.queued()
         row = import_jobs._claim(self.database_path)
@@ -228,6 +270,7 @@ class TaskStatusTest(unittest.TestCase):
             item for item in media_discovery._scans[str(self.database_path)]['records'][0]['files'] if item['path'] != paths[1]]
         with patch.object(media_probe, 'probe_video', return_value={'duration_ms': 43}) as probe:
             import_jobs._execute(self.database_path, import_jobs._claim(self.database_path))
+            pipeline.finish_background(self.database_path)
         self.assertEqual(probe.call_count, 1)
         self.assertIn('/a.mkv', probe.call_args.args[0])
         result = self.finished([job['id']])[0]
@@ -257,8 +300,26 @@ class TaskStatusTest(unittest.TestCase):
         self.assertTrue(all(issue.get('label') for issue in task['issues']))
         with closing(import_store._connect(self.database_path)) as db, db:
             db.execute('UPDATE import_job SET next_at=0 WHERE job_id=?', (job['id'],))
-        with patch.object(media_probe, 'probe_video', return_value={'duration_ms': 43}) as probe:
+        # 只重新探测第一集，但先前写入的第二集也需要补剧照。
+        def metadata(*args, **kwargs):
+            value = pipeline.fixtures.fake_media_metadata(*args, **kwargs)
+            for episode in value["episodes"]:
+                tid = episode["title_basic"]["title_id"]
+                episode["title_artwork"] = [{"title_id": tid, "artwork_type": "still", "position": 1,
+                                             "remote_path": f"/{tid}.jpg", "local_path": f"images/{tid}/still.jpg"}]
+            return value
+        def download(session, url, target):
+            from PIL import Image
+            target.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (48, 27)).save(target)
+        with patch.object(pipeline.tmdb, 'build_media_metadata', side_effect=metadata), \
+             patch.object(pipeline.tmdb, '_download_image', side_effect=download), \
+             patch.object(media_probe, 'probe_video', return_value={'duration_ms': 43}) as probe:
             import_jobs._execute(self.database_path, import_jobs._claim(self.database_path))
+            pipeline.finish_background(self.database_path)
+        with closing(self.connect()) as db:
+            stills = db.execute("SELECT title_id FROM title_artwork WHERE artwork_type = 'still' AND title_id IN ('tt9000003', 'tt9000004')")
+            self.assertEqual({row[0] for row in stills}, {'tt9000003', 'tt9000004'})
         self.assertEqual(probe.call_count, 1)
         self.assertIn('S01E01', probe.call_args.args[0])
         self.assertEqual(self.finished([job['id']])[0]['state'], 'complete')

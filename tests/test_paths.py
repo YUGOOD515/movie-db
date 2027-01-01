@@ -130,6 +130,30 @@ def test_media_files_are_served_from_data_directory(tmp_path):
         movie_app.app.config["MEDIA_ROOT"] = original
 
 
+def test_unreadable_thumbnail_uses_original_and_unreadable_media_returns_404(tmp_path, monkeypatch):
+    import app as movie_app
+
+    monkeypatch.setitem(movie_app.app.config, "MEDIA_ROOT", tmp_path)
+    original = tmp_path / "images" / "poster.jpg"
+    original.parent.mkdir()
+    original.write_bytes(b"original")
+    client = movie_app.app.test_client()
+    send = movie_app.send_from_directory
+
+    def deny_thumbnail(directory, filename, **kwargs):
+        if filename == "thumbnails/images/poster.jpg":
+            raise PermissionError
+        return send(directory, filename, **kwargs)
+
+    with patch.object(movie_app, "send_from_directory", side_effect=deny_thumbnail):
+        with client.get("/static/thumbnails/images/poster.jpg") as response:
+            assert response.status_code == 200
+            assert response.get_data() == b"original"
+    with patch.object(movie_app, "send_from_directory", side_effect=PermissionError):
+        assert client.get("/static/thumbnails/images/poster.jpg").status_code == 404
+        assert client.get("/static/images/poster.jpg").status_code == 404
+
+
 def test_run_fresh_isolates_env_and_deletes_temp_data_on_exit(monkeypatch, tmp_path):
     from scripts import run_fresh
 

@@ -101,3 +101,67 @@ def title_brief(database, title_id):
              WHERE title.title_id = ?
         """, (title_id,)).fetchone()
     return dict(row) if row else None
+
+
+def title_library_summary(database, ids):
+    """Batch read-only summary for AI import advisor: existing titles, local posters, and imported seasons/episodes."""
+    clean_ids = [tid for tid in dict.fromkeys(ids or ()) if tid]
+    if not clean_ids:
+        return {}
+    path = Path(database).resolve()
+    if not path.is_file():
+        return {}
+    marks = ", ".join("?" for _ in clean_ids)
+    result = {}
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        for row in db.execute(f"""
+            SELECT title_id,
+                   tmdb_id,
+                   title_type,
+                   display_title,
+                   start_year
+              FROM title_basic
+             WHERE title_id IN ({marks})
+        """, clean_ids):
+            result[row["title_id"]] = {
+                "title_id": row["title_id"],
+                "tmdb_id": row["tmdb_id"],
+                "title_type": row["title_type"],
+                "display_title": row["display_title"],
+                "start_year": row["start_year"],
+                "poster": None,
+                "seasons": {},
+            }
+        if not result:
+            return {}
+        for row in db.execute(f"""
+            SELECT artwork.title_id,
+                   MIN(artwork.local_path) AS poster_path
+              FROM title_artwork AS artwork
+             WHERE artwork.artwork_type = 'poster'
+               AND artwork.position = (SELECT MIN(first.position)
+                                         FROM title_artwork AS first
+                                        WHERE first.title_id = artwork.title_id
+                                          AND first.artwork_type = 'poster')
+               AND artwork.title_id IN ({marks})
+             GROUP BY artwork.title_id
+        """, clean_ids):
+            if row["title_id"] in result:
+                result[row["title_id"]]["poster"] = row["poster_path"]
+        for row in db.execute(f"""
+            SELECT relation.series_id,
+                   relation.season_number,
+                   relation.episode_number
+              FROM title_relation AS relation
+              JOIN media_file AS file
+                ON file.title_id = relation.episode_id
+             WHERE relation.series_id IN ({marks})
+               AND relation.season_number IS NOT NULL
+               AND relation.episode_number IS NOT NULL
+             GROUP BY relation.series_id, relation.season_number, relation.episode_number
+        """, clean_ids):
+            entry = result.get(row["series_id"])
+            if entry is not None:
+                entry["seasons"].setdefault(int(row["season_number"]), set()).add(int(row["episode_number"]))
+    return result

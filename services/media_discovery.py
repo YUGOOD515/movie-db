@@ -236,7 +236,7 @@ def _ai_summary(stats: dict) -> str:
     return text
 
 
-def _recognize_pending(key, database, records=None, state=None, cancel: Event | None = None):
+def _recognize_pending(key, database, records=None, state=None, cancel: Event | None = None, on_ready=None):
     from services import recognition
 
     cancelled = lambda: cancel is not None and cancel.is_set()
@@ -248,7 +248,18 @@ def _recognize_pending(key, database, records=None, state=None, cancel: Event | 
     if cancelled():
         return
     cached = store.load_recognitions(database)
-    pending = (record for record in records if cached.get(record["path"], {}).get("signature") != recognition.signature(record))
+
+    def pending_records(source):
+        for record in source:
+            hit = cached.get(record["path"], {})
+            if hit.get("signature") != recognition.signature(record):
+                yield record
+            elif on_ready and not cancelled():
+                on_ready(record, hit)
+                with _lock:
+                    target["cached"] = target.get("cached", 0) + 1
+
+    pending = pending_records(records)
     if not streaming:
         pending = list(pending)
     with _lock:
@@ -270,6 +281,8 @@ def _recognize_pending(key, database, records=None, state=None, cancel: Event | 
             result = {**result, "status": "review", "incomplete": True}
         store.save_recognition(database, record["path"],
                                recognition.signature(record, ai=recognition.ai_used(result)), result)
+        if on_ready and not cancelled():
+            on_ready(record, result)
 
     def progress(counts):
         # 规则、AI、核对三段并行：分别显示各段进度，recognized 为已完成（含失败）的条数。
@@ -303,13 +316,61 @@ def _recognize_pending(key, database, records=None, state=None, cancel: Event | 
 
 
 @contextmanager
-def _recognition_pipeline(key, database, state=None, cancel: Event | None = None):
+def _ready_queue(database, state, cancel):
+    """识别线程只投递结果。合并短时间内到达的同剧分组，写库在单独线程完成。"""
+    desktop = os.environ.get("MOVIEDB_ANDROID") != "1"
+    if desktop and not any(store.root_modes(database).values()):
+        yield None
+        return
+    from services import import_jobs
+
+    pending = queue.Queue(maxsize=64)
+
+    def offer(record, result):
+        if not record.get("incomplete") and result.get("status") == "ready":
+            pending.put({**record, "recognition": result})
+
+    def consume():
+        for first in iter(pending.get, None):
+            batch = [first]
+            end = time.monotonic() + .08
+            closed = False
+            while len(batch) < 32 and time.monotonic() < end:
+                try:
+                    item = pending.get(timeout=max(0, end - time.monotonic()))
+                except queue.Empty:
+                    break
+                if item is None:
+                    closed = True
+                    break
+                batch.append(item)
+            if not cancel.is_set():
+                try:
+                    import_jobs.submit_ready(database, cancel=cancel, ready_records=batch, batch_id=state["batch"],
+                                             directory_policy=desktop)
+                except Exception:
+                    # 最终全量核对会补交，不能因一次冲突阻塞扫描或识别。
+                    logger.exception("扫描过程中提交关联任务失败，结束时重试")
+            if closed:
+                break
+
+    worker = Thread(target=consume, name="scan-import", daemon=True)
+    worker.start()
+    try:
+        yield offer
+    finally:
+        pending.put(None)
+        worker.join()
+
+
+@contextmanager
+def _recognition_pipeline(key, database, state=None, cancel: Event | None = None, on_ready=None):
     arrivals = queue.Queue(maxsize=64)
 
     def run():
         records = iter(arrivals.get, None)
         try:
-            _recognize_pending(key, database, records, state=state, cancel=cancel)
+            _recognize_pending(key, database, records, state=state, cancel=cancel, on_ready=on_ready)
         except Exception:
             # 识别出了意料之外的错（例如接口返回结构异常）：目录已经扫完，保留扫描结果，
             # 只提示部分条目未识别，下次扫描会重试，不让整次扫描变成“失败”
@@ -365,7 +426,7 @@ def _run_scan(key, database, refresh):
         with _lock:
             if cancel.is_set():
                 raise _ScanCancelled
-            run_state.update(total=len(plan))
+            run_state.update(total=len(plan), batch=str(time.time()))
 
         def scan(root, entry):
             if cancel.is_set():
@@ -406,13 +467,31 @@ def _run_scan(key, database, refresh):
             return root, entry["name"], records, warnings, {item["path"] for item in files}, bool(skipped), slow
 
         # 顶层条目 4 路并行；目录读取共用一个池，单个大合集也能并行展开。
-        with _recognition_pipeline(key, database, state=run_state, cancel=cancel) as recognizing, \
+        # 重叠的扫描根、重复条目及同目录重复文件留到最后统一去重。
+        from collections import Counter
+        entries_count = Counter((root, entry["name"]) for root, entry in plan)
+        overlap = {root for root, _ in roots if any(
+            root != other and (root.startswith(other.rstrip("/") + "/") or other.startswith(root.rstrip("/") + "/"))
+            for other, _ in roots)}
+        deferred = set()
+
+        def ready(record, match):
+            if id(record) not in deferred:
+                offer(record, match)
+
+        with _ready_queue(database, run_state, cancel) as offer, \
+                _recognition_pipeline(key, database, state=run_state, cancel=cancel,
+                                      on_ready=ready if offer else None) as recognizing, \
                 ThreadPoolExecutor(max_workers=4, thread_name_prefix="scan") as pool, \
                 ThreadPoolExecutor(max_workers=4, thread_name_prefix="alist-list") as listing_pool:
             for future in as_completed([pool.submit(scan, root, entry) for root, entry in plan]):
                 root, name, records, warnings, seen, partial, slow = future.result()
                 if cancel.is_set():
                     continue
+                if offer:
+                    paths = [item["path"] for rec in records if not rec.get("_ignored") for item in rec["files"]]
+                    if root in overlap or entries_count[root, name] > 1 or len(set(paths)) != len(paths):
+                        deferred.update(map(id, records))
                 with _lock:
                     if cancel.is_set():
                         continue
@@ -455,6 +534,15 @@ def _run_scan(key, database, refresh):
                 raise _ScanCancelled
             snapshot = {field: run_state[field] for field in ("roots", "root", "records", "ignored", "warnings", "slow_empty")}
         store.save_snapshot(database, snapshot)
+        if offer and not cancel.is_set():
+            try:
+                from services import import_jobs
+                import_jobs.submit_ready(database, cancel=cancel, batch_id=run_state["batch"],
+                                         directory_policy=os.environ.get("MOVIEDB_ANDROID") != "1")
+            except Exception:
+                logger.exception("自动入库未能完成")
+                with _lock:
+                    run_state["warnings"].append("部分作品未能自动入库，请在待核对中查看。")
         with _lock:
             if not cancel.is_set():
                 run_state["status"] = "complete"
@@ -542,30 +630,43 @@ def _restore(key, database):
     return state
 
 
-def scan_status(database, *, prune=True):
+def scan_status(database, *, prune=True, for_import=False):
     key = str(database)
     with _lock:
         state = _scans.get(key) or _restore(key, database)
         if state is None:
-            return _empty_state("idle")
+            state = _empty_state("idle")
         state = {**_empty_state(state["status"]), **state,
                  "records": list(state["records"]), "warnings": list(state["warnings"]),
                  "ignored": list(state.get("ignored") or []), "slow_empty": list(state.get("slow_empty") or [])}
     state["rescan"] = bool(state.get("rescan"))
     # 目录列表以已保存的配置为准：刚添加 / 移除的目录立即可见，扫描结果在下一轮扫描后更新
     try:
-        configured = store.list_roots(database)
+        configured = store.root_modes(database)
     except Exception:
-        configured = []
+        configured = {}
+    state["auto_import_roots"] = [path for path, enabled in configured.items() if enabled]
     if configured:
         state["roots"] = [{"path": path, "auto": False} for path in configured]
+    else:
+        state["roots"] = [item for item in state["roots"] if item.get("auto")]
     records = state["records"]
     if prune:
+        # 自动导入时同步读取排队状态，避免任务刚入队时又提示用户核对。
+        # 先查占用再查媒体库，覆盖两次查询之间已完成写入的任务。
+        reserved = None
+        if not for_import and (os.environ.get("MOVIEDB_ANDROID") == "1" or state["auto_import_roots"]):
+            from models import import_store
+            reserved = import_store.reserved_paths(database)
         try:
             with closing(connect_database(database)) as db:
                 associated = get_associated_paths(db)
         except Exception:
+            if for_import:
+                raise
             associated = None
+        if reserved is not None:
+            state["pending_paths"] = sorted(reserved.difference(associated or {}))
         records = []
         for record in state["records"]:
             files = [item for item in record["files"] if item["path"] not in (associated or {})]
@@ -575,6 +676,8 @@ def scan_status(database, *, prune=True):
         try:
             cached = store.load_recognitions(database)
         except Exception:
+            if for_import:
+                raise
             cached = {}
         from services.recognition import signature
 
@@ -596,7 +699,7 @@ def scan_status(database, *, prune=True):
                 merged.append(record)
         records = merged
     state["records"] = sorted(records, key=lambda item: (-item["sort_time"], item["path"]))
-    if prune:
+    if prune and not for_import:
         from services.media_health import missing_by_title
         state["missing"] = sum(missing_by_title(database, associated).values())
         from connectors import llm
@@ -611,7 +714,9 @@ def scan_summary(database):
         state = _scans.get(str(database))
         if not state:
             return {"status": "idle"}
-        summary = {key: state.get(key) for key in ("status", "done", "total", "recognized", "to_recognize", "ai_pending", "verifying", "error")}
+        summary = {key: state.get(key) for key in ("status", "done", "total", "recognized", "to_recognize", "ai_pending", "verifying", "error", "batch")}
+        summary["recognized"] = (summary["recognized"] or 0) + state.get("cached", 0)
+        summary["to_recognize"] = (summary["to_recognize"] or 0) + state.get("cached", 0)
         summary["warnings"] = list(state.get("warnings") or [])[:5]
         return summary
 

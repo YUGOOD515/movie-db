@@ -15,6 +15,13 @@ import requests
 
 from connectors import events, media_probe, throttle, tmdb
 from models.database import connect_database, connect_writable
+from models.identifiers import (
+    TITLE_ID_PATTERN,
+    is_imdb_id,
+    is_local_id,
+    is_valid_title_id,
+    local_episode_id,
+)
 from models.library import attach_artwork, import_media_bundle, enrich_media_bundle
 from queries.association import get_douban_id, get_existing_artwork_slots, get_file_targets, get_series_episodes
 from services.rating_sync import fetch_douban_rating, fetch_title_rating
@@ -25,7 +32,6 @@ from services import import_runtime as runtime
 from services import media_source
 
 
-TITLE_ID_PATTERN = re.compile(r"tt[0-9]+")
 MAX_BATCH_ITEMS = 100
 logger = logging.getLogger(__name__)
 
@@ -52,15 +58,132 @@ def _validate_episode_position(season_value: str, episode_value: str, episode: d
             raise MediaImportError("填写的季集号与 Episode Title ID 不一致。")
 
 
-def load_title_catalog(library_db: sqlite3.Connection, title_id: str) -> dict:
-    """电影或剧集的完整元数据：TMDB 为主，库内已有的季集关系优先沿用。
+def build_local_catalog(library_db: sqlite3.Connection, title_id: str, custom_title: dict | None = None) -> dict:
+    """为无 TMDB/IMDb 资料的冷门作品构造本地兜底目录（local-*）。"""
+    spec = custom_title if isinstance(custom_title, dict) else {}
+    existing = library_db.execute("SELECT * FROM title_basic WHERE title_id = ?", (title_id,)).fetchone()
+    known = get_series_episodes(library_db, title_id)
+    media_type = spec.get("media_type") or (existing["title_type"] if existing else "series")
+    title_type = "movie" if media_type == "movie" else "series"
+    display_title = (spec.get("display_title") or spec.get("name") or (existing["display_title"] if existing else title_id)).strip() or title_id
+    year = spec.get("year")
+    if year is None and existing is not None:
+        year = existing["start_year"]
+    try:
+        year = int(year) if year not in (None, "") else None
+    except (TypeError, ValueError):
+        year = None
+    overview = (spec.get("overview") if spec.get("overview") is not None else (existing["overview"] if existing else "")) or ""
+    root = {
+        "title_id": title_id,
+        "tmdb_id": None,
+        "title_type": title_type,
+        "primary_title": display_title,
+        "original_title": (spec.get("original_title") or display_title),
+        "original_language": spec.get("original_language") or "zh",
+        "display_title": display_title,
+        "is_adult": 0,
+        "start_year": year,
+        "end_year": None,
+        "runtime_minutes": None,
+        "genres": spec.get("genres") or (existing["genres"] if existing else None),
+        "overview": overview,
+        "tagline": None,
+        "average_rating": None,
+        "num_votes": None,
+    }
+    episodes_map: dict[tuple[int, int], dict] = {}
+    for row in known:
+        episodes_map[(row["season_number"], row["episode_number"])] = {
+            "title_basic": {
+                "title_id": row["title_id"],
+                "tmdb_id": None,
+                "title_type": "episode",
+                "primary_title": row.get("display_title") or f"第 {row['episode_number']} 集",
+                "original_title": row.get("display_title") or f"第 {row['episode_number']} 集",
+                "original_language": "zh",
+                "display_title": row.get("display_title") or f"第 {row['episode_number']} 集",
+                "is_adult": 0,
+                "start_year": year,
+                "end_year": None,
+                "runtime_minutes": None,
+                "genres": None,
+                "overview": None,
+                "tagline": None,
+                "average_rating": None,
+                "num_votes": None,
+            },
+            "season_number": row["season_number"],
+            "episode_number": row["episode_number"],
+            "title_artwork": [],
+        }
+    if title_type == "series":
+        for raw_ep in spec.get("episodes") or []:
+            if isinstance(raw_ep, dict):
+                s_num, e_num = raw_ep.get("season_number"), raw_ep.get("episode_number")
+                ep_name = raw_ep.get("name") or raw_ep.get("display_title") or ""
+            elif isinstance(raw_ep, (list, tuple)) and len(raw_ep) >= 2:
+                s_num, e_num = raw_ep[0], raw_ep[1]
+                ep_name = raw_ep[2] if len(raw_ep) >= 3 else ""
+            else:
+                continue
+            try:
+                s_int, e_int = int(s_num), int(e_num)
+            except (TypeError, ValueError):
+                continue
+            if s_int < 0 or e_int < 1 or (s_int, e_int) in episodes_map:
+                continue
+            ep_title = str(ep_name or f"第 {e_int} 集").strip()
+            ep_id = local_episode_id(title_id, s_int, e_int)
+            episodes_map[(s_int, e_int)] = {
+                "title_basic": {
+                    "title_id": ep_id,
+                    "tmdb_id": None,
+                    "title_type": "episode",
+                    "primary_title": ep_title,
+                    "original_title": ep_title,
+                    "original_language": "zh",
+                    "display_title": ep_title,
+                    "is_adult": 0,
+                    "start_year": year,
+                    "end_year": None,
+                    "runtime_minutes": None,
+                    "genres": None,
+                    "overview": None,
+                    "tagline": None,
+                    "average_rating": None,
+                    "num_votes": None,
+                },
+                "season_number": s_int,
+                "episode_number": e_int,
+                "title_artwork": [],
+            }
+    ordered = [episodes_map[key] for key in sorted(episodes_map)]
+    metadata = {
+        "title_basic": root,
+        "title_artwork": [],
+        "title_cast": [],
+        "episodes": ordered,
+        "episode_catalog": [[item["season_number"], item["episode_number"]] for item in ordered],
+    }
+    flat_episodes = [
+        {**item["title_basic"], "season_number": item["season_number"], "episode_number": item["episode_number"]}
+        for item in ordered
+    ]
+    return {"metadata": metadata, "root": root, "episodes": flat_episodes}
 
-    返回 metadata（TMDB 原样结构）与 episodes（可录入单集，按季集排序；
+
+def load_title_catalog(library_db: sqlite3.Connection, title_id: str, *, custom_title: dict | None = None) -> dict:
+    """电影或剧集的完整元数据：TMDB 为主，库内已有的季集关系优先沿用，支持 tmdb-* 与 local-* 兜底主键。
+
+    返回 metadata（TMDB 或本地兜底结构）与 episodes（可录入单集，按季集排序；
     TMDB 已没有、但库里已有的单集也保留为可选目标，只是不重写其资料）。
     """
+    if is_local_id(title_id):
+        return build_local_catalog(library_db, title_id, custom_title)
     known = get_series_episodes(library_db, title_id)
     from services.imdb_identity import episode_ids
-    fallback = episode_ids(title_id)
+    fallback = episode_ids(title_id) if is_imdb_id(title_id) else {}
     metadata = tmdb.build_media_metadata(
         title_id,
         known_episode_ids={
@@ -81,6 +204,56 @@ def load_title_catalog(library_db: sqlite3.Connection, title_id: str) -> dict:
     }
     for row in known:
         episodes.setdefault((row["season_number"], row["episode_number"]), row)
+    # 若剧集存在自定义补录分集（例如 TMDB 漏编的特别篇/加更集），按本地兜底单集追加，不覆写 TMDB 已有分集。
+    if root.get("title_type") == "series" and isinstance(custom_title, dict):
+        extra_eps = custom_title.get("extra_episodes") or []
+        for raw_ep in extra_eps:
+            if isinstance(raw_ep, dict):
+                s_num, e_num = raw_ep.get("season_number"), raw_ep.get("episode_number")
+                ep_name = raw_ep.get("name") or ""
+            elif isinstance(raw_ep, (list, tuple)) and len(raw_ep) >= 2:
+                s_num, e_num = raw_ep[0], raw_ep[1]
+                ep_name = raw_ep[2] if len(raw_ep) >= 3 else ""
+            else:
+                continue
+            try:
+                s_int, e_int = int(s_num), int(e_num)
+            except (TypeError, ValueError):
+                continue
+            if s_int < 0 or e_int < 1 or (s_int, e_int) in episodes:
+                continue
+            from models.identifiers import local_title_id as _local_id, tmdb_episode_id as _tmdb_ep
+            ep_id = (
+                _tmdb_ep(int(root["tmdb_id"]), s_int, e_int)
+                if root.get("tmdb_id")
+                else local_episode_id(_local_id(title_id), s_int, e_int)
+            )
+            ep_title = str(ep_name or f"第 {e_int} 集").strip()
+            ep_basic = {
+                "title_id": ep_id,
+                "tmdb_id": None,
+                "title_type": "episode",
+                "primary_title": ep_title,
+                "original_title": ep_title,
+                "original_language": root.get("original_language") or "zh",
+                "display_title": ep_title,
+                "is_adult": 0,
+                "start_year": root.get("start_year"),
+                "end_year": None,
+                "runtime_minutes": None,
+                "genres": None,
+                "overview": None,
+                "tagline": None,
+                "average_rating": None,
+                "num_votes": None,
+            }
+            metadata.setdefault("episodes", []).append({
+                "title_basic": ep_basic,
+                "season_number": s_int,
+                "episode_number": e_int,
+                "title_artwork": [],
+            })
+            episodes[(s_int, e_int)] = {**ep_basic, "season_number": s_int, "episode_number": e_int}
     return {"metadata": metadata, "root": root, "episodes": [episodes[key] for key in sorted(episodes)]}
 
 
@@ -232,16 +405,30 @@ def _observed_rating(service, function, *args):
         return result
 
 
-def _build_context(library_db: sqlite3.Connection, root_title_id: str, scope=None) -> ImportContext:
-    catalog = load_title_catalog(library_db, root_title_id)
-    events.emit("title", name=catalog["root"].get("display_title") or root_title_id)
+def _start_ratings(library_db, root, scope):
+    root_title_id = root["title_id"]
+    if not is_imdb_id(root_title_id):
+        known_douban = _known_douban_id(library_db, root_title_id)
+        if not known_douban:
+            return None, None
+        submit = scope.submit if scope else lambda name, key, fn, *args: runtime.pool(name).submit(key, fn, *args)
+        douban_future = submit("douban", root_title_id, _observed_rating, "豆瓣", fetch_douban_rating,
+                               root_title_id, root["title_type"], known_douban)
+        return None, douban_future
     events.emit("plan", stage="rating", total=2)
     rating_args = (_observed_rating, "MDBList", fetch_title_rating, root_title_id)
     rating_future = scope.submit("rating", root_title_id, *rating_args) if scope else runtime.pool("rating").submit(root_title_id, *rating_args)
     # 豆瓣的低速接口使用独立有界队列，不占用 TMDB 元数据或 MDBList 评分工作线程。
     submit = scope.submit if scope else lambda name, key, fn, *args: runtime.pool(name).submit(key, fn, *args)
     douban_future = submit("douban", root_title_id, _observed_rating, "豆瓣", fetch_douban_rating,
-                           root_title_id, catalog["root"]["title_type"], _known_douban_id(library_db, root_title_id))
+                           root_title_id, root["title_type"], _known_douban_id(library_db, root_title_id))
+    return rating_future, douban_future
+
+
+def _build_context(library_db: sqlite3.Connection, root_title_id: str, scope=None, *, core_only=False, custom_title: dict | None = None) -> ImportContext:
+    catalog = load_title_catalog(library_db, root_title_id, custom_title=custom_title)
+    events.emit("title", name=catalog["root"].get("display_title") or root_title_id)
+    rating_future, douban_future = (None, None) if core_only else _start_ratings(library_db, catalog["root"], scope)
 
     metadata = catalog["metadata"]
     root = catalog["root"]
@@ -307,8 +494,8 @@ def _resolve_target_from_context(
 
 def _validate_title_id(title_id: str) -> str:
     title_id = title_id.strip()
-    if TITLE_ID_PATTERN.fullmatch(title_id) is None:
-        raise MediaImportError("Title ID 格式无效，应类似 tt0816692。")
+    if not is_valid_title_id(title_id):
+        raise MediaImportError("作品编号格式无效。")
     return title_id
 
 
@@ -412,6 +599,8 @@ def _prepare_items(
     defer_enrichment=False,
     scope=None,
     file_failures=None,
+    core_only=False,
+    custom_titles=None,
 ) -> list[PreparedMediaImport]:
     """Prepare independent roots in shared pools, keeping SQLite readers local.
 
@@ -436,7 +625,17 @@ def _prepare_items(
         seen_alist_paths.add(alist_path)
         inputs.append((index, title_id, item, alist_url, alist_path))
         if title_id not in identities:
-            identities[title_id] = submit("metadata", title_id, tmdb.identify_title, title_id)
+            custom_spec = (custom_titles or {}).get(title_id)
+            if is_local_id(title_id) and isinstance(custom_spec, dict):
+                identities[title_id] = submit(
+                    "metadata", title_id,
+                    lambda tid=title_id, spec=custom_spec: {
+                        "title_type": "movie" if spec.get("media_type") == "movie" else "series",
+                        "root_id": tid,
+                    },
+                )
+            else:
+                identities[title_id] = submit("metadata", title_id, tmdb.identify_title, title_id)
 
     context_futures = {}
     image_futures, probe_futures = {}, {}
@@ -444,8 +643,8 @@ def _prepare_items(
 
     def build(root_id):
         with closing(connect_database(database_path)) as db:
-            context = _build_context(db, root_id, scope)
-            artwork = _new_artwork(db, context.artwork, image_root)
+            context = _build_context(db, root_id, scope, core_only=core_only, custom_title=(custom_titles or {}).get(root_id))
+            artwork = [] if core_only else _new_artwork(db, context.artwork, image_root)
         return context, artwork
 
     for index, title_id, item, _, _ in inputs:
@@ -517,6 +716,8 @@ def _prepare_items(
                 limit = runtime.setting("FFPROBE_PER_SOURCE", throttle.ffprobe_workers(), 8)
                 probe_future = submit("probe", root_id, probe, index, title_id, alist_url, alist_path, _resource=(source, limit))
                 probe_futures[probe_future] = (index, title_id)
+            if core_only:
+                continue
             artwork = [row for row in artwork if row["title_id"] == root_id or row["title_id"] in targets]
             if defer_enrichment:
                 primary = next((row for row in artwork if row["title_id"] == root_id
@@ -637,12 +838,12 @@ def _result(prepared: PreparedMediaImport, file_id: int) -> dict:
     }
 
 
-def _apply_imdb_ratings(prepared_items: list[PreparedMediaImport]) -> dict | None:
+def _apply_imdb_ratings(bundles) -> None:
     """从 IMDb 本地库填入 average_rating / num_votes；尚未建立时保留库内旧值，建立后统一补齐。"""
     titles = {
         title["title_id"]: title
-        for prepared in prepared_items
-        for title in prepared.bundle.titles
+        for bundle in bundles
+        for title in bundle.titles
     }
     ratings = imdb_identity.ratings(titles)
     for title_id, (rating, votes) in ratings.items():
@@ -672,10 +873,11 @@ def _persist_prepared_imports(
     prepared_items: list[PreparedMediaImport],
     *, enrichment=True, commit_guard=None,
 ) -> list[dict]:
-    for bundle in ({id(item.bundle): item.bundle for item in prepared_items}.values() if enrichment else ()):
+    bundles = {id(item.bundle): item.bundle for item in prepared_items}.values() if enrichment else ()
+    for bundle in bundles:
         _collect_ratings(bundle)
     if enrichment:
-        _apply_imdb_ratings(prepared_items)
+        _apply_imdb_ratings(bundles)
     published_files = []
     written_root_ids = set()
     current = None
@@ -694,15 +896,15 @@ def _persist_prepared_imports(
 
     if not enrichment:
         return results
-    _finish_derivatives(image_root, prepared_items)
+    _finish_derivatives(image_root, bundles)
     return results
 
 
-def _finish_derivatives(image_root, prepared_items, posters=()):
+def _finish_derivatives(image_root, bundles, posters=()):
     thumbnail_paths = {
         image["local_path"]
-        for prepared in prepared_items
-        for image in prepared.bundle.artwork
+        for bundle in bundles
+        for image in bundle.artwork
     }
     thumbnail_paths.update(posters)
     def build_thumbnail(local_path: str) -> None:
@@ -716,7 +918,7 @@ def _finish_derivatives(image_root, prepared_items, posters=()):
     for future in futures:
         future.result()
     try:
-        merge_tones({path: tone for item in prepared_items for path, tone in item.bundle.tone_data.items()}, image_root.parent)
+        merge_tones({path: tone for bundle in bundles for path, tone in bundle.tone_data.items()}, image_root.parent)
         ensure_tones(thumbnail_paths, static_root=image_root.parent)
     except Exception as error:
         logger.warning("Failed to build image tones: %s", error)
@@ -746,11 +948,10 @@ def _publish_poster(database_path, bundle, commit_guard):
     return artwork[0]["local_path"]
 
 
-def _enrich_prepared(database_path, image_root, prepared_items, commit_guard=None):
-    bundles = {id(item.bundle): item.bundle for item in prepared_items}.values()
+def _enrich_prepared(database_path, image_root, bundles, commit_guard=None):
     # Start the local rating lookup while remote images and scores are running.
     events.emit("plan", stage="rating", total=1)
-    imdb_future = runtime.pool("imdb").submit(str(database_path), _observed_rating, "IMDb", _apply_imdb_ratings, prepared_items)
+    imdb_future = runtime.pool("imdb").submit(str(database_path), _observed_rating, "IMDb", _apply_imdb_ratings, bundles)
     retry, warning = 0, False
     posters = {bundle.poster_future: bundle for bundle in bundles if bundle.poster_future}
     published_posters = []
@@ -783,17 +984,53 @@ def _enrich_prepared(database_path, image_root, prepared_items, commit_guard=Non
                 except Exception:
                     _remove_moved_files(published)
                     raise
+            if any(row["artwork_type"] == "landscape_poster" for row in bundle.artwork):
+                poster_published.set()
             status = bundle.rating_result.get("status", "skipped")
             warning |= bundle.enrichment_failed or status not in ("success", "no_key", "not_found", "skipped", "unavailable")
             if bundle.enrichment_failed or status in ("error", "http_429") or status.startswith("http_5"):
                 retry = max(retry, bundle.rating_result.get("retry_after") or 0,
-                            throttle.limiter("tmdb-image").blocked_for(), throttle.limiter("mdblist").blocked_for(), 5)
+                            throttle.limiter(tmdb.image_service(tmdb.using_cloud())).blocked_for(),
+                            throttle.limiter("mdblist").blocked_for(), 5)
         except Exception as error:
             logger.warning("Optional import data failed for %s: %s", bundle.root["title_id"], type(error).__name__)
             retry = max(retry, 5)
             warning = True
-    _finish_derivatives(image_root, prepared_items, published_posters)
+    _finish_derivatives(image_root, bundles, published_posters)
     return retry, warning
+
+
+def enrich_linked(database, image_root, title_id, targets, bundle, phase, guard):
+    """后台任务只补已关联的作品，不重新取链、探测或覆盖视频映射。"""
+    if is_local_id(title_id):
+        return bundle, 0, False
+    image_root = Path(image_root)
+    image_root.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".media-import-", dir=image_root.parent) as temp, runtime.Scope() as scope:
+        with closing(connect_database(database)) as db:
+            if bundle is None:
+                bundle = _build_context(db, title_id, core_only=True)
+            artwork = _new_artwork(db, [row for row in bundle.artwork
+                                       if row["title_id"] == title_id or row["title_id"] in targets], image_root)
+            if phase == "extras":
+                bundle.rating_future, bundle.douban_future = _start_ratings(db, bundle.root, scope)
+        if phase == "poster":
+            primary = next((row for row in artwork if row["title_id"] == title_id
+                            and row["artwork_type"] == "poster" and row["position"] == 1), None)
+            if primary:
+                events.emit("plan", stage="image", total=1)
+                # 主图有独立执行名额，仍与图库共用网络并发限制。
+                bundle.poster_future = scope.submit("poster", title_id, _stage_new_artwork,
+                                                    [primary], image_root, Path(temp))
+                path = _publish_poster(database, bundle, guard)
+                bundle.poster_future = None
+                if path:
+                    _finish_derivatives(image_root, (), [path])
+            return bundle, 0, False
+        bundle.image_future = scope.submit("artwork", title_id, _stage_context_images,
+                                          bundle, artwork, image_root, Path(temp))
+        retry, warning = _enrich_prepared(database, image_root, [bundle], guard)
+        return bundle, retry, warning
 
 
 IMPORT_ERRORS = (
@@ -823,7 +1060,8 @@ def _file_failure(error, index, title_id, stage):
 
 def _run_import(library_database, image_root, items: list[dict], progress: dict, on_progress=None,
                 raw_urls: dict[str, str] | None = None, *, link_resolver=None, probe_cache=None, on_probe=None,
-                defer_enrichment=False, commit_guard=None, file_failures=None) -> list[dict]:
+                defer_enrichment=False, commit_guard=None, file_failures=None, background=None,
+                custom_titles=None) -> list[dict]:
     library_database = Path(library_database)
     image_root = Path(image_root)
     image_root.parent.mkdir(parents=True, exist_ok=True)
@@ -845,6 +1083,8 @@ def _run_import(library_database, image_root, items: list[dict], progress: dict,
             defer_enrichment=defer_enrichment,
             scope=scope,
             file_failures=file_failures,
+            core_only=background is not None,
+            custom_titles=custom_titles,
         )
         if on_progress:
             on_progress("write", 0, len(items))
@@ -872,7 +1112,20 @@ def _run_import(library_database, image_root, items: list[dict], progress: dict,
             if defer_enrichment:
                 if on_progress:
                     on_progress("enrich", len(committed), len(items))
-                retry, warning = _enrich_prepared(library_database, image_root, committed, commit_guard) if committed else (0, False)
+                if background is not None:
+                    # 每个持久关联任务只有一个根作品。暂存资料供后台复用，不保留数据库连接或临时目录。
+                    if committed:
+                        bundle = committed[0].bundle
+                        # 重试可能只处理一集。由 enrich_linked 按任务全部已写入的集数筛选剧照。
+                        bundle.episodes_by_id.clear()
+                        bundle.episodes_by_position.clear()
+                        bundle.relations.clear()
+                        bundle.titles = [{"title_id": title["title_id"]} for title in bundle.titles]
+                        background.append(bundle)
+                    retry, warning = 0, False
+                else:
+                    bundles = {id(item.bundle): item.bundle for item in committed}.values()
+                    retry, warning = _enrich_prepared(library_database, image_root, bundles, commit_guard) if committed else (0, False)
                 for result in results:
                     result["enrichment_retry_after"] = retry
                     result["enrichment_warning"] = warning
@@ -930,6 +1183,8 @@ def import_media_batch(
     defer_enrichment=False,
     commit_guard=None,
     allow_partial=False,
+    background=None,
+    custom_titles=None,
 ) -> dict:
     """raw_urls 只供服务端内部传入（刚从 media_source 取得的 {alist_path: raw_url}），不接受请求数据。"""
     progress = {"index": 0, "title_id": ""}
@@ -938,7 +1193,8 @@ def import_media_batch(
         successes = _run_import(library_database, image_root, items, progress, on_progress, raw_urls,
                                 link_resolver=link_resolver, probe_cache=probe_cache, on_probe=on_probe,
                                 defer_enrichment=defer_enrichment, commit_guard=commit_guard,
-                                file_failures=failures if allow_partial else None)
+                                file_failures=failures if allow_partial else None, background=background,
+                                custom_titles=custom_titles)
     except _PersistenceError as error:
         events.emit("issue", stage="write", **events.error_info(error))
         failure = {"index": error.index, "title_id": error.title_id, "message": str(error)}

@@ -99,13 +99,16 @@ def wikidata_ids(imdb_ids: list[str]) -> dict[str, str]:
     wanted = [value for value in dict.fromkeys(imdb_ids) if IMDB_ID.match(value)]
     found: dict[str, str] = {}
     for start in range(0, len(wanted), WIKIDATA_BATCH):
+        if throttle.limiter("wikidata").blocked_for():
+            break
         batch = wanted[start:start + WIKIDATA_BATCH]
         values = " ".join(f'"{value}"' for value in batch)
         query = f"SELECT ?imdb ?douban WHERE {{ VALUES ?imdb {{ {values} }} ?item wdt:P345 ?imdb. ?item wdt:P4529 ?douban. }}"
         try:
             response = throttle.call("wikidata", lambda: requests.get(
                 WIKIDATA_SPARQL, params={"query": query, "format": "json"},
-                headers={"User-Agent": WIKIDATA_UA, "Accept": "application/sparql-results+json"}, timeout=(6, 60)))
+                headers={"User-Agent": WIKIDATA_UA, "Accept": "application/sparql-results+json"},
+                timeout=(4, 8) if len(batch) == 1 else (6, 60)))
             response.raise_for_status()
             rows = response.json()["results"]["bindings"]
         except (requests.RequestException, ValueError, KeyError, TypeError) as error:
@@ -176,7 +179,8 @@ def lookup(imdb_id: str, title_type: str, douban_id: str | None = None, *, wikid
         return cached
     fields = _lookup(imdb_id, title_type, douban_id, wikidata=wikidata)
     # 同一剧集分批导入时复用评分；服务错误不缓存，未找到仅缓存一小时。
-    api_usage.remember(key, fields, 21600 if fields else 3600)
+    if fields or not throttle.limiter("wikidata").blocked_for():
+        api_usage.remember(key, fields, 21600 if fields else 3600)
     return fields
 
 

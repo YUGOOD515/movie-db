@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from connectors import llm, throttle, tmdb
+from connectors import cloud_http, llm, throttle, tmdb
 from services import env_file, media_source, paths
 
 ROOT = paths.APP_DIR
@@ -149,6 +149,7 @@ def current(database: Path) -> dict:
     """引导页初始数据：普通字段给值，密钥只给“是否已保存”。"""
     from services import cloud_account, drives
     values = {name: os.environ.get(name, "") for name in PLAIN_FIELDS}
+    cloud = cloud_account.status(database)
     return {
         "values": values,
         "saved": {name: bool(os.environ.get(name, "").strip()) for name in SECRET_FIELDS},
@@ -158,7 +159,10 @@ def current(database: Path) -> dict:
         "env_exists": ENV_PATH.exists(),
         "drives": drives.listing(),
         "tmdb_builtin": bool(tmdb.BUILTIN_TOKEN),
-        "cloud": cloud_account.status(database),
+        "cloud": cloud,
+        "metadata_source": tmdb.resolve_token_source(
+            _field({}, "TMDB_TOKEN"), not values["TMDB_PROXY"].strip() and cloud["active_channels"]["tmdb"]
+        ),
     }
 
 
@@ -213,11 +217,12 @@ def test_tmdb(form: dict) -> dict:
 
     token = _field(form, "TMDB_TOKEN")
     proxy = _field(form, "TMDB_PROXY")
-    if not token and not proxy and tmdb.using_cloud():
+    source = tmdb.resolve_token_source(token, not proxy and tmdb.using_cloud())
+    if source == "cloud":
         headers = {"accept": "application/json", **cloud_account.device_headers()}
         origin = tmdb.cloud_api_origin()
         try:
-            response = requests.get(origin + "/authentication", headers=headers, timeout=TIMEOUT)
+            response = cloud_http.get(origin + "/authentication", headers=headers, timeout=TIMEOUT)
         except requests.RequestException as error:
             return {"ok": False, "network": True, "message": _network_message(error, "云端 TMDB 通道")}
         if response.status_code != 200:
@@ -243,7 +248,6 @@ def test_tmdb(form: dict) -> dict:
             result["posters"] = posters
         return result
 
-    source = "user" if token else "builtin"
     token = token or tmdb.BUILTIN_TOKEN
     if not token:
         return {"ok": False, "need_token": True, "message": "这个版本没有内置 TMDB 密钥，请填写你自己的。"}
@@ -299,12 +303,13 @@ def trending_posters(origin: str, token: str, proxies: dict | None, limit: int =
                      image_origin: str | None = None) -> list[str]:
     global _poster_proxies, _poster_origin
     _poster_proxies, _poster_origin = proxies, image_origin
+    client = cloud_http if origin == tmdb.cloud_api_origin() else requests
     names: list[str] = []
     headers, params = tmdb.auth(token)
     headers["accept"] = "application/json"
     for page in (1, 2):
         try:
-            response = requests.get(origin + "/trending/all/week", params={**params, "language": "zh-CN", "page": page},
+            response = client.get(origin + "/trending/all/week", params={**params, "language": "zh-CN", "page": page},
                                     headers=headers, proxies=proxies, timeout=TIMEOUT)
             items = response.json().get("results") or [] if response.status_code == 200 else []
         except (requests.RequestException, ValueError, AttributeError):
@@ -335,7 +340,8 @@ def poster(size: str, name: str) -> tuple[bytes, str] | None:
         from services import cloud_account
         headers = cloud_account.device_headers()
     try:
-        response = requests.get(f"{origin}/{key}", headers=headers, proxies=proxies, timeout=TIMEOUT)
+        client = cloud_http if headers else requests
+        response = client.get(f"{origin}/{key}", headers=headers, proxies=proxies, timeout=TIMEOUT)
     except requests.RequestException:
         return None
     kind = response.headers.get("Content-Type", "")
@@ -415,7 +421,7 @@ def test_mdblist(form: dict) -> dict:
     key = _field(form, "MDBLIST_APIKEY")
     if not key and cloud_account.can_use_mdblist_cloud():
         try:
-            response = requests.get(
+            response = cloud_http.get(
                 f"{cloud_account.gateway_url()}/v1/ratings/tt0816692",
                 headers=cloud_account.device_headers(),
                 timeout=TIMEOUT,
@@ -523,12 +529,24 @@ def save(form: dict, database: Path) -> dict:
     from models import drive_store
     if not any(row["enabled"] for row in drive_store.list_drives()):
         raise SetupError("请至少添加一个网盘。")
+    roots = form.get("scan_roots", [])
+    if not isinstance(roots, list):
+        raise SetupError("请选择有效的影视目录。")
+    automatic = form.get("auto_import_roots", [])
+    if not isinstance(automatic, list) or any(not isinstance(path, str) or path not in roots for path in automatic):
+        raise SetupError("自动导入只能用于已选中的影视目录。")
+    if roots:
+        from services.media_discovery import canonical_path
+        try:
+            roots = list(dict.fromkeys(canonical_path(path) for path in roots))
+        except ValueError as error:
+            raise SetupError("请选择有效的影视目录。") from error
     updates: dict[str, str | None] = {}
     token = _field(form, "TMDB_TOKEN")
-    if not token and not tmdb.BUILTIN_TOKEN and not tmdb.using_cloud():
-        raise SetupError("这个版本没有内置 TMDB 密钥，请填写你自己的。")
-    updates["TMDB_TOKEN"] = token or None
     proxy = _field(form, "TMDB_PROXY")
+    if not tmdb.resolve_token_source(token, not proxy and tmdb.using_cloud()):
+        raise SetupError("请登录 MovieDB 或填写自己的 TMDB 密钥。")
+    updates["TMDB_TOKEN"] = token or None
     updates["TMDB_PROXY"] = _url(proxy, "代理地址") if proxy else None
     # 检测时选中的备用官方域名写入 .env，下次启动直接用它（连不上时仍会自动换回另一个）。
     active = tmdb.api_origin()
@@ -551,6 +569,9 @@ def save(form: dict, database: Path) -> dict:
     if ffprobe["ok"] and ffprobe["bundled"]:
         updates["FFPROBE_PATH"] = ffprobe["path"]
 
+    if roots:
+        from models import local_store
+        local_store.add_roots(database, roots, auto_import_roots=automatic)
     created = ensure_library(database)
     env_file.update(ENV_PATH, updates, template=EXAMPLE_PATH)
     for name, value in updates.items():

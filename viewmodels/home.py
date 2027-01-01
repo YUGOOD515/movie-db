@@ -1,5 +1,3 @@
-from collections import OrderedDict
-
 from flask import url_for
 
 from viewmodels.cards import (
@@ -9,25 +7,8 @@ from viewmodels.cards import (
     detail_url,
     format_year,
 )
+from viewmodels.catalog import build_decade_cards, build_genre_cards
 
-
-GENRE_ICONS = {
-    "Action": "zap",
-    "Adventure": "compass",
-    "Animation": "palette",
-    "Comedy": "laugh",
-    "Crime": "fingerprint",
-    "Drama": "drama",
-    "Family": "users",
-    "Fantasy": "sparkles",
-    "Horror": "eye",
-    "Music": "music",
-    "Musical": "music",
-    "Mystery": "circle-help",
-    "Romance": "heart",
-    "Sci-Fi": "rocket",
-    "Thriller": "activity",
-}
 
 # Existing databases retain their original Bootstrap icon names.
 COLLECTION_ICONS = {
@@ -87,36 +68,6 @@ def build_collection_cards(rows: list[dict]) -> list[dict]:
     ]
 
 
-def build_genre_cards(rows: list[dict], title_type: str) -> list[dict]:
-    grouped = OrderedDict()
-    for row in rows:
-        for genre in (row.get("genres") or "").split(","):
-            genre = genre.strip()
-            if not genre:
-                continue
-            entry = grouped.setdefault(
-                genre,
-                {
-                    "name": genre,
-                    "count": 0,
-                    "backdrop": row.get("backdrop_path"),
-                    "representative_title": row["display_title"],
-                },
-            )
-            entry["count"] += 1
-            if not entry["backdrop"] and row.get("backdrop_path"):
-                entry["backdrop"] = row["backdrop_path"]
-
-    cards = []
-    for entry in grouped.values():
-        entry["icon"] = GENRE_ICONS.get(entry["name"], "tag")
-        entry["detail_url"] = url_for(
-            "catalog", type=title_type, genre=entry["name"]
-        )
-        cards.append(entry)
-    return sorted(cards, key=lambda item: (-item["count"], item["name"]))
-
-
 def format_runtime(minutes: int | None) -> str:
     if not minutes:
         return ""
@@ -165,8 +116,8 @@ def build_home_viewmodel(raw: dict) -> dict:
         "recent_watch": build_recent_watch(raw["recent_watch"]),
         "collections": build_collection_cards(raw["collections"]),
         "recent_added": [build_poster_card(row) for row in raw["recent_added"]],
-        "movie_genres": build_genre_cards(raw["movie_genres"], "movie"),
-        "series_genres": build_genre_cards(raw["series_genres"], "series"),
+        "genres": build_genre_cards(raw["genre_titles"]),
+        "decades": build_decade_cards(raw["genre_titles"]),
         "unwatched": [build_poster_card(row) for row in raw["unwatched"]],
         "top_movies": [
             build_poster_card(row, show_rating=True)

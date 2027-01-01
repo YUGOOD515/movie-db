@@ -264,7 +264,13 @@ def test_tmdb_fallback_priority_conflicts_and_missing_positions(monkeypatch):
     result = tmdb._series_episodes(None, 1, {}, [{"episodes": episodes}], {(1, 1): "tt1000001"},
         {(1, 1): "tt9999999", (1, 2): "tt9999998", (1, 3): "tt3000003", (1, 4): "tt1000001",
          (1, 5): "invalid", (1, 6): "tt3000006"})
-    assert result == [(1, "tt1000001"), (2, "tt2000002"), (3, "tt3000003")]
+    assert result == [
+        (1, "tt1000001"),
+        (2, "tt2000002"),
+        (3, "tt3000003"),
+        (4, "tmdb-ep-1-s1e4"),
+        (5, "tmdb-ep-1-s1e5"),
+    ]
     assert (1, 1) not in fetch.call_args.args[2]
 
 

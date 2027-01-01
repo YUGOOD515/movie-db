@@ -10,12 +10,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -75,11 +77,11 @@ internal fun Modifier.pressable(role: Role? = null, onClick: () -> Unit) = compo
 
 // A cancelled system gesture must return to the current screen without popping its route.
 @Composable
-internal fun rememberBackProgress(enabled: Boolean, onBack: () -> Unit): State<Float> {
-    val progress = remember { Animatable(0f) }
+internal fun PageBackHandler(enabled: Boolean, island: TaskIslandController,
+                             progress: Animatable<Float, AnimationVector1D>, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val animate = motionEnabled()
-    PredictiveBackHandler(enabled) { events ->
+    PredictiveBackHandler(enabled && !island.expanded) { events ->
         try {
             events.collect { if (animate) progress.snapTo(it.progress) }
             onBack()
@@ -89,13 +91,14 @@ internal fun rememberBackProgress(enabled: Boolean, onBack: () -> Unit): State<F
             throw e
         }
     }
-    return progress.asState()
 }
 
 // Keep the panel mounted until its exit ends. Reversals start at the current value.
 @Composable
-internal fun rememberPanelProgress(open: Boolean, island: Boolean, close: () -> Unit): State<Float> {
-    val progress = remember { Animatable(0f) }
+internal fun rememberPanelProgress(
+    open: Boolean, island: Boolean, close: () -> Unit,
+    progress: Animatable<Float, AnimationVector1D> = remember { Animatable(0f) }
+): State<Float> {
     val scope = rememberCoroutineScope()
     val animate = motionEnabled()
     val stillOpen by rememberUpdatedState(open)
@@ -110,27 +113,28 @@ internal fun rememberPanelProgress(open: Boolean, island: Boolean, close: () -> 
         }
     }
     LaunchedEffect(open) {
-        if (open) progress.animateTo(1f, if (island) spring(.82f, 430f) else tween(200))
-        else if (progress.value != 0f) progress.animateTo(0f, tween(if (island) 180 else 130))
+        if (open) {
+            progress.animateTo(1f, if (island) spring(.88f, 390f) else tween(200))
+        } else if (progress.value != 0f) {
+            // 反向或手势中途松开时只走剩余距离。
+            val duration = (280 * progress.value.coerceIn(0f, 1f)).roundToInt().coerceAtLeast(80)
+            progress.animateTo(0f, if (island) tween(duration, easing = CubicBezierEasing(.30f, .08f, .18f, 1f)) else tween(130))
+        }
     }
     return progress.asState()
 }
 
-// Clip the already measured glass rather than reflowing the task list on every frame.
-internal fun Modifier.islandReveal(progress: State<Float>, pill: IntSize, offset: Float) = drawWithContent {
-    val p = progress.value.coerceIn(0f, 1f)
-    if (p == 1f) {
-        drawContent()
-    } else {
-        val start = (1f - p) * offset
+// 让 RenderNode 裁切已经排好的面板，轮廓与底栏、胶囊共用同一进度。
+internal class IslandOutline(
+    private val progress: Float, private val pill: IntSize, private val inset: Float
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
+        val start = (1f - progress) * inset
         val w = (pill.width.takeIf { it > 0 }?.toFloat() ?: 88.dp.toPx()).coerceAtMost(size.width)
-        val h = MovieLayout.circle.toPx()
-        val r = h / 2 + (26.dp.toPx() - h / 2) * p
-        val path = Path().apply {
-            addRoundRect(RoundRect(start, 0f, start + w + (size.width - w) * p,
-                h + (size.height - h) * p, CornerRadius(r)))
-        }
-        clipPath(path) { this@drawWithContent.drawContent() }
+        val h = pill.height.takeIf { it > 0 }?.toFloat() ?: MovieLayout.circle.toPx()
+        val r = h / 2 + (26.dp.toPx() - h / 2) * progress
+        Outline.Rounded(RoundRect(start, 0f, start + w + (size.width - w) * progress,
+            h + (size.height - h) * progress, CornerRadius(r)))
     }
 }
 

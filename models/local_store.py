@@ -25,7 +25,12 @@ _ready = set()
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS scan_root (
     path TEXT PRIMARY KEY,
-    added_at REAL NOT NULL
+    added_at REAL NOT NULL,
+    auto_import INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS scan_delta (
+    record_path TEXT PRIMARY KEY,
+    payload TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS scan_snapshot (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -123,6 +128,8 @@ def _connect(library_database) -> sqlite3.Connection:
     if key not in _ready:
         with _lock:
             connection.executescript(SCHEMA)
+            if "auto_import" not in {row["name"] for row in connection.execute("PRAGMA table_info(scan_root)")}:
+                connection.execute("ALTER TABLE scan_root ADD COLUMN auto_import INTEGER NOT NULL DEFAULT 0")
             _ready.add(key)
     return connection
 
@@ -182,13 +189,30 @@ def _write(library_database, statements):
 
 # 扫描目录 ---------------------------------------------------------------
 
-def list_roots(library_database) -> list[str]:
+def root_modes(library_database) -> dict[str, bool]:
     with closing(_connect(library_database)) as db:
-        return [row["path"] for row in db.execute("SELECT path FROM scan_root ORDER BY added_at, path")]
+        return {row["path"]: bool(row["auto_import"]) for row in db.execute(
+            "SELECT path, auto_import FROM scan_root ORDER BY added_at, path")}
 
 
-def add_root(library_database, path: str):
-    _write(library_database, [("INSERT OR IGNORE INTO scan_root (path, added_at) VALUES (?, ?)", (path, time.time()))])
+def list_roots(library_database) -> list[str]:
+    return list(root_modes(library_database))
+
+
+def add_root(library_database, path: str, *, auto_import=False):
+    add_roots(library_database, [path], auto_import_roots=[path] if auto_import else [])
+
+
+def add_roots(library_database, paths: list[str], *, auto_import_roots=()):
+    enabled = set(auto_import_roots)
+    _write(library_database, [("INSERT OR IGNORE INTO scan_root (path, added_at, auto_import) VALUES (?, ?, ?)",
+                               [(path, time.time(), path in enabled) for path in paths])])
+
+
+def set_root_mode(library_database, path, enabled):
+    with closing(_connect(library_database)) as db, db:
+        if not db.execute("UPDATE scan_root SET auto_import = ? WHERE path = ?", (enabled, path)).rowcount:
+            raise ValueError("扫描目录已移除，请刷新后重试。")
 
 
 def remove_root(library_database, path: str):
@@ -202,15 +226,22 @@ def save_snapshot(library_database, payload: dict):
         "INSERT INTO scan_snapshot (id, payload, finished_at) VALUES (1, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, finished_at = excluded.finished_at",
         (json.dumps(payload, ensure_ascii=False), time.time()),
-    )])
+    ), ("DELETE FROM scan_delta", ())])
 
 
 def load_snapshot(library_database) -> dict | None:
     with closing(_connect(library_database)) as db:
         row = db.execute("SELECT payload, finished_at FROM scan_snapshot WHERE id = 1").fetchone()
-    if row is None:
-        return None
-    return {**json.loads(row["payload"]), "finished_at": row["finished_at"]}
+        delta = db.execute("SELECT payload FROM scan_delta").fetchall()
+    if not delta:
+        return {**json.loads(row["payload"]), "finished_at": row["finished_at"]} if row else None
+    # Android 中断时先恢复已入队的发现记录，随后 JobScheduler 会继续完整扫描。
+    snapshot = json.loads(row["payload"]) if row else {"root": "", "roots": [], "ignored": [], "warnings": []}
+    records = {record["path"]: record for record in snapshot.get("records", [])}
+    for item in delta:
+        record = json.loads(item["payload"])
+        records[record["path"]] = record
+    return {**snapshot, "records": list(records.values()), "finished_at": row["finished_at"] if row else 0}
 
 
 # 识别结果 ---------------------------------------------------------------
@@ -285,6 +316,15 @@ def cache_get(library_database, key: str):
     return json.loads(row["payload"]) if row else None
 
 
+def cache_get_stale(library_database, key: str) -> tuple[object | None, bool]:
+    """读取缓存，即使已过期也返回旧值并标注 is_stale=True（供离线兜底使用）。"""
+    with closing(_connect(library_database)) as db:
+        row = db.execute("SELECT payload, expires_at FROM lookup_cache WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return None, False
+    return json.loads(row["payload"]), row["expires_at"] <= time.time()
+
+
 def cache_put(library_database, key: str, value, ttl: float):
     now = time.time()
     statements = [("INSERT OR REPLACE INTO lookup_cache (key, payload, expires_at) VALUES (?, ?, ?)",
@@ -295,6 +335,19 @@ def cache_put(library_database, key: str, value, ttl: float):
 
 
 # 云服务本机会话（仅存 local.db，不进入云端只读快照）-------------------
+
+def consume_android_login(library_database, state: str) -> bool:
+    """只消费匹配且未过期的请求，重复回跳和旧链接不能覆盖当前请求。"""
+    with closing(_connect(library_database)) as db, db:
+        result = db.execute(
+            """DELETE FROM lookup_cache
+                     WHERE key = 'cloud.android.login'
+                       AND payload = ?
+                       AND expires_at > ?""",
+            (json.dumps(state), time.time()),
+        )
+        return result.rowcount == 1
+
 
 def load_cloud_session(library_database) -> dict | None:
     with closing(_connect(library_database)) as db:
@@ -336,7 +389,7 @@ def save_cloud_session(
         "device_token = excluded.device_token, account_json = excluded.account_json, "
         "synced_at = excluded.synced_at",
         (gateway_url, device_id, device_token, json.dumps(account, ensure_ascii=False), now, now),
-    )])
+    ), ("DELETE FROM lookup_cache WHERE key = 'cloud.android.login'", ())])
 
 
 def update_cloud_account(library_database, account: dict, synced_at: float | None = None):
@@ -348,4 +401,7 @@ def update_cloud_account(library_database, account: dict, synced_at: float | Non
 
 
 def delete_cloud_session(library_database):
-    _write(library_database, [("DELETE FROM cloud_session WHERE id = 1", ())])
+    _write(library_database, [
+        ("DELETE FROM cloud_session WHERE id = 1", ()),
+        ("DELETE FROM lookup_cache WHERE key = 'cloud.android.login'", ()),
+    ])

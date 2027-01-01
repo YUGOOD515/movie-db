@@ -42,6 +42,28 @@ def test_lookup_maps_with_wikidata_and_signs_frodo_request():
     assert "VALUES ?imdb" in get.call_args_list[0].kwargs["params"]["query"]
 
 
+def test_wikidata_outage_uses_fallback_and_recovers(monkeypatch):
+    gate = throttle.limiter("wikidata")
+    with patch.object(requests, "get", side_effect=[
+        requests.Timeout(), _wikidata([]), requests.Timeout(), requests.Timeout(),
+        _wikidata([("tt0111161", "1292052")]),
+    ]) as get:
+        for _ in range(3):
+            assert douban.wikidata_ids(["tt0111161"]) == {}
+            assert not gate.blocked_for()
+        assert douban.wikidata_ids(["tt0111161"]) == {}
+        assert get.call_args.kwargs["timeout"] == (4, 8)
+        assert 295 < gate.blocked_for() <= 300
+        with patch.object(douban, "v2_id", return_value="1292052") as fallback, \
+             patch.object(douban, "rating", return_value=(9.7, 123)):
+            assert douban.lookup("tt0111161", "movie")["douban_rating"] == 9.7
+            fallback.assert_called_once_with("tt0111161")
+        assert get.call_count == 4
+        monkeypatch.setattr(gate, "_paused_until", 0)
+        assert douban.wikidata_ids(["tt0111161", "tt0000002"]) == {"tt0111161": "1292052"}
+        assert get.call_args.kwargs["timeout"] == (6, 60)
+
+
 def test_lookup_falls_back_to_v2_and_tries_tv_first_for_series():
     with patch.object(requests, "get", side_effect=[_wikidata([]), _json(200, {"id": "26794435", "rating": {"value": 0, "count": 3}})]) as get, \
          patch.object(requests, "post", return_value=_json(200, {"id": "https://api.douban.com/movie/26794435"})) as post:

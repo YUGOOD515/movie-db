@@ -37,8 +37,7 @@ def test_local_drive_crud_page_and_json_are_safe(env):
     assert set(response.get_json()) == {"ok", "status", "rerouted", "message"}
     assert drive_store.get_drive("local")["status"] == f"已连接：{env['tmp']}"
 
-    redirect = env["client"].get("/manager/drives", headers=HTML)
-    assert redirect.status_code == 302 and redirect.headers["Location"].endswith("/media/sources")
+    assert env["client"].get("/manager/drives", headers=HTML).status_code == 404
     page = env["client"].get("/media/sources", headers=HTML)
     assert page.status_code == 200
     text = page.get_data(as_text=True)

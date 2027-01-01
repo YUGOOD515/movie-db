@@ -58,6 +58,7 @@ class RateLimitError(requests.RequestException):
 
 
 LABELS = {
+    "tmdb-cloud-image": "云端图片",
     "tmdb": "TMDB", "tmdb-image": "TMDB 图片", "alist": "AList", "drive": "网盘",
     "quark": "夸克 / UC", "baidu": "百度网盘", "aliyun-list": "阿里云盘列目录",
     "aliyun-link": "阿里云盘取链", "aliyun": "阿里云盘", "pan123-list": "123 云盘列目录",
@@ -114,6 +115,7 @@ def _policies() -> dict[str, Policy]:
         # Conservative pacing without stored burst tokens; all application paths share it.
         "tmdb": Policy(rate=min(30, _env_float("TMDB_RATE", 25)), burst=1, concurrency=16, max_wait=30),
         "tmdb-image": Policy(rate=20, burst=1, concurrency=6, max_wait=30),
+        "tmdb-cloud-image": Policy(rate=10, burst=1, concurrency=12, max_wait=30),
         "alist": drive,
         "drive": drive, "quark": drive, "baidu": drive, "onedrive": drive, "gdrive": drive,
         # 115 开放平台对频率敏感，与 OpenList 默认值一致：每秒 1 次
@@ -144,14 +146,22 @@ class Limiter:
         self._diagnosis = {}
         self._ceiling = max(1, policy.concurrency)
         self._limit = self._ceiling      # 当前并发上限，限流时减半、成功后缓慢恢复
+        if name == "tmdb-cloud-image":
+            self._limit = min(6, self._ceiling)
         self._active = 0
         self._streak = 0
+        self._network_failures = 0
         self._free = threading.Condition(self._lock)
 
     @property
     def concurrency(self) -> int:
         with self._free:
             return self._limit
+
+    @property
+    def active(self) -> int:
+        with self._free:
+            return self._active
 
     def limited(self) -> None:
         """收到 429/503：并发上限减半（至少 1）。"""
@@ -162,6 +172,7 @@ class Limiter:
     def succeeded(self) -> None:
         """一次未被限流的请求：连续成功达到当前上限次数后上限加 1。"""
         with self._free:
+            self._network_failures = 0
             if self._limit >= self._ceiling:
                 return
             self._streak += 1
@@ -169,6 +180,16 @@ class Limiter:
                 self._streak = 0
                 self._limit += 1
                 self._free.notify()
+
+    def network_failed(self):
+        if self.name == "tmdb-cloud-image":
+            self.limited()
+        elif self.name == "wikidata":
+            # 豆瓣 ID 还有备用查询途径。连续失败时让后续作品直接走备用接口。
+            with self._free:
+                self._network_failures += 1
+                if self._network_failures >= 2:
+                    self.pause(300, reason="network")
 
     def _release(self) -> None:
         with self._free:
@@ -182,7 +203,8 @@ class Limiter:
             if until >= self._paused_until:
                 self._paused_until = until
                 self._diagnosis = {"service": self.name, "code": reason,
-                    "reason": {"rate_limit": "限流", "busy": "服务繁忙", "blocked": "访问被拒绝", "quota": "额度用尽"}.get(reason, "等待恢复"),
+                    "reason": {"rate_limit": "限流", "busy": "服务繁忙", "blocked": "访问被拒绝", "quota": "额度用尽",
+                               "network": "连续连接失败或超时"}.get(reason, "等待恢复"),
                     "until": time.time() + seconds}
             self._free.notify_all()
 
@@ -357,11 +379,13 @@ def call(service: str, send, *, throttled=None, consume=None, attempts: int | No
                 if diagnosis:
                     events.emit("wait", **{key: diagnosis[key] for key in ("service", "until", "code", "reason")})
             except requests.ConnectionError:
+                gate.network_failed()
                 if last:
                     events.emit("issue", service=service, code="connection", reason="连接失败")
                     raise
                 response = None
             except requests.Timeout:
+                gate.network_failed()
                 events.emit("issue", service=service, code="timeout", reason="请求超时")
                 raise
         if response is None:

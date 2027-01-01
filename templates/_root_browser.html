@@ -1,0 +1,23 @@
+<div class="modal fade" id="root-browser" data-browse-url="{{ url_for('browse_discovery_folders') }}" tabindex="-1" aria-labelledby="root-browser-heading" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content squircle-card">
+            <div class="modal-header border-0 pb-2">
+                <h2 class="modal-title fs-5" id="root-browser-heading">扫描目录</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <nav class="root-crumbs-bar" aria-label="当前位置"><ol class="root-crumbs d-flex flex-wrap align-items-center gap-1 list-unstyled mb-0 small" data-root-crumbs></ol></nav>
+            <div class="modal-body pt-2">
+                <ul class="root-folders list-unstyled mb-0" data-root-folders></ul>
+            </div>
+            <label class="d-flex align-items-start gap-2 px-3 pb-3">
+                <input type="checkbox" class="form-check-input flex-shrink-0" data-root-automatic checked>
+                <span>自动导入识别明确的作品<small class="d-block text-body-secondary">其余作品可在「设置 → 片源与网盘」中核对处理。</small></span>
+            </label>
+            <div class="modal-footer root-browser-footer">
+                <span class="root-browser-target small text-body-secondary text-truncate" data-root-target></span>
+                <button type="button" class="btn btn-sm chip-btn" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-sm media-primary-action px-3" data-root-choose>添加此目录</button>
+            </div>
+        </div>
+    </div>
+</div>

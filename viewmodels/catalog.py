@@ -52,10 +52,20 @@ def catalog_shelves(rows, section=None, value=None):
             available = dict.fromkeys(row["poster_path"] for row in titles if row.get("poster_path"))
             posters = sorted(available, key=used.__contains__)[:3]
             used.update(posters)
-            cards.append({"label": label(key, token), "count": len(titles), "posters": posters,
+            cards.append({"value": token, "label": label(key, token), "count": len(titles), "posters": posters,
                           "url": f"/shelves/{key}?" + urlencode({"value": token})})
         shelves.append({"title": names[key], "url": f"/shelves/{key}", "cards": cards})
     return {"title": names.get(section, "分类"), "shelves": shelves}
+
+
+def build_genre_cards(rows: list[dict]) -> list[dict]:
+    shelves = catalog_shelves(rows, "genre")["shelves"]
+    return shelves[0]["cards"] if shelves else []
+
+
+def build_decade_cards(rows: list[dict]) -> list[dict]:
+    shelves = catalog_shelves(rows, "decade")["shelves"]
+    return shelves[0]["cards"] if shelves else []
 
 
 def parse_catalog_filters(arguments) -> dict:
@@ -70,6 +80,14 @@ def parse_catalog_filters(arguments) -> dict:
     except (TypeError, ValueError):
         year = None
     try:
+        decade = int(arguments["decade"]) if arguments.get("decade") else None
+    except (TypeError, ValueError):
+        decade = None
+    if decade is not None and not (1800 <= decade <= 2100 and decade % 10 == 0):
+        decade = None
+    if year is not None:
+        decade = None
+    try:
         rating = float(arguments["rating"]) if arguments.get("rating") else None
     except (TypeError, ValueError):
         rating = None
@@ -83,6 +101,7 @@ def parse_catalog_filters(arguments) -> dict:
         "type": title_type,
         "genre": (arguments.get("genre") or "").strip() or None,
         "year": year,
+        "decade": decade,
         "rating": rating,
         "language": (arguments.get("language") or "").strip() or None,
         "sort": sort,
@@ -92,6 +111,7 @@ def parse_catalog_filters(arguments) -> dict:
 def build_catalog_options(raw: dict) -> dict:
     genres = set()
     years = set()
+    decades = set()
     languages = set()
     for row in raw["rows"]:
         genres.update(
@@ -101,11 +121,13 @@ def build_catalog_options(raw: dict) -> dict:
         )
         if row.get("start_year"):
             years.add(row["start_year"])
+            decades.add(int(row["start_year"]) // 10 * 10)
         if row.get("original_language"):
             languages.add(row["original_language"])
     return {
         "genres": sorted(genres),
         "years": sorted(years, reverse=True),
+        "decades": sorted(decades, reverse=True),
         "languages": sorted(languages),
     }
 
@@ -116,10 +138,11 @@ def build_catalog_viewmodel(
     filters: dict,
 ) -> dict:
     return {
-        "title": "类别筛选",
+        "title": "类型筛选",
         "description": "按类型、类别、年份、评分与语言筛选本地影视库",
         "items": [build_poster_card(row, show_rating=True) for row in rows],
         "options": build_catalog_options(options),
+        "genre_names": GENRE_NAMES,
         "filters": filters,
     }
 

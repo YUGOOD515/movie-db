@@ -1,11 +1,21 @@
 import os
+import tempfile
+from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 import requests
 
-# 测试不启动网盘保活线程：它会在后台读写当前测试的 local.db
-os.environ.setdefault("MOVIEDB_KEEPALIVE_DISABLED", "1")
-from urllib.parse import urlparse
+# 收集用例时就会导入 app 并初始化数据库，等 autouse fixture 执行已经太晚。
+# 同时隔离 Android 主题文件（数据目录的上一级）和开发环境指定的数据库。
+_test_root = tempfile.TemporaryDirectory(prefix="moviedb-pytest-")
+os.environ["MOVIEDB_DATA_DIR"] = str(Path(_test_root.name) / "data")
+for key in ("MOVIEDB_DATABASE", "MOVIEDB_LOCAL_DATABASE", "MOVIEDB_DISCOVERY_DATABASE"):
+    os.environ.pop(key, None)
+for task in ("KEEPALIVE", "AUTOSCAN", "IMPORTS", "TONES"):
+    os.environ[f"MOVIEDB_{task}_DISABLED"] = "1"
+# 离线单测默认不主动走免登录云端 AI 反代，云服务专项测试会自行显式开启。
+os.environ.setdefault("MOVIEDB_CLOUD_AI_DISABLED", "1")
 
 from connectors import throttle
 from services import import_runtime

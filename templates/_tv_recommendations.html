@@ -1,0 +1,173 @@
+{# 剧集热度、主页获奖合集与库外居中预览弹窗。 #}
+{% from "_ui.html" import icon as ui_icon, image_fallback %}
+{% from "_media_cards.html" import poster_frame %}
+
+{% macro tv_in_library_badge(class_name="") -%}
+<span class="tv-lib-badge {{ class_name }}">库内</span>
+{%- endmacro %}
+
+{% macro discover_header(active_tab) %}
+    <header class="discover-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+        <div class="d-flex flex-wrap align-items-center gap-3">
+            <h1 class="h3 fw-bold mb-0 text-nowrap">发现</h1>
+            <div class="segmented-control text-nowrap flex-shrink-0" role="tablist" aria-label="发现栏目">
+                <a class="btn btn-sm{% if active_tab == 'charts' %} active{% endif %}" href="{{ url_for('tv_charts_page') }}"{% if active_tab == 'charts' %} aria-current="page"{% endif %}>剧集热度</a>
+                <a class="btn btn-sm{% if active_tab == 'awards' %} active{% endif %}" href="{{ url_for('tv_awards_page') }}"{% if active_tab == 'awards' %} aria-current="page"{% endif %}>权威获奖</a>
+            </div>
+        </div>
+        {% if caller %}<div class="d-flex flex-wrap align-items-center gap-2 ms-md-auto">{{ caller() }}</div>{% endif %}
+    </header>
+{% endmacro %}
+
+{% macro tv_chart_controls(chart, inline=false) %}
+    <div class="tv-chart-controls d-flex flex-wrap align-items-center gap-2{% if inline %} order-last order-md-0 ms-md-auto{% endif %}">
+        <div class="segmented-control text-nowrap flex-shrink-0" role="group" aria-label="切换榜单周期">
+            {% for tab in chart.period_tabs %}
+                {% if inline %}
+                    <button type="button" class="btn btn-sm{% if tab.active %} active{% endif %}" data-tv-period="{{ tab.key }}" aria-pressed="{{ 'true' if tab.active else 'false' }}">{{ tab.label }}</button>
+                {% else %}
+                    <a class="btn btn-sm{% if tab.active %} active{% endif %}" href="{{ tab.href }}"{% if tab.active %} aria-current="page"{% endif %}>{{ tab.label }}</a>
+                {% endif %}
+            {% endfor %}
+        </div>
+    </div>
+{% endmacro %}
+
+{% macro tv_ranked_card(item, rank=none, compact_rank=false) %}
+    {% set display_rank = rank or item.rank %}
+    <article class="ranked-feature{% if compact_rank %} ps-0{% endif %}">
+        {% if not compact_rank %}<span class="ranked-number" aria-hidden="true">{{ display_rank }}</span>{% endif %}
+        <div class="ranked-feature-card squircle-card ratio ratio-16x9 overflow-hidden bg-body-tertiary shadow-sm position-relative"{% if item.transition_src %} data-transition-src="{{ item.transition_src }}"{% endif %}>
+            <div class="ranked-feature-visual">
+                {% if item.backdrop_url %}
+                    {% if item.is_portrait_backdrop %}
+                        <img class="media-cover tv-portrait-bg-blur" src="{{ item.backdrop_url }}" alt="" width="640" height="360" loading="lazy" referrerpolicy="no-referrer" data-media-image>
+                        <img class="tv-portrait-bg-inset" src="{{ item.poster_url or item.backdrop_url }}" alt="{{ item.title }}海报" width="240" height="360" loading="lazy" referrerpolicy="no-referrer" data-media-image>
+                    {% else %}
+                        <img class="media-cover" src="{{ item.backdrop_url }}"{% if item.transition_src %} data-transition-src="{{ item.transition_src }}"{% endif %} alt="{{ item.title }}剧照" width="960" height="540" loading="lazy" referrerpolicy="no-referrer" data-media-image>
+                    {% endif %}
+                {% endif %}
+                {{ image_fallback(item.backdrop_url, "tv") }}
+                <span class="ranked-feature-overlay position-absolute top-0 start-0 w-100 h-100" aria-hidden="true"></span>
+                {% if compact_rank %}<span class="tv-rank-mark">{{ display_rank }}</span>{% endif %}
+                {% if item.in_library %}
+                    {{ tv_in_library_badge("tv-lib-badge--corner-top") }}
+                {% endif %}
+                <div class="ranked-feature-content position-absolute bottom-0 start-0 end-0 d-flex align-items-end justify-content-between gap-3 p-3 p-lg-4 text-white">
+                    {% if item.logo_url %}
+                        <img class="ranked-feature-logo flex-shrink-1" data-transition-logo src="{{ item.logo_url }}" alt="{{ item.title }}" width="320" height="120" data-media-logo>
+                    {% endif %}
+                    <span class="tv-ranked-title fw-bold{% if item.logo_url %} visually-hidden{% endif %}" data-logo-fallback>{{ item.title }}</span>
+                    <div class="ranked-feature-meta d-flex align-items-center gap-2 ms-auto flex-shrink-0 small fw-semibold">
+                        {% if item.year %}<span>{{ item.year }}</span>{% endif %}
+                        {% if item.rating is not none %}
+                            <span>{{ "%.1f"|format(item.rating) }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+                {% if item.in_library and item.detail_url %}
+                    <a class="continue-detail-link position-absolute top-0 start-0 w-100 h-100" href="{{ item.detail_url }}" aria-label="查看库内剧集《{{ item.title }}》详情"></a>
+                {% else %}
+                    <button class="continue-detail-link tv-preview-trigger position-absolute top-0 start-0 w-100 h-100 border-0 bg-transparent p-0" type="button" data-tv-preview='{{ item.preview|tojson }}' aria-label="预览剧集《{{ item.title }}》"></button>
+                {% endif %}
+            </div>
+        </div>
+    </article>
+{% endmacro %}
+
+{% macro tv_poster_card(item, show_rank=false, show_category=false) %}
+    <article class="poster-card tv-poster-card h-100">
+        {% if item.in_library and item.detail_url %}
+            <a class="poster-link d-block h-100 text-body text-decoration-none" href="{{ item.detail_url }}" aria-label="查看库内剧集《{{ item.title }}》详情">
+        {% else %}
+            <button class="poster-link tv-poster-btn d-block w-100 h-100 text-body text-start border-0 bg-transparent p-0" type="button" data-tv-preview='{{ item.preview|tojson }}' aria-label="预览剧集《{{ item.title }}》">
+        {% endif %}
+            <span class="poster-frame squircle-card ratio ratio-poster d-block overflow-hidden bg-body-tertiary shadow-sm" data-tilt-card>
+                <span class="tv-poster-inner">
+                    {% if item.poster_url %}
+                        <img class="media-cover" src="{{ item.poster_url }}" alt="{{ item.title }}海报" width="500" height="750" loading="lazy" referrerpolicy="no-referrer" data-media-image>
+                    {% endif %}
+                    {{ image_fallback(item.poster_url, "tv") }}
+                    {% if show_rank and item.rank %}
+                        <span class="tv-rank-mark">{{ item.rank }}</span>
+                    {% endif %}
+                    {% if item.in_library %}
+                        {{ tv_in_library_badge("tv-lib-badge--corner") }}
+                    {% endif %}
+                </span>
+            </span>
+            <span class="d-block pt-3">
+                {% if show_category and item.category %}
+                    <span class="tv-award-category d-block text-truncate mb-1" title="{{ item.category }}">{{ item.category }}</span>
+                {% endif %}
+                <span class="d-block text-truncate fw-semibold mb-1">{{ item.title }}</span>
+                <span class="d-flex align-items-center gap-2 small text-body-secondary">
+                    {% if item.year %}<span class="text-nowrap flex-shrink-0">{{ item.year }}</span>{% endif %}
+                    {% if item.rating is not none %}
+                        <span class="text-nowrap flex-shrink-0">{{ "%.1f"|format(item.rating) }}</span>
+                    {% endif %}
+                    {% if show_category and item.note %}
+                        <span class="text-truncate tv-card-note min-w-0" title="{{ item.note }}">{{ item.note }}</span>
+                    {% endif %}
+                </span>
+            </span>
+        {% if item.in_library and item.detail_url %}
+            </a>
+        {% else %}
+            </button>
+        {% endif %}
+    </article>
+{% endmacro %}
+
+{% macro tv_award_cover(item, depth=none) %}
+    {% set person = item.portrait_url or item.winner_name %}
+    {% set classes = 'tv-award-person' if person else 'tv-award-cover' %}
+    <div class="{{ classes }} poster-card"{% if not person %} style="--depth: {{ depth }}"{% endif %}>
+        {% if person %}
+            <button class="poster-link tv-poster-btn d-grid border-0 bg-transparent p-0 w-100 text-body" type="button" data-tv-person='{{ item.person|tojson }}' aria-label="查看人物《{{ item.winner_name }}》">
+        {% elif item.in_library and item.detail_url %}
+            <a class="poster-link d-grid text-body text-decoration-none" href="{{ item.detail_url }}" aria-label="查看库内剧集《{{ item.title }}》详情">
+        {% else %}
+            <button class="poster-link tv-poster-btn d-grid border-0 bg-transparent p-0 w-100 text-body" type="button" data-tv-preview='{{ item.preview|tojson }}' aria-label="预览剧集《{{ item.title }}》">
+        {% endif %}
+            {% if person %}
+                {{ poster_frame(item.portrait_url, '', fallback='user-round', portrait=true) }}
+                <span class="tv-award-names d-flex flex-column justify-content-end text-center">
+                    <span class="tv-award-person-name fw-semibold{% if item.original_name|length >= 18 %} tv-award-person-name--long{% endif %}">{{ item.original_name }}</span>
+                    {% if item.secondary_name %}<span class="text-body-secondary">{{ item.secondary_name }}</span>{% endif %}
+                </span>
+            {% else %}
+                {{ poster_frame(item.poster_url, '', item.poster_tone_path, fallback='tv') }}
+            {% endif %}
+        {% if person or not (item.in_library and item.detail_url) %}</button>{% else %}</a>{% endif %}
+    </div>
+{% endmacro %}
+
+{% macro tv_awards_editorial_rows(rows) %}
+    <div class="container-xl">
+        <div class="tv-award-rows">
+            {% for award in rows %}
+                <article class="tv-award-row">
+                    <a class="tv-award-row-id text-decoration-none" href="{{ award.href }}" aria-label="查看{{ award.name }}{{ award.latest_edition }}获奖名单">
+                        <span class="tv-award-row-logo tv-award-row-logo--{{ award.logo_shape }} tv-award-emblem" style="--emblem: url('{{ award.logo_url }}')" aria-hidden="true"></span>
+                        <div class="tv-award-copy">
+                            <h3 class="h5 fw-bold mb-1">{{ award.name }}</h3>
+                            <span class="small text-body-secondary" lang="en">{{ award.english_name }}</span>
+                            <p class="small text-body-secondary mt-2 mb-0">{{ award.introduction }}</p>
+                        </div>
+                    </a>
+                    <div class="tv-award-stack">
+                        {% for item in award.shows %}{{ tv_award_cover(item, loop.index0) }}{% endfor %}
+                    </div>
+                    <div class="tv-award-people">
+                        {% for item in award.people %}{{ tv_award_cover(item) }}{% endfor %}
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    </div>
+{% endmacro %}
+
+{% macro tv_preview_modal() %}
+    {% include "_tv_preview_modal.html" %}
+{% endmacro %}

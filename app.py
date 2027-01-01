@@ -28,12 +28,9 @@ from models.library import (
 )
 from queries.catalog import get_catalog_options, query_catalog
 from queries.collection import query_collection
-from queries.home import (
-    get_recently_added,
-    get_top_rated_movies,
-    get_unwatched,
-    query_home,
-)
+from queries.home import query_home
+from queries.recommendations import get_library_credit_index, get_library_media_index, get_library_tv_index
+from queries.showcase import get_showcase_titles
 from queries.manager import get_media_paths, get_rating_title_ids, query_manager
 from queries.association import query_associated_files
 from queries.title import (
@@ -45,15 +42,23 @@ from queries.title import (
 from services.playback import is_effectively_completed, series_resume_source
 from services.image_tones import load_tones
 from services.thumbnails import get_card_image_path
+from services import tv_recommendations
 from viewmodels.catalog import (
     build_catalog_viewmodel,
-    build_library_viewmodel,
+    build_decade_cards,
+    build_genre_cards,
     parse_catalog_filters,
 )
 from viewmodels.collection import build_collection_viewmodel
 from viewmodels.home import build_home_viewmodel
 from viewmodels.manager import build_manager_viewmodel
 from viewmodels.association import build_associated_viewmodel
+from viewmodels.recommendations import (
+    build_awards_page_viewmodel,
+    build_charts_page_viewmodel,
+    build_detail_honors,
+)
+from viewmodels.showcase import build_showcase_viewmodel
 from viewmodels.title import build_title_viewmodel
 
 # 外部接口与写入服务（requests、Pillow、GuessIt 等）在首次使用时才导入，
@@ -122,9 +127,15 @@ READ_ONLY_MESSAGE = "本地 MovieDB 未连接，当前为只读快照。"
 READ_ONLY_ENDPOINTS = {
     "static",
     "index",
-    "recent_added_library",
-    "unwatched_library",
-    "top_rated_library",
+    "api_showcase",
+    "genre_shelf",
+    "decade_shelf",
+    "discover_page",
+    "tv_charts_page",
+    "tv_awards_page",
+    "api_tv_charts",
+    "api_tv_preview",
+    "api_person_preview",
     "catalog",
     "favorites_library",
     "collection_detail",
@@ -188,10 +199,19 @@ if not READ_ONLY:
 
 def serve_static(filename: str):
     """/static/images 与 /static/thumbnails 来自数据目录，其余静态资源随程序发布。"""
+    if not paths.is_media_path(filename):
+        return app.send_static_file(filename)
     media_root = Path(app.config["MEDIA_ROOT"])
-    if paths.is_media_path(filename) and media_root.resolve() != Path(app.static_folder).resolve():
+    try:
         return send_from_directory(media_root, filename, max_age=app.get_send_file_max_age(filename))
-    return app.send_static_file(filename)
+    except PermissionError:
+        # 文件可能存在但当前用户不可读。缩略图失效时仍可使用原图。
+        if filename.startswith("thumbnails/images/"):
+            try:
+                return send_from_directory(media_root, filename.removeprefix("thumbnails/"), max_age=0)
+            except PermissionError:
+                pass
+        abort(404)
 
 
 app.view_functions["static"] = serve_static
@@ -385,7 +405,7 @@ def setup_save():
         from services.media_discovery import start_autoscan
 
         start_autoscan(app.config["DATABASE"])
-    result["next"] = url_for("media_sources") if has_roots else url_for("media_sources", add_root=1)
+    result["next"] = url_for("index")
     return jsonify(result)
 
 
@@ -396,8 +416,16 @@ def setup_save():
 def settings_page():
     if app.config["READ_ONLY"]:
         abort(404)
-    return render_template("settings.html", sections=_settings.SECTIONS,
-                           remote=bool(request.headers.get("Cf-Connecting-Ip")))
+    from connectors.drives.alist_config import guess_path
+
+    return render_template(
+        "settings.html",
+        sections=_settings.SECTIONS,
+        remote=bool(request.headers.get("Cf-Connecting-Ip")),
+        drive_types=_drives.types(),
+        drives=_drives.listing(),
+        alist_path=guess_path(),
+    )
 
 
 @app.get("/settings/state")
@@ -505,11 +533,43 @@ def cloud_login_start():
         return denied
     payload = request.get_json(silent=True) or {}
     callback = str(payload.get("callback") or "").strip()
+    if callback and callback != _cloud_account.ANDROID_CALLBACK:
+        return jsonify(ok=False, message="不支持此登录回调地址。"), 400
     if not callback:
         host = (urlsplit(f"//{request.host}").hostname or "").lower()
         if host in LOOPBACK_HOSTS:
             callback = f"{request.url_root.rstrip('/')}/cloud/callback"
-    return jsonify(ok=True, **_cloud_account.begin_login(callback or None))
+    return jsonify(ok=True, **_cloud_account.begin_login(callback or None, database=app.config["DATABASE"]))
+
+
+@app.post("/cloud/login/resume")
+def cloud_login_resume():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    if not app.config.get("ANDROID_APP"):
+        abort(404)
+    try:
+        info = _cloud_account.resume_android_login(app.config["DATABASE"])
+    except _cloud_account.CloudError as error:
+        return jsonify(ok=False, code=error.code, message=str(error)), error.status or 400
+    return jsonify(ok=True, completed=info is not None)
+
+
+@app.post("/cloud/login/finish")
+def cloud_login_finish():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    payload = request.get_json(silent=True) or {}
+    _cloud_account.configure(app.config["DATABASE"])
+    try:
+        info = _cloud_account.finish_callback(
+            payload.get("code", ""), payload.get("state", ""), database=app.config["DATABASE"], android=True,
+        )
+    except _cloud_account.CloudError as error:
+        return jsonify(ok=False, code=error.code, message=str(error)), error.status or 400
+    return jsonify(ok=True, cloud=info)
 
 
 @app.get("/cloud/callback")
@@ -680,46 +740,150 @@ def image_tone(path: str | None) -> dict | None:
 
 @app.get("/")
 def index():
-    raw = query_home(get_db())
+    db = get_db()
+    raw = query_home(db)
     page = build_home_viewmodel(raw)
     return render_template("index.html", page=page)
 
 
-@app.get("/recent")
-def recent_added_library():
-    raw = get_recently_added(get_db(), limit=None)
-    page = build_library_viewmodel(
-        raw,
-        title="最近添加",
-        description="按入库时间由近到远排列",
-        empty_message="媒体库暂时为空。",
+@app.get("/api/showcase")
+def api_showcase():
+    rows = get_showcase_titles(get_db())
+    items = build_showcase_viewmodel(rows, static_urls=True)
+    return jsonify({"items": items, "total": len(items)})
+
+
+@app.get("/discover")
+def discover_page():
+    if (request.args.get("tab") or "").strip().lower() == "awards":
+        return tv_awards_page()
+    return tv_charts_page()
+
+
+def tv_charts_view(*, force_refresh=False):
+    """网页、JSON 和 Android 进程内浏览共用同一条查询路径。"""
+    read_only = bool(app.config["READ_ONLY"])
+    chart = tv_recommendations.get_chart(
+        app.config["DATABASE"], period=request.args.get("period"),
+        genre=request.args.get("genre", 0, type=int), country=request.args.get("country"),
+        page=request.args.get("page", 1, type=int), revision=request.args.get("rev", ""),
+        read_only=read_only, force_refresh=force_refresh and not read_only,
     )
-    return render_template("library.html", page=page)
-
-
-@app.get("/unwatched")
-def unwatched_library():
-    raw = get_unwatched(get_db(), limit=None)
-    page = build_library_viewmodel(
-        raw,
-        title="未观看",
-        description="尚无播放记录的电影和剧集",
-        empty_message="目前没有未观看的媒体。",
+    return build_charts_page_viewmodel(
+        chart, tv_recommendations.get_awards_archive(), get_library_tv_index(get_db()), read_only=read_only,
     )
-    return render_template("library.html", page=page)
 
 
-@app.get("/top")
-def top_rated_library():
-    raw = get_top_rated_movies(get_db(), limit=9)
-    page = build_library_viewmodel(
-        raw,
-        title="最受好评的电影",
-        description="按评分由高到低排列，并排除票数过少的样本",
-        empty_message="当前没有满足票数条件的电影。",
-        show_rating=True,
+@app.get("/tv/charts")
+def tv_charts_page():
+    return render_template("tv_charts.html", page=tv_charts_view())
+
+
+@app.get("/tv/awards")
+def tv_awards_page():
+    read_only = bool(app.config["READ_ONLY"])
+    award_id = (request.args.get("award") or "emmy").strip().lower()
+    edition = (request.args.get("edition") or "2026").strip()
+    awards_archive = tv_recommendations.get_awards_archive()
+    library_index = get_library_media_index(get_db())
+    page = build_awards_page_viewmodel(
+        awards_archive,
+        library_index,
+        award_id=award_id,
+        edition_key=edition,
+        read_only=read_only,
     )
-    return render_template("top.html", page=page)
+    return render_template("tv_awards.html", page=page)
+
+
+@app.get("/api/tv/charts")
+def api_tv_charts():
+    page = tv_charts_view(force_refresh=request.args.get("refresh") == "1")
+    return jsonify(source=page["source"], period=page["period"], chart=page["chart"],
+                   all_url=page["all_url"], next_url=page["next_url"])
+
+
+@app.get("/api/tv/preview")
+def api_tv_preview():
+    read_only = bool(app.config["READ_ONLY"])
+    tmdb_id = request.args.get("tmdb_id", type=int)
+    imdb_id = (request.args.get("imdb_id") or "").strip() or None
+    douban_id = (request.args.get("douban_id") or "").strip() or None
+    media_type = (request.args.get("media_type") or "tv").strip().lower()
+    if media_type not in ("tv", "movie"):
+        return jsonify(error="媒体类型无效。"), 400
+    if tmdb_id is None and not imdb_id and not douban_id:
+        return jsonify(error="缺少电影标识参数。" if media_type == "movie" else "缺少剧集标识参数。"), 400
+    item = tv_recommendations.get_tv_preview(
+        app.config["DATABASE"],
+        tmdb_id=tmdb_id,
+        imdb_id=imdb_id,
+        douban_id=douban_id,
+        read_only=read_only,
+        media_type=media_type,
+    )
+    if item is None:
+        return jsonify(error="未找到对应的电影信息。" if media_type == "movie" else "未找到对应的剧集信息。"), 404
+    awards_archive = tv_recommendations.get_awards_archive()
+    library_index = get_library_media_index(get_db())
+    from viewmodels.recommendations import _build_honors_map, _build_tv_card
+
+    honors_by_imdb, honors_by_tmdb = _build_honors_map(awards_archive)
+    card = _build_tv_card(
+        item, library_index, honors_by_imdb, honors_by_tmdb, read_only=read_only
+    )
+    return jsonify(preview=card["preview"])
+
+
+@app.get("/recommendations/person")
+def api_person_preview():
+    read_only = bool(app.config["READ_ONLY"])
+    person_id = request.args.get("id", type=int)
+    if person_id is None:
+        return jsonify(error="缺少人物标识参数。"), 400
+    from services import tv_people
+    from viewmodels.people import build_person_preview
+
+    payload = tv_people.get_person_preview(
+        app.config["DATABASE"], person_id, read_only=read_only
+    )
+    if payload is None:
+        return jsonify(error="未找到对应的人物信息。"), 404
+    person = build_person_preview(
+        payload, get_library_credit_index(get_db()), read_only=read_only
+    )
+    return jsonify(person=person)
+
+
+@app.get("/recommendations/image")
+def recommendation_image():
+    if app.config["READ_ONLY"]:
+        abort(404)
+    from connectors import tv_charts
+
+    source = (request.args.get("source") or "").strip().lower()
+    ref = (request.args.get("ref") or "").strip()
+    size = (request.args.get("size") or "w500").strip()
+    result = tv_charts.fetch_proxy_image(source, ref, size=size)
+    if result is None:
+        abort(404)
+    data, content_type = result
+    response = Response(data, mimetype=content_type)
+    response.cache_control.public = True
+    response.cache_control.max_age = 86400
+    return response
+
+
+@app.get("/shelves/genre")
+def genre_shelf():
+    rows = query_catalog(get_db())
+    return render_template("genres.html", cards=build_genre_cards(rows), page_title="类型", empty_message="暂无可用类型。", card_param="genre")
+
+
+@app.get("/shelves/decade")
+def decade_shelf():
+    rows = query_catalog(get_db())
+    return render_template("genres.html", cards=build_decade_cards(rows), page_title="发行年代", empty_message="暂无可用发行年代。", card_param="decade")
 
 
 @app.get("/catalog")
@@ -774,6 +938,10 @@ def title_detail(title_id: str):
         return_to=request.full_path,
         select_resume=request.args.get("resume") == "1",
     )
+    honors = tv_recommendations.get_title_awards(
+        title_id, raw["root"].get("tmdb_id")
+    )
+    media["honors"] = build_detail_honors(honors, series=media["media_type"] == "tv")
     return render_template("detail.html", media=media)
 
 
@@ -812,14 +980,6 @@ def _after_reroute(result):
         if has_scan_scope(app.config["DATABASE"]):
             start_scan(app.config["DATABASE"], refresh=True)
     return result
-
-
-@app.get("/manager/drives")
-def drives_page():
-    denied = _setup_guard()
-    if denied:
-        return denied
-    return redirect(url_for("media_sources"))
 
 
 @app.post("/manager/drives/save")
@@ -927,11 +1087,6 @@ def import_alist_drives():
 @app.get("/media")
 def media():
     """个性化：已入库作品的海报、评分与失效文件。"""
-    requested_tab = request.args.get("tab")
-    # 旧的 tab=associate / drives 链接进入“源数据”，来源筛选等参数原样带过去。
-    if requested_tab in ("associate", "drives"):
-        args = {key: value for key, value in request.args.items() if key != "tab"}
-        return redirect(url_for("media_sources", **args))
     title_type = request.args.get("type", "all")
     if title_type == "tv":
         title_type = "series"
@@ -1071,16 +1226,25 @@ def _discovery_payload():
 def update_discovery_roots():
     try:
         payload, path = _discovery_payload()
-        if payload.get("action") == "remove":
+        action = payload.get("action", "add")
+        automatic = payload.get("auto_import", False)
+        if not isinstance(automatic, bool):
+            raise ValueError("自动导入选项无效。")
+        if action == "remove":
             _local_store.remove_root(app.config["DATABASE"], path)
         elif path == "/":
             raise ValueError("请选择具体的目录。")
+        elif action == "mode" and "auto_import" in payload:
+            _local_store.set_root_mode(app.config["DATABASE"], path, automatic)
+        elif action == "add":
+            _local_store.add_root(app.config["DATABASE"], path, auto_import=automatic)
         else:
-            _local_store.add_root(app.config["DATABASE"], path)
+            raise ValueError("扫描目录操作无效。")
     except ValueError as error:
         return jsonify(error=str(error)), 400
     cancel_scan(app.config["DATABASE"])
-    return jsonify(roots=_local_store.list_roots(app.config["DATABASE"]))
+    modes = _local_store.root_modes(app.config["DATABASE"])
+    return jsonify(roots=list(modes), auto_import_roots=[path for path, enabled in modes.items() if enabled])
 
 
 @app.get("/manager/discovery/browse")
@@ -1120,6 +1284,16 @@ def recognize_discovery_record():
         return jsonify(error="TMDB 尚未配置。"), 503
     _local_store.save_recognition(app.config["DATABASE"], path,
                                       _recognition.signature(record, ai=_recognition.ai_used(result)), result)
+    if result.get("status") == "ready" and (app.config.get("ANDROID_APP") or
+            any(_local_store.root_modes(app.config["DATABASE"]).values())):
+        from services import import_jobs
+        try:
+            jobs = import_jobs.submit_ready(app.config["DATABASE"], only=path, image_root=app.config["IMAGE_ROOT"],
+                                             directory_policy=not app.config.get("ANDROID_APP"))
+        except (ValueError, OSError, RuntimeError, sqlite3.Error):
+            app.logger.exception("重新识别后自动入库失败")
+            jobs = []
+        result = {**result, "auto_submitted": bool(jobs)}
     return jsonify(result)
 
 
@@ -1138,7 +1312,11 @@ def import_title_metadata():
 @app.get("/manager/tasks")
 def background_tasks():
     from services.task_status import snapshot
-    response = jsonify(snapshot(app.config["DATABASE"]))
+    from services import ai_import_advisor
+
+    data = snapshot(app.config["DATABASE"])
+    data["pending_issues"] = ai_import_advisor.pending_issue_count(app.config["DATABASE"])
+    response = jsonify(data)
     response.set_etag(hashlib.sha256(response.get_data()).hexdigest())
     response.cache_control.private = True
     response.cache_control.no_cache = True
@@ -1157,6 +1335,79 @@ def background_task_detail():
     response.cache_control.private = True
     response.cache_control.no_cache = True
     return response.make_conditional(request)
+
+
+@app.get("/api/ai-import/overview")
+def ai_import_overview():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    from services import ai_import_advisor
+    return jsonify(ai_import_advisor.build_overview(app.config["DATABASE"]))
+
+
+@app.post("/api/ai-import/advise")
+def ai_import_advise():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    from services import ai_import_advisor
+    payload = request.get_json(silent=True) or {}
+    issue_id = str(payload.get("issue_id") or "").strip()
+    hint = str(payload.get("hint") or "").strip()
+    if not issue_id:
+        return jsonify(ok=False, error="缺少待处理项编号。"), 400
+    try:
+        card = ai_import_advisor.advise_issue(app.config["DATABASE"], issue_id, user_hint=hint)
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 400
+    return jsonify(ok=True, issue=card)
+
+
+@app.post("/api/ai-import/apply")
+def ai_import_apply():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    from services import ai_import_advisor
+    payload = request.get_json(silent=True) or {}
+    issue_id = str(payload.get("issue_id") or "").strip()
+    option_id = str(payload.get("option_id") or "").strip()
+    action = payload.get("action") if isinstance(payload.get("action"), dict) else None
+    if not issue_id and not action:
+        return jsonify(ok=False, error="请选择要执行的方案。"), 400
+    try:
+        result = ai_import_advisor.apply_option(
+            app.config["DATABASE"],
+            app.config["IMAGE_ROOT"],
+            issue_id=issue_id,
+            option_id=option_id,
+            action=action,
+        )
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 400
+    return jsonify(result)
+
+
+@app.post("/api/ai-import/chat")
+def ai_import_chat():
+    denied = _setup_guard()
+    if denied:
+        return denied
+    from services import ai_import_advisor
+    payload = request.get_json(silent=True) or {}
+    message = str(payload.get("message") or "").strip()
+    issue_id = str(payload.get("issue_id") or "").strip() or None
+    try:
+        result = ai_import_advisor.handle_chat(
+            app.config["DATABASE"],
+            app.config["IMAGE_ROOT"],
+            message,
+            issue_id=issue_id,
+        )
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 400
+    return jsonify(result)
 
 
 @app.route("/manager/association/jobs", methods=["GET", "POST"])

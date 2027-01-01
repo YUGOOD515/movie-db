@@ -17,6 +17,7 @@ from pathlib import Path
 
 import requests
 
+from connectors import cloud_http
 from services import cloud_account, paths
 
 logger = logging.getLogger(__name__)
@@ -137,7 +138,7 @@ def flush(*, timeout: float = 4.0) -> bool:
     if not payload:
         return False
     try:
-        resp = requests.post(
+        resp = cloud_http.post(
             f"{cloud_account.gateway_url()}/v1/telemetry/batch",
             json=payload,
             headers=cloud_account.device_headers(),
@@ -213,7 +214,7 @@ def upload_diagnostics(
     if not preview["log_text"] and not clean_note and not clean_samples:
         raise cloud_account.CloudError("请填写问题描述、勾选样本或附带日志后再提交。", code="empty_diagnostic", status=400)
     try:
-        response = requests.post(
+        response = cloud_http.post(
             f"{cloud_account.gateway_url()}/v1/diagnostics/upload",
             json={
                 "app_version": preview["app_version"],

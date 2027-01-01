@@ -18,12 +18,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal object MovieLayout {
     val wide = 600.dp
+    fun homePosterWidth(width: Dp) = if (width >= wide) 112.dp else width * .28f
     val inlineSearch = 740.dp
     val splitWidth = 760.dp
     val splitHeight = 410.dp

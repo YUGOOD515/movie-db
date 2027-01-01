@@ -15,7 +15,7 @@ from time import monotonic
 
 import requests
 
-from connectors import throttle
+from connectors import cloud_http, throttle
 from services import env_file, paths
 
 DEFAULT_API_ORIGIN = "https://api.themoviedb.org/3"
@@ -95,7 +95,19 @@ CAST_LIMIT = 24
 DOWNLOAD_ATTEMPTS = 3
 # append_to_response 官方上限为 20 项。
 APPEND_LIMIT = 20
-TITLE_ID_PATTERN = re.compile(r"tt[0-9]+")
+from models.identifiers import (
+    IMDB_ID_PATTERN,
+    is_imdb_id,
+    is_local_id,
+    parse_local_episode_id,
+    parse_tmdb_episode_id,
+    parse_tmdb_root_id,
+    tmdb_episode_id,
+    tmdb_movie_id,
+    tmdb_series_id,
+)
+
+TITLE_ID_PATTERN = IMDB_ID_PATTERN
 # 中文名按地区回退，与原 IMDb 别名的 CN → TW → HK 顺序一致。
 CHINESE_REGIONS = ("CN", "TW", "HK", "SG")
 # TMDB 分类 ID → 库内沿用的 IMDb 英文分类；TV Movie 等无对应项的分类不写入。
@@ -189,7 +201,7 @@ def clear_cache():
 
 
 def fetch_title_summary(media_type: str, tmdb_id: int) -> dict:
-    """搜索结果选中后取 IMDb ID、中文名和年份（一次详情请求）。"""
+    """搜索结果选中后取 IMDb ID（缺失时降级为 tmdb-* 兜底主键）、中文名和年份（一次详情请求）。"""
     def fetch():
         with _session() as session:
             return _get(session, f"/{media_type}/{tmdb_id}", {
@@ -197,8 +209,12 @@ def fetch_title_summary(media_type: str, tmdb_id: int) -> dict:
             })
     detail = _cached(("summary", media_type, tmdb_id), fetch)
     date = detail.get("release_date" if media_type == "movie" else "first_air_date")
+    raw_imdb = (detail.get("external_ids") or {}).get("imdb_id") or ""
+    has_imdb = is_imdb_id(raw_imdb)
+    title_id = raw_imdb if has_imdb else (tmdb_movie_id(tmdb_id) if media_type == "movie" else tmdb_series_id(tmdb_id))
     return {
-        "title_id": (detail.get("external_ids") or {}).get("imdb_id") or "",
+        "title_id": title_id,
+        "has_imdb_id": has_imdb,
         "title_type": "movie" if media_type == "movie" else "series",
         "display_title": detail.get("title" if media_type == "movie" else "name") or "",
         "start_year": _year(date),
@@ -206,6 +222,37 @@ def fetch_title_summary(media_type: str, tmdb_id: int) -> dict:
         "origin_country": detail.get("origin_country") or [item["iso_3166_1"] for item in detail.get("production_countries", []) if item.get("iso_3166_1")],
         "overview": (detail.get("overview") or "")[:1000],
     }
+
+
+def fetch_person(person_id: int) -> dict:
+    """取人物资料、合并作品与外部 ID。中文简介为空时回退英文简介。"""
+    params = {
+        "language": LANGUAGE,
+        "append_to_response": "combined_credits,external_ids",
+    }
+    with _session() as session:
+        try:
+            detail = _get(session, f"/person/{int(person_id)}", params)
+        except requests.HTTPError as error:
+            status = error.response.status_code if error.response is not None else 0
+            if status not in (400, 403, 404) and status < 500:
+                raise
+            fallback = _direct_fallback_get(f"/person/{int(person_id)}", params)
+            if fallback is None:
+                raise
+            fallback.raise_for_status()
+            detail = fallback.json()
+        if not str(detail.get("biography") or "").strip():
+            english_params = {"language": "en-US"}
+            try:
+                english = _get(session, f"/person/{int(person_id)}", english_params)
+            except requests.HTTPError:
+                fallback = _direct_fallback_get(f"/person/{int(person_id)}", english_params)
+                english = fallback.json() if fallback is not None and fallback.ok else {}
+            biography = str((english or {}).get("biography") or "").strip()
+            if biography:
+                detail = {**detail, "biography": biography}
+    return detail
 
 
 def download_textless_poster(media_type: str, tmdb_id: int, destination: Path) -> bool:
@@ -236,6 +283,16 @@ def chinese_search_poster(media_type: str, tmdb_id: int) -> str | None:
     return _cached(("search_poster", media_type, tmdb_id), fetch)
 
 
+def download_search_poster(media_type: str, tmdb_id: int, destination: Path) -> bool:
+    """候选作品还没有库内图片，缩略图复用正式入库的图片通道。"""
+    path = chinese_search_poster(media_type, tmdb_id)
+    if not path or not re.fullmatch(r"/?[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)", path):
+        return False
+    url = _download_url({"remote_path": f"{image_origin()}/w185/{path.lstrip('/')}"})
+    _fetch_image(_image_session(), url, destination, attempts=1, timeout=(4, 8))
+    return True
+
+
 def remember_media_identity(imdb_id: str, media_type: str, tmdb_id: int):
     """复用已确认的 IMDb → TMDB 映射，避免导入时重复 find。"""
     _remember(("find", imdb_id, LANGUAGE), (media_type, {"id": tmdb_id}))
@@ -250,13 +307,17 @@ def user_token() -> str:
     return env_file.read(paths.ENV_PATH).get("TMDB_TOKEN", "")
 
 
-def token_source() -> str:
-    """"user"：用户自己的密钥；"cloud"：云端加速通道；"builtin"：安装包内置；""：都没有。"""
-    if user_token():
+def resolve_token_source(token: str, cloud_available: bool) -> str:
+    """设置与首次引导共用。未提供自备密钥时优先云服务，其次使用内置密钥。"""
+    if token:
         return "user"
-    if using_cloud():
+    if cloud_available:
         return "cloud"
     return "builtin" if BUILTIN_TOKEN else ""
+
+
+def token_source() -> str:
+    return resolve_token_source(user_token(), using_cloud())
 
 
 def _token() -> str:
@@ -274,12 +335,13 @@ def auth(token: str) -> tuple[dict, dict]:
 
 
 def _session() -> requests.Session:
-    session = requests.Session()
     if using_cloud():
         from services import cloud_account
+        session = cloud_http.Session()
         session.headers.update({"accept": "application/json", **cloud_account.device_headers()})
         session._moviedb_cloud = True
         return session
+    session = requests.Session()
     headers, params = auth(_token())
     session.headers.update({"accept": "application/json", **headers})
     session.params.update(params)
@@ -290,7 +352,7 @@ def _session() -> requests.Session:
     return session
 
 
-def _direct_fallback_get(endpoint: str, params: dict) -> requests.Response | None:
+def _direct_fallback_get(endpoint: str, params: dict, *, timeout=API_TIMEOUT, attempts=None) -> requests.Response | None:
     """云端 TMDB 通道临时异常时，如本机存在用户/内置密钥则自动回退直连官方域名。"""
     token = user_token() or BUILTIN_TOKEN
     if not token:
@@ -298,11 +360,13 @@ def _direct_fallback_get(endpoint: str, params: dict) -> requests.Response | Non
     headers, auth_params = auth(token)
     headers["accept"] = "application/json"
     merged_params = {**auth_params, **params}
-    for origin in OFFICIAL_API_ORIGINS:
+    # 发生过切换时优先复用已连通的官方域名，避免每一页都重新等待主域名超时。
+    preferred = api_origin()
+    for origin in sorted(OFFICIAL_API_ORIGINS, key=lambda url: url != preferred):
         try:
             resp = throttle.call("tmdb", lambda o=origin: requests.get(
-                o + endpoint, headers=headers, params=merged_params, timeout=API_TIMEOUT
-            ))
+                o + endpoint, headers=headers, params=merged_params, timeout=timeout
+            ), attempts=attempts)
             if resp.status_code < 500:
                 use_origin(origin)
                 return resp
@@ -653,15 +717,32 @@ def build_episode(episode: dict, series: dict, episode_title_id: str) -> dict:
 
 
 def identify_title(imdb_id: str, session: requests.Session | None = None) -> dict:
-    """IMDb ID → 类型与根作品 ID；单集解析出父剧集 IMDb ID 和季集号。"""
+    """作品主键（IMDb / TMDB 兜底 / 本地兜底）→ 类型与根作品 ID；单集解析出父剧集 ID 和季集号。"""
+    clean = imdb_id.strip()
+    local_ep = parse_local_episode_id(clean)
+    if local_ep:
+        return {"title_type": "episode", "root_id": local_ep[0], "season_number": local_ep[1], "episode_number": local_ep[2]}
+    if is_local_id(clean):
+        return {"title_type": "series", "root_id": clean}
+    tmdb_root = parse_tmdb_root_id(clean)
+    if tmdb_root:
+        media_type, tmdb_id = tmdb_root
+        remember_media_identity(clean, media_type, tmdb_id)
+        return {"title_type": "movie" if media_type == "movie" else "series", "root_id": clean}
+    tmdb_ep = parse_tmdb_episode_id(clean)
+    if tmdb_ep:
+        show_id, season_number, episode_number = tmdb_ep
+        root_id = tmdb_series_id(show_id)
+        return {"title_type": "episode", "root_id": root_id, "season_number": season_number, "episode_number": episode_number}
+
     own_session = session is None
     session = session or _session()
     try:
-        media_type, found = find_media(session, imdb_id)
+        media_type, found = find_media(session, clean)
         if media_type == "movie":
-            return {"title_type": "movie", "root_id": imdb_id}
+            return {"title_type": "movie", "root_id": clean}
         if media_type == "tv":
-            return {"title_type": "series", "root_id": imdb_id}
+            return {"title_type": "series", "root_id": clean}
         show_id = int(found["show_id"])
         series = _cached(
             ("external_ids", "tv", show_id),
@@ -669,7 +750,7 @@ def identify_title(imdb_id: str, session: requests.Session | None = None) -> dic
         )
         root_id = series.get("imdb_id") or ""
         if not TITLE_ID_PATTERN.fullmatch(root_id):
-            raise ValueError(f"TMDB 中 {imdb_id} 的父剧集没有 IMDb ID。")
+            root_id = tmdb_series_id(show_id)
         remember_media_identity(root_id, "tv", show_id)
         return {
             "title_type": "episode",
@@ -690,7 +771,7 @@ def _series_episodes(
     known_episode_ids: dict[tuple[int, int], str],
     fallback_episode_ids: dict[tuple[int, int], str] | None = None,
 ) -> list[dict]:
-    """组装有 IMDb ID 的单集；库内已有的季集关系优先，冲突的 ID 跳过并告警。"""
+    """组装剧集单集：库内关系、TMDB 外链与 IMDb 本地索引优先；缺失 IMDb 映射的单集自动分配 tmdb-ep 兜底主键。"""
     episodes = {
         (episode.get("season_number"), episode.get("episode_number")): episode
         for season in seasons
@@ -712,6 +793,18 @@ def _series_episodes(
             continue
         ids[position] = imdb_id
         used.add(imdb_id)
+    # 仍缺 IMDb ID 的 TMDB 单集自动生成 tmdb-ep-<show>-s<S>e<E> 兜底主键。
+    for position in episodes:
+        if position in ids:
+            continue
+        season_num, ep_num = position
+        if season_num < 0 or ep_num < 1:
+            continue
+        synthetic = tmdb_episode_id(tmdb_id, season_num, ep_num)
+        if synthetic in used:
+            continue
+        ids[position] = synthetic
+        used.add(synthetic)
     return [build_episode(episode, series, ids[position]) for position, episode in episodes.items() if position in ids]
 
 
@@ -747,11 +840,14 @@ def build_media_metadata(
 
 
 def _build_media_metadata(session: requests.Session, imdb_id: str, known: dict, fallback=None) -> dict:
-    media_type, found = find_media(session, imdb_id)
-    if media_type == "episode":
-        raise ValueError(f"{imdb_id} 是单集，请使用父剧集的 IMDb ID。")
-
-    tmdb_id = int(found["id"])
+    tmdb_root = parse_tmdb_root_id(imdb_id)
+    if tmdb_root:
+        media_type, tmdb_id = tmdb_root
+    else:
+        media_type, found = find_media(session, imdb_id)
+        if media_type == "episode":
+            raise ValueError(f"{imdb_id} 是单集，请使用父剧集的编号。")
+        tmdb_id = int(found["id"])
     credits_key = "aggregate_credits" if media_type == "tv" else "credits"
     detail = fetch_detail(
         session,
@@ -834,6 +930,33 @@ def clear_image_cache():
             _image_directory = None
 
 
+def image_service(cloud: bool) -> str:
+    return "tmdb-cloud-image" if cloud else "tmdb-image"
+
+
+# 按秒汇总实际收到的图片内容，不计本地缓存复制、缩略图与派生文件。
+_transfer_lock = Lock()
+_transfer_bytes = {}
+
+
+def _received(size):
+    second = int(monotonic())
+    with _transfer_lock:
+        for key in list(_transfer_bytes):
+            if key < second - 5:
+                del _transfer_bytes[key]
+        _transfer_bytes[second] = _transfer_bytes.get(second, 0) + size
+
+
+def image_transfer():
+    now = monotonic()
+    with _transfer_lock:
+        recent = [(t, n) for t, n in _transfer_bytes.items() if t > now - 5]
+    rate = sum(n for _, n in recent) / max(1, now - min((t for t, _ in recent), default=now))
+    active = sum(throttle.limiter(name).active for name in ("tmdb-image", "tmdb-cloud-image"))
+    return {"bytes_per_second": int(rate), "active": active}
+
+
 def _fetch_image(
     session: requests.Session,
     image_url: str,
@@ -858,14 +981,16 @@ def _fetch_image(
                 with temporary_path.open("wb") as image_file:
                     for chunk in response.iter_content(chunk_size=64 * 1024):
                         if chunk:
+                            _received(len(chunk))
                             image_file.write(chunk)
             # 仅向自有云端图片网关发送设备令牌，绝不把任何密钥发给第三方图片 CDN。
             img_headers: dict[str, str | None] = {"Authorization": None}
-            if using_cloud() and image_url.startswith(cloud_image_origin() + "/"):
+            cloud = using_cloud() and image_url.startswith(cloud_image_origin() + "/")
+            if cloud:
                 from services import cloud_account
                 img_headers = cloud_account.device_headers()
             throttle.call(
-                "tmdb-image",
+                image_service(cloud),
                 lambda: session.get(
                     image_url, timeout=timeout, stream=True,
                     headers=img_headers, params={"api_key": None},
@@ -914,7 +1039,7 @@ def fetch_remote_artwork(media_type: str, tmdb_id: int) -> dict:
     try:
         response = throttle.call(
             "tmdb",
-            lambda: requests.get(url, headers=cloud_account.device_headers(), timeout=API_TIMEOUT),
+            lambda: cloud_http.get(url, headers=cloud_account.device_headers(), timeout=API_TIMEOUT),
         )
     except requests.RequestException as error:
         raise cloud_account.CloudError("无法连接云端图库，请稍后重试。", code="network_error", status=502) from error
@@ -940,7 +1065,9 @@ def fetch_remote_artwork_thumb(size: str, file_path: str) -> tuple[bytes, str] |
         return None
     url = f"{cloud_image_origin()}/{size}/{clean}"
     try:
-        response = requests.get(url, headers=cloud_account.device_headers(), timeout=(6, 15))
+        response = throttle.call(image_service(True), lambda: cloud_http.get(
+            url, headers=cloud_account.device_headers(), timeout=(6, 15),
+        ))
     except requests.RequestException:
         return None
     kind = response.headers.get("Content-Type", "")

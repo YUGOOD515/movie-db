@@ -22,6 +22,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="moviedb" android:host="cloud-auth" />
             </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="cloud.yu2yu2.dpdns.org" android:path="/android/return" />
+            </intent-filter>
         </activity>
         <activity android:name=".PlayerActivity" android:exported="false"
             android:supportsPictureInPicture="true"

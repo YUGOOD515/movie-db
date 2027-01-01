@@ -181,31 +181,23 @@ internal fun GlobalSearchOverlay(
                                 ) {
                                     if (query.isBlank()) {
                                         item("shortcuts") {
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                listOf(
-                                                    Triple("/catalog", "分类浏览", "/catalog"),
-                                                    Triple("/recent", "最近添加", "/recent")
-                                                ).forEach { (route, label, icon) ->
-                                                    Row(
-                                                        Modifier
-                                                            .weight(1f)
-                                                            .clip(MaterialTheme.shapes.small)
-                                                            .background(ink.copy(if (light) .065f else .08f))
-                                                            .clickable {
-                                                                keyboard?.hide()
-                                                                close()
-                                                                open(route)
-                                                            }
-                                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        Glyph(icon, ink, Modifier.size(17.dp))
-                                                        Text(label, style = MaterialTheme.typography.labelMedium)
-                                                        Spacer(Modifier.weight(1f))
-                                                        Glyph("next", ink.copy(.5f), Modifier.size(14.dp))
+                                            Row(
+                                                Modifier.fillMaxWidth()
+                                                    .clip(MaterialTheme.shapes.small)
+                                                    .background(ink.copy(if (light) .065f else .08f))
+                                                    .clickable {
+                                                        keyboard?.hide()
+                                                        close()
+                                                        open("/catalog")
                                                     }
-                                                }
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Glyph("/catalog", ink, Modifier.size(17.dp))
+                                                Text("分类浏览", style = MaterialTheme.typography.labelMedium)
+                                                Spacer(Modifier.weight(1f))
+                                                Glyph("next", ink.copy(.5f), Modifier.size(14.dp))
                                             }
                                             if (shown.isNotEmpty()) {
                                                 Text(

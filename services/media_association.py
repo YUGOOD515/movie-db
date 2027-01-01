@@ -8,6 +8,7 @@ from connectors import events
 from connectors import tmdb
 from connectors.drives.base import same_instant
 from models.database import connect_database
+from models.identifiers import is_local_id, is_valid_title_id
 from queries.association import get_associated_paths
 from services import media_source
 from services.media_discovery import canonical_path, scan_status
@@ -15,13 +16,13 @@ from services.media_import import MAX_BATCH_ITEMS, import_media_batch, load_titl
 from viewmodels.title_search import build_selection_viewmodel
 
 
-def title_metadata(library_database, title_id):
-    if not isinstance(title_id, str) or not re.fullmatch(r"tt[0-9]+", title_id):
-        raise ValueError("IMDb ID 无效。")
-    if tmdb.identify_title(title_id)["title_type"] == "episode":
-        raise ValueError("请填写电影或剧集的 IMDb ID，不要填写单集 ID。")
+def title_metadata(library_database, title_id, *, custom_title=None):
+    if not is_valid_title_id(title_id):
+        raise ValueError("作品编号无效。")
+    if not is_local_id(title_id) and tmdb.identify_title(title_id)["title_type"] == "episode":
+        raise ValueError("请填写电影或剧集的编号，不要填写单集编号。")
     with closing(connect_database(library_database)) as db:
-        catalog = load_title_catalog(db, title_id)
+        catalog = load_title_catalog(db, title_id, custom_title=custom_title)
     title, episodes = catalog["root"], catalog["episodes"]
     return {**build_selection_viewmodel(title), "catalog_positions": catalog["metadata"].get("episode_catalog", []), "episodes": [
         {"title_id": episode["title_id"], "name": episode["display_title"],
@@ -43,7 +44,8 @@ def check_association(library_database, payload, *, allow_existing=False):
     items = payload.get("items")
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_BATCH_ITEMS:
         raise ValueError(f"请选择 1–{MAX_BATCH_ITEMS} 个视频。")
-    title = title_metadata(library_database, payload.get("title_id"))
+    custom_title = payload.get("custom_title") if isinstance(payload.get("custom_title"), dict) else None
+    title = title_metadata(library_database, payload.get("title_id"), custom_title=custom_title)
     discovered = {item["path"] for record in scan_status(library_database, prune=False)["records"] for item in record["files"]}
     with closing(connect_database(library_database)) as db:
         associated = get_associated_paths(db)
@@ -103,7 +105,7 @@ def _learn_alias(library_database, source_name, title):
 
 def complete_association(*, library_database, image_root, payload, on_progress=None,
                          probe_cache=None, on_probe=None, defer_enrichment=False,
-                         commit_guard=None, allow_existing=False, expected_files=None):
+                         commit_guard=None, allow_existing=False, expected_files=None, background=None):
     """校验作品后逐文件关联；单个文件失败不阻止其他文件写入。"""
     report = on_progress or (lambda *_: None)
     with events.activity("metadata", "check", "核对资料"):
@@ -131,10 +133,13 @@ def complete_association(*, library_database, image_root, payload, on_progress=N
                 raise ValueError("源文件已修改，请重新扫描后确认。")
         return link
 
+    custom_title = payload.get("custom_title") if isinstance(payload.get("custom_title"), dict) else None
+    custom_titles = {checked["title"]["title_id"]: custom_title} if custom_title else None
     result = import_media_batch(library_database=library_database, image_root=image_root, items=items,
                                 on_progress=on_progress, link_resolver=resolve,
                                 probe_cache=probe_cache, on_probe=on_probe,
-                                defer_enrichment=defer_enrichment, commit_guard=commit_guard, allow_partial=True)
+                                defer_enrichment=defer_enrichment, commit_guard=commit_guard, allow_partial=True,
+                                background=background, custom_titles=custom_titles)
     for success in result["successes"]:
         checked["rows"][success["index"] - 1]["written"] = True
     for failure in result["failures"]:

@@ -1,4 +1,4 @@
-{# 桌面左上角后台任务圆钮与展开面板。 #}
+{# 桌面左上角后台任务与 AI 导入助手圆钮及展开面板。 #}
 <div class="task-center" data-task-center hidden
      data-status-url="{{ url_for('background_tasks') }}"
      data-detail-url="{{ url_for('background_task_detail') }}"
@@ -6,13 +6,43 @@
      data-jobs-url="{{ url_for('association_jobs') }}"
      data-scan-url="{{ url_for('discover_import_media') }}"
      data-rating-url="{{ url_for('refresh_manager_ratings') }}"
+     data-poster-url="{{ url_for('import_title_poster') }}"
+     data-ai-overview-url="{{ url_for('ai_import_overview') }}"
+     data-ai-advise-url="{{ url_for('ai_import_advise') }}"
+     data-ai-apply-url="{{ url_for('ai_import_apply') }}"
+     data-ai-chat-url="{{ url_for('ai_import_chat') }}"
      data-image-base="{{ url_for('static', filename='') }}">
-    <button type="button" class="task-orb" data-task-orb aria-expanded="false" aria-controls="task-island-list" hidden>
+    <button type="button" class="task-orb" data-task-orb aria-expanded="false" aria-controls="task-island-panel" hidden>
         <span class="orb-more" data-orb-more aria-hidden="true"></span>
         <span class="orb-stack" data-orb-stack aria-hidden="true"></span>
+        <span class="orb-badge" data-orb-badge aria-hidden="true" hidden></span>
         <span class="orb-alert" aria-hidden="true"></span>
         <span class="orb-live" aria-hidden="true"><span class="island-title" data-orb-title></span><span class="island-caption" data-orb-caption></span></span>
         <span class="island-ring" data-orb-ring aria-hidden="true"></span>
     </button>
-    <ul class="island-list" id="task-island-list" data-task-list aria-label="后台任务" hidden></ul>
+    <div class="island-panel" id="task-island-panel" data-task-panel hidden>
+        <section class="ai-import-card" data-ai-section aria-label="AI 导入助手" hidden>
+            <header class="ai-import-head">
+                <div class="ai-import-title-wrap min-w-0">
+                    <h2 class="ai-import-title">AI 导入</h2>
+                    <span class="ai-import-subtitle" data-ai-subtitle></span>
+                </div>
+                <div class="ai-import-head-actions">
+                    <button type="button" class="btn btn-sm media-primary-action is-compact" data-ai-quick-scan>更新网盘</button>
+                </div>
+            </header>
+            <div class="ai-import-reply" data-ai-reply role="status" aria-live="polite" hidden></div>
+            <div class="ai-import-body" data-ai-body>
+                <ul class="island-list" id="task-island-list" data-task-list aria-label="后台任务" hidden></ul>
+                <div class="ai-issues-list" data-ai-issues></div>
+                <div class="ai-import-empty" data-ai-empty hidden></div>
+            </div>
+            <form class="ai-chat-form" data-ai-chat-form autocomplete="off">
+                <div class="ai-chat-pill">
+                    <input type="text" class="ai-chat-input" data-ai-chat-input maxlength="600" placeholder="让 AI 更新网盘、检查漏集…" aria-label="给 AI 导入助手发消息">
+                    <button type="submit" class="btn btn-sm media-primary-action is-compact ai-chat-send" data-ai-chat-send aria-label="发送"></button>
+                </div>
+            </form>
+        </section>
+    </div>
 </div>

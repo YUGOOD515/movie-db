@@ -58,21 +58,57 @@ def status(database, ids=None):
     return {"jobs": [_public(row) for row in rows]}
 
 
-def _claim(database, owner_prefix):
+def reserved_paths(database):
+    with closing(_connect(database)) as db:
+        return {row["path"] for row in db.execute(
+            "SELECT path FROM import_reservation WHERE library_path = ?", (str(Path(database).resolve()),))}
+
+
+def previously_submitted(database, versions):
+    """不要因重新扫描而恢复已取消、失败或手动解除关联的同一版本。"""
+    library = str(Path(database).resolve())
+    blocked = reserved_paths(database)
+    with closing(_connect(database)) as db:
+        for row in db.execute("SELECT payload FROM import_job WHERE library_path = ?", (library,)):
+            for path, version in json.loads(row["payload"]).get("versions", {}).items():
+                if path in versions and versions[path] == version:
+                    blocked.add(path)
+    return blocked
+
+
+def claim_ready(database, owner_prefix, slots):
+    """同一轮的各阶段共用一次写事务，领取后再启动线程。"""
     now, library = time.time(), str(Path(database).resolve())
+    claimed = []
     with closing(_connect(database)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("UPDATE import_job SET state = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' END, owner = '', lease_until = 0 WHERE library_path = ? AND state = 'running' AND lease_until < ?", (library, now))
-        db.execute("DELETE FROM import_reservation WHERE job_id IN (SELECT job_id FROM import_job WHERE state IN ('failed', 'cancelled', 'complete'))")
-        row = db.execute("""SELECT job.* FROM import_job AS job
-            WHERE job.library_path = ? AND job.state = 'queued' AND job.next_at <= ?
-              AND NOT EXISTS (SELECT 1 FROM import_job AS active WHERE active.library_path = job.library_path
-                              AND active.title_id = job.title_id AND active.state = 'running')
-            ORDER BY job.created_at, job.job_id LIMIT 1""", (library, now)).fetchone()
-        if row:
-            owner = f"{owner_prefix}:{uuid.uuid4().hex}"
-            db.execute("UPDATE import_job SET state = 'running', owner = ?, lease_until = ?, attempts = attempts + 1, updated_at = ? WHERE job_id = ?", (owner, now + 120, now, row["job_id"]))
-            return {**dict(row), "owner": owner, "attempts": row["attempts"] + 1}
+        expired = db.execute("UPDATE import_job SET state = CASE WHEN attempts >= 3 THEN 'failed' ELSE 'queued' END, owner = '', lease_until = 0 WHERE library_path = ? AND state = 'running' AND lease_until < ?", (library, now))
+        if expired.rowcount:
+            db.execute("DELETE FROM import_reservation WHERE job_id IN (SELECT job_id FROM import_job WHERE state IN ('failed', 'cancelled', 'complete'))")
+        for lane, free in slots.items():
+            for _ in range(free):
+                row = db.execute("""
+                    SELECT job.*
+                      FROM import_job AS job
+                     WHERE job.library_path = ? AND job.state = 'queued' AND job.next_at <= ?
+                       AND (? IS NULL OR COALESCE(json_extract(job.result, '$.background'), 'core') = ?)
+                       AND NOT EXISTS (
+                            SELECT 1 FROM import_job AS active
+                             WHERE active.library_path = job.library_path
+                               AND active.title_id = job.title_id AND active.state = 'running'
+                       )
+                     ORDER BY job.created_at, job.job_id LIMIT 1
+                """, (library, now, lane, lane)).fetchone()
+                if not row:
+                    break
+                owner = f"{owner_prefix}:{uuid.uuid4().hex}"
+                db.execute("""
+                    UPDATE import_job
+                       SET state = 'running', owner = ?, lease_until = ?, attempts = attempts + 1, updated_at = ?
+                     WHERE job_id = ?
+                """, (owner, now + 120, now, row["job_id"]))
+                claimed.append((lane, {**dict(row), "owner": owner, "attempts": row["attempts"] + 1}))
+    return claimed
 
 
 def _progress(database, job_id, owner, phase, done, total):
@@ -121,8 +157,15 @@ def enqueue(database, image_root, groups, scan):
              for title in [(record.get("recognition") or {}).get("title")]}
     with closing(_connect(database)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        snapshot = {key: scan[key] for key in ("roots", "root", "records", "ignored", "warnings")}
-        db.execute("INSERT OR REPLACE INTO scan_snapshot (id, payload, finished_at) VALUES (1, ?, ?)", (json.dumps(snapshot, ensure_ascii=False), now))
+        if scan.get("incremental"):
+            # 与任务原子提交。完整快照收尾时一次写入，避免每来一部重写整库。
+            db.executemany("INSERT OR REPLACE INTO scan_delta (record_path, payload) VALUES (?, ?)",
+                           [(record["path"], json.dumps({k: v for k, v in record.items() if k != "recognition"},
+                                                        ensure_ascii=False)) for record in scan["records"]])
+        else:
+            snapshot = {key: scan[key] for key in ("roots", "root", "records", "ignored", "warnings")}
+            db.execute("INSERT OR REPLACE INTO scan_snapshot (id, payload, finished_at) VALUES (1, ?, ?)", (json.dumps(snapshot, ensure_ascii=False), now))
+            db.execute("DELETE FROM scan_delta")
         for title_id, group in groups.items():
             # Multiple versions of an episode belong to different atomic chunks.
             chunks = []
@@ -139,10 +182,13 @@ def enqueue(database, image_root, groups, scan):
                 payload = {"title_id": title_id, "items": sorted(chunk, key=lambda item: item["path"]),
                            "sources": sorted(set(group["sources"])),
                            "versions": {item["path"]: group["versions"][item["path"]] for item in chunk}}
+                if isinstance(group.get("custom_title"), dict):
+                    payload["custom_title"] = group["custom_title"]
                 key = hashlib.sha256(json.dumps([library, image_root, payload], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
                 # Presentation metadata is excluded from the idempotency key.
-                payload["name"] = names.get(title_id)
-                payload["batch"] = str(now)
+                custom_name = (group.get("custom_title") or {}).get("display_title") or (group.get("custom_title") or {}).get("name")
+                payload["name"] = custom_name or names.get(title_id)
+                payload["batch"] = scan.get("batch") or str(now)
                 existing = db.execute("SELECT * FROM import_job WHERE request_key = ?", (key,)).fetchone()
                 if existing:
                     ids.append(existing["job_id"])
@@ -225,6 +271,19 @@ def owns(database, job_id, owner):
         return db.execute("SELECT 1 FROM import_job WHERE job_id = ? AND owner = ? AND state = 'running'", (job_id, owner)).fetchone() is not None
 
 
+def handoff(database, row, result, phase, progress):
+    """保留任务 ID、文件预留及探测检查点，下一阶段有独立的重试预算。"""
+    with closing(_connect(database)) as db, db:
+        db.execute("""
+            UPDATE import_job
+               SET state = 'queued', owner = '', lease_until = 0, next_at = 0,
+                   attempts = 0, result = ?, progress = ?, updated_at = ?
+             WHERE job_id = ? AND owner = ? AND state = 'running'
+        """, (json.dumps({**result, "background": phase}, ensure_ascii=False),
+              json.dumps({**progress, "active": [], "waits": {}}, ensure_ascii=False),
+              time.time(), row["job_id"], row["owner"]))
+
+
 def finish(database, row, state, result, error, retry):
     with closing(_connect(database)) as db, db:
         changed = db.execute("UPDATE import_job SET state = ?, result = ?, error = ?, next_at = ?, owner = '', lease_until = 0, updated_at = ? WHERE job_id = ? AND owner = ? AND state = 'running'",
@@ -250,18 +309,13 @@ def settle_superseded(database, title_id):
     return settled
 
 
-def running_phases(database, owner):
-    with closing(_connect(database)) as db:
-        return {row["job_id"]: json.loads(row["progress"]) for row in db.execute(
-            "SELECT job_id, progress FROM import_job WHERE library_path = ? AND owner LIKE ? AND state = 'running'",
-            (str(Path(database).resolve()), owner + ":%"))}
-
-
 def heartbeat_and_next(database, owner, active):
     with closing(_connect(database)) as db, db:
         if active:
-            db.execute("UPDATE import_job SET lease_until = ? WHERE library_path = ? AND owner LIKE ? AND state = 'running'",
-                       (time.time() + 120, str(Path(database).resolve()), owner + ":%"))
+            now = time.time()
+            db.execute("""UPDATE import_job SET lease_until = ?
+                           WHERE library_path = ? AND owner LIKE ? AND state = 'running' AND lease_until <= ?""",
+                       (now + 120, str(Path(database).resolve()), owner + ":%", now + 90))
         return db.execute("SELECT MIN(CASE WHEN state = 'running' THEN lease_until ELSE next_at END) FROM import_job WHERE library_path = ? AND state IN ('queued', 'running')", (str(Path(database).resolve()),)).fetchone()[0]
 
 
@@ -276,8 +330,13 @@ def requeue_interrupted(database):
         """, (str(Path(database).resolve()),)).rowcount
 
 
-def pending(database):
+def pending(database, *, core_only=False):
     if not store.store_path(database).is_file():
         return False
     with closing(_connect(database)) as db:
-        return db.execute("SELECT 1 FROM import_job WHERE library_path = ? AND state IN ('queued', 'running') LIMIT 1", (str(Path(database).resolve()),)).fetchone() is not None
+        return db.execute("""
+            SELECT 1 FROM import_job
+             WHERE library_path = ? AND state IN ('queued', 'running')
+               AND (? = 0 OR json_extract(result, '$.background') IS NULL)
+             LIMIT 1
+        """, (str(Path(database).resolve()), core_only)).fetchone() is not None

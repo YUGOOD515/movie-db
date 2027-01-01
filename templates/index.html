@@ -5,9 +5,7 @@
 
 {% block title %} - 主页{% endblock %}
 
-{% block html_attrs %}{% set hero_tone = page.featured[0].backdrop|image_tone if page.featured else none %}{% if hero_tone %} data-ambient style="--ambient-tone: {{ hero_tone.color }}"{% endif %}{% endblock %}
-
-{% block main_class %}{% if page.featured %}home-main pb-5{% else %}pt-5 mt-3 pb-5{% endif %}{% endblock %}
+{% block main_class %}home-grid {% if page.featured %}home-main pb-5{% else %}pt-5 mt-3 pb-5{% endif %}{% endblock %}
 
 {% macro section_header(title, href=none, heading_id=none, label='查看全部', rail=false) %}
     <header class="container-xl d-flex align-items-end justify-content-between gap-3 mb-3">
@@ -21,7 +19,7 @@
 
 {% macro media_rail(items, span, label, kind) %}
     <div class="overflow-x-auto media-rail media-rail--span-{{ span }}" tabindex="0" aria-label="{{ label }}列表">
-        <div class="container-xl d-flex gap-3 gap-lg-4 flex-nowrap media-rail-track">
+        <div class="d-flex gap-3 gap-lg-4 flex-nowrap media-rail-track">
             {% for item in items %}
                 <div class="media-rail-item">
                     {% if kind == 'backdrop' %}
@@ -29,7 +27,9 @@
                     {% elif kind == 'poster' %}
                         {{ poster_card(item) }}
                     {% elif kind == 'genre' %}
-                        {{ genre_card(item) }}
+                        {{ genre_card(item, 'genre') }}
+                    {% elif kind == 'decade' %}
+                        {{ genre_card(item, 'decade') }}
                     {% elif kind == 'collection' %}
                         {{ collection_card(item) }}
                     {% endif %}
@@ -45,18 +45,21 @@
 
 {% macro featured_hero(items) %}
     <section class="home-hero" aria-roledescription="carousel" aria-label="精选影片" data-home-hero>
+        {# 所有主图共用外层 .home-hero-stage 裁一次底部渐隐遮罩，各层图片保持不透明叠加，切换时底部绝不会透出上一张残留。 #}
+        <div class="home-hero-stage" data-hero-stage>
+            {% for item in items %}
+                <div class="home-hero-media{% if loop.first %} is-selected{% endif %}" data-hero-media="{{ loop.index0 }}"{{ tone_attrs(item.backdrop) }}{% if item.backdrop %} data-transition-src="{{ item.backdrop }}"{% endif %}>
+                    <img class="home-hero-backdrop media-cover" {% if loop.first %}src{% else %}data-hero-url{% endif %}="{{ url_for('static', filename=item.backdrop) }}" alt="" width="1920" height="1080" {% if loop.first %}fetchpriority="high" data-media-image{% else %}decoding="async"{% endif %}>
+                </div>
+            {% endfor %}
+            <span class="home-hero-scrim" aria-hidden="true"></span>
+        </div>
         <div class="home-hero-viewport" data-hero-viewport>
             <div class="home-hero-track">
                 {% for item in items %}
-                    {% set tone = item.backdrop|image_tone %}
-                    <article class="home-hero-slide{% if loop.first %} is-selected{% endif %}" aria-roledescription="slide" aria-label="{{ loop.index }} / {{ loop.length }}：{{ item.title }}"{% if tone %} data-tone="{{ tone.color }}"{% endif %}>
-                        <div class="home-hero-media"{{ tone_attrs(item.backdrop) }}{% if item.backdrop %} data-transition-src="{{ item.backdrop }}"{% endif %}>
-                            <img class="home-hero-backdrop media-cover" src="{{ url_for('static', filename=item.backdrop) }}" alt="" width="1920" height="1080"{% if loop.first %} fetchpriority="high"{% else %} loading="lazy"{% endif %} data-media-image>
-                            <span class="home-hero-scrim" aria-hidden="true"></span>
-                        </div>
+                    <article class="home-hero-slide{% if loop.first %} is-selected{% endif %}" aria-roledescription="slide" aria-label="{{ loop.index }} / {{ loop.length }}：{{ item.title }}"{% if not loop.first %} inert{% endif %}>
                         <div class="home-hero-content container-xl">
                             <div class="home-hero-copy" data-hero-copy>
-                                <p class="home-hero-eyebrow small text-uppercase fw-semibold mb-3">最新入库 · {{ item.type_label }}</p>
                                 {% if item.logo %}
                                     <img class="home-hero-logo mb-3" src="{{ url_for('static', filename=item.logo|card_image) }}" alt="{{ item.title }}" width="320" height="120" data-media-logo data-transition-logo>
                                     <h2 class="home-hero-title display-5 fw-bold lh-1 mb-3 visually-hidden" data-logo-fallback>{{ item.title }}</h2>
@@ -85,25 +88,30 @@
                 {% endfor %}
             </div>
         </div>
-        {% if items|length > 1 %}
-            <div class="home-hero-controls container-xl d-flex align-items-center gap-3">
+        <div class="home-hero-controls container-xl d-flex align-items-center gap-3">
+            {% if items|length > 1 %}
                 <div class="home-hero-dots d-flex align-items-center gap-2" role="tablist" aria-label="选择精选影片">
                     {% for item in items %}
                         <button class="home-hero-dot{% if loop.first %} is-selected{% endif %}" type="button" role="tab" aria-label="{{ item.title }}" aria-selected="{{ 'true' if loop.first else 'false' }}" data-hero-dot="{{ loop.index0 }}"><span></span></button>
                     {% endfor %}
                 </div>
-                <div class="ms-auto d-none d-md-flex gap-2">
-                    <button class="icon-btn home-hero-arrow" type="button" aria-label="上一部" data-hero-prev>{{ ui_icon('chevron-left', '') }}</button>
-                    <button class="icon-btn home-hero-arrow" type="button" aria-label="下一部" data-hero-next>{{ ui_icon('chevron-right', '') }}</button>
-                </div>
+            {% endif %}
+            <div class="ms-auto d-flex align-items-center gap-2">
+                <button class="icon-btn home-hero-arrow home-hero-showcase-btn" type="button" aria-label="沉浸式海报墙" title="沉浸式海报墙" data-showcase-open>{{ ui_icon('maximize-2', '') }}</button>
+                {% if items|length > 1 %}
+                    <div class="d-none d-md-flex gap-2">
+                        <button class="icon-btn home-hero-arrow" type="button" aria-label="上一部" data-hero-prev>{{ ui_icon('chevron-left', '') }}</button>
+                        <button class="icon-btn home-hero-arrow" type="button" aria-label="下一部" data-hero-next>{{ ui_icon('chevron-right', '') }}</button>
+                    </div>
+                {% endif %}
             </div>
-        {% endif %}
+        </div>
     </section>
 {% endmacro %}
 {% block main %}
     {% if page.empty_library %}
-    <section class="library-section library-section--first" aria-label="开始使用">
-        <div class="container-xl">{{ empty_card('媒体库还是空的', icon='clapperboard', hint='添加网盘并选择存放影视文件的目录，扫描后确认关联，影片就会出现在这里。', href=url_for('media_sources'), label='去添加网盘和关联', primary=true) }}</div>
+    <section class="library-section library-section--first" aria-label="开始使用" data-empty-library>
+        <div class="container-xl">{{ empty_card('媒体库还是空的', icon='clapperboard', hint='自动导入的作品会陆续出现在这里。可前往“设置 → 片源与网盘”添加目录或核对扫描结果。', href=url_for('settings_page') ~ '#sources', label='前往片源与网盘', primary=true) }}</div>
     </section>
     {% else %}
     {% if page.featured %}{{ featured_hero(page.featured) }}{% endif %}
@@ -126,7 +134,7 @@
     </section>
 
     <section class="library-section mb-5" aria-labelledby="recent-added-heading">
-        {{ section_header('最近添加', url_for('recent_added_library'), heading_id='recent-added-heading', rail=page.recent_added) }}
+        {{ section_header('最近添加', heading_id='recent-added-heading', rail=page.recent_added) }}
         {% if page.recent_added %}
             {{ media_rail(page.recent_added, 2, '最近添加', 'poster') }}
         {% else %}
@@ -134,41 +142,53 @@
         {% endif %}
     </section>
 
-    {% for heading, genres, media_type in [('电影类别', page.movie_genres, 'movie'), ('剧集类别', page.series_genres, 'series')] %}
-        <section class="library-section mb-5" aria-label="{{ heading }}">
-            {{ section_header(heading, url_for('catalog', type=media_type), rail=genres) }}
-            {% if genres %}
-                {{ media_rail(genres, 6, heading, 'genre') }}
-            {% else %}
-                {{ empty_state('当前没有可用类别。') }}
-            {% endif %}
+    {% if page.genres %}
+        <section class="library-section mb-5" aria-labelledby="genres-heading">
+            {{ section_header('类型', url_for('genre_shelf'), heading_id='genres-heading', label='全部 · ' ~ page.genres|length, rail=page.genres) }}
+            {{ media_rail(page.genres, 3, '类型', 'genre') }}
         </section>
-    {% endfor %}
+    {% endif %}
 
-    <section class="library-section mb-5" aria-labelledby="unwatched-heading">
-        {{ section_header('未观看', url_for('unwatched_library'), heading_id='unwatched-heading', rail=page.unwatched) }}
+    {% if page.decades %}
+        <section class="library-section mb-5" aria-labelledby="decades-heading">
+            {{ section_header('发行年代', url_for('decade_shelf'), heading_id='decades-heading', label='全部 · ' ~ page.decades|length, rail=page.decades) }}
+            {{ media_rail(page.decades, 3, '发行年代', 'decade') }}
+        </section>
+    {% endif %}
+
+    <section class="library-section" aria-labelledby="unwatched-heading">
+        {{ section_header('未观看', heading_id='unwatched-heading', rail=page.unwatched) }}
         {% if page.unwatched %}
             {{ media_rail(page.unwatched, 2, '未观看', 'poster') }}
         {% else %}
             {{ empty_state('目前没有未观看的媒体。') }}
         {% endif %}
     </section>
+    {% endif %}
+{% endblock %}
 
-    <section class="library-section" aria-labelledby="top-heading">
-        {{ section_header('最受好评的电影', url_for('top_rated_library'), heading_id='top-heading', rail=page.top_movies) }}
-        {% if page.top_movies %}
-            {{ media_rail(page.top_movies, 2, '最受好评的电影', 'poster') }}
-        {% else %}
-            {{ empty_state('目前没有满足条件的电影。') }}
-        {% endif %}
-    </section>
+{% block modals %}
+    {% if page.featured and not page.empty_library %}
+        <div class="cinema-showcase" data-cinema-showcase data-api-url="{{ url_for('api_showcase') }}" role="dialog" aria-modal="true" aria-label="沉浸式海报墙" hidden>
+            <div class="cinema-showcase-stage" data-showcase-stage aria-hidden="true">
+                <div class="cinema-showcase-layer" data-showcase-layer="0"><img class="cinema-showcase-img" alt="" decoding="async"></div>
+                <div class="cinema-showcase-layer" data-showcase-layer="1"><img class="cinema-showcase-img" alt="" decoding="async"></div>
+            </div>
+            <div class="cinema-showcase-vignette" aria-hidden="true"></div>
+            <div class="cinema-showcase-meta" data-showcase-meta aria-live="polite"></div>
+            <button class="cinema-showcase-exit" type="button" data-showcase-exit aria-label="退出沉浸式海报墙">
+                {{ ui_icon('x', '') }}
+                <span>退出</span>
+            </button>
+        </div>
     {% endif %}
 {% endblock %}
 
 {% block scripts %}
+    {% if page.featured %}<script src="{{ url_for('static', filename='hero-ambient.js') }}" defer></script>{% endif %}
     {% if page.featured|length > 1 %}
         <script src="{{ url_for('static', filename='vendor/embla-carousel.umd.js') }}" defer></script>
         <script src="{{ url_for('static', filename='vendor/embla-carousel-fade.umd.js') }}" defer></script>
-        <script src="{{ url_for('static', filename='home.js') }}" defer></script>
     {% endif %}
+    <script src="{{ url_for('static', filename='home.js') }}" defer></script>
 {% endblock %}

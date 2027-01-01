@@ -7,7 +7,7 @@
 
 {% block title %} - {{ media.name }}{% endblock %}
 
-{% block html_attrs %}{% set hero_tone = media.hero_image|image_tone %}{% if hero_tone %} data-ambient style="--ambient-tone: {{ hero_tone.color }}"{% endif %}{% if media.hero_image %} data-hero-src="{{ media.hero_image }}"{% endif %}{% endblock %}
+{% block html_attrs %}{% if media.hero_image %} data-hero-src="{{ media.hero_image }}"{% endif %}{% endblock %}
 
 {% block main_class %}detail-main p-0{% endblock %}
 
@@ -17,7 +17,7 @@
             <div class="detail-hero-media">
                 <div class="detail-backdrop-stage" data-backdrop-stage>
                     {% if media.hero_image %}
-                        <img class="detail-backdrop detail-backdrop--active" src="{{ url_for('static', filename=media.hero_image) }}" alt="" width="1920" height="1080" data-media-image data-detail-backdrop>
+                        <img class="detail-backdrop detail-backdrop--active" src="{{ url_for('static', filename=media.hero_image) }}" alt="" width="1920" height="1080" fetchpriority="high" data-media-image data-detail-backdrop>
                     {% endif %}
                 </div>
                 <span class="image-fallback detail-backdrop-fallback align-items-center justify-content-center display-1 text-body-secondary{% if media.hero_image %} d-none{% endif %}" aria-hidden="true">{{ ui_icon('film', '') }}</span>
@@ -75,7 +75,21 @@
 
                                 {{ overview_block(media.overview) }}
 
-                                <div class="detail-ratings-row mt-3 pt-2">{{ rating_items(media.ratings, media.imdb_rating, "全剧 IMDb 评分") }}</div>
+                                <div class="detail-ratings-row mt-3 pt-2">
+                                    {% if media.honors %}
+                                        {% set honor = media.honors[0] %}
+                                        {{ rating_items(media.ratings[:-1]) }}
+                                        <span class="detail-rating-pair d-inline-flex flex-wrap align-items-center">
+                                            {{ rating_items(media.ratings[-1:], media.imdb_rating, "全剧 IMDb 评分") }}
+                                            <a class="detail-rating-item detail-award small fw-semibold" href="{{ honor.href }}" title="{{ honor.label }}" aria-label="{{ honor.label }}">
+                                                <span class="detail-award-logo tv-award-emblem{% if honor.logo_kind == 'wordmark' %} detail-award-logo--wordmark{% endif %}" style="--emblem: url('{{ honor.logo_url }}')" aria-hidden="true"></span>
+                                                <span>{{ honor.category }}</span>
+                                            </a>
+                                        </span>
+                                    {% else %}
+                                        {{ rating_items(media.ratings, media.imdb_rating, "全剧 IMDb 评分") }}
+                                    {% endif %}
+                                </div>
                             </section>
                             <div class="episode-hero-panels hero-pane-hidden" data-episode-hero-panels aria-hidden="true">
                             {% if media.selected_episode %}
@@ -96,6 +110,16 @@
                             </div>
                             {{ overview_block(media.overview) }}
                             <div class="detail-ratings-row mt-3 pt-2">{{ rating_items(media.ratings, media.imdb_rating) }}</div>
+                            {% if media.honors %}
+                                <div class="detail-honors-row d-flex flex-wrap align-items-center gap-2 mt-3" aria-label="所获权威奖项">
+                                    {% for honor in media.honors[:4] %}
+                                        <a class="tv-honor-chip text-decoration-none" href="{{ honor.href }}" title="前往{{ honor.award_name }}获奖殿堂">
+                                            <span class="tv-honor-chip-logo tv-award-emblem{% if honor.logo_kind == 'wordmark' %} tv-honor-chip-logo--wordmark{% endif %}" style="--emblem: url('{{ honor.logo_url }}')" aria-hidden="true"></span>
+                                            <span>{{ honor.label }}</span>
+                                        </a>
+                                    {% endfor %}
+                                </div>
+                            {% endif %}
                         {% endif %}
                     </div>
                 </div>
@@ -259,6 +283,7 @@
 {% endblock %}
 
 {% block scripts %}
+    <script src="{{ url_for('static', filename='hero-ambient.js') }}" defer></script>
     <script src="{{ url_for('static', filename='detail.js') }}"></script>
     <script src="{{ url_for('static', filename='title-deletion.js') }}"></script>
 {% endblock %}

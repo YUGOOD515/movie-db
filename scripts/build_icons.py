@@ -22,8 +22,8 @@ bookmark chart-column check chevron-down chevron-left chevron-right chevron-up
 circle-alert circle-check circle-help circle-play circle-x clapperboard clock
 cloud-check cloud-off cloud-upload compass database download drama ellipsis
 external-link eye eye-off file file-code file-video files film fingerprint folder
-gauge heart history hourglass image images inbox info key laugh layout-grid
-library lightbulb link list-todo loader-circle menu message-square-quote monitor
+gauge hard-drive heart history hourglass image images inbox info key laugh layout-grid
+library lightbulb link list-todo loader-circle maximize-2 menu message-square-quote monitor
 moon music network palette pencil play plug plus radar refresh-cw rocket
 rotate-cw search settings shield-check sliders-horizontal sparkles square-pen
 star sun tag trash-2 triangle-alert tv type undo-2 upload user-round
@@ -31,11 +31,11 @@ user-round-check users volume wand-sparkles x zap
 """.split()))
 
 ANDROID_ICONS = frozenset("""
-audio-lines bookmark captions chart-column check chevron-down chevron-left chevron-right
-chevron-up circle-alert circle-play clock cloud-upload database download ellipsis external-link eye-off file-video-camera film folder hard-drive
-hourglass image layout-grid library link list list-todo moon network palette pause pencil plus
+activity audio-lines bookmark captions chart-column check chevron-down chevron-left chevron-right
+chevron-up circle-alert circle-play clock cloud-upload compass database download ellipsis external-link eye-off file-video-camera film folder hard-drive
+hourglass image layout-grid library link list list-todo maximize-2 minimize-2 moon network palette pause pencil plus
 picture-in-picture-2 play plug refresh-cw rotate-ccw rotate-cw rotate-cw-square
-search settings sparkles star trash-2 x
+search settings sparkles star trash-2 tv user-round x
 """.split())
 DRAWABLE = ROOT / "android/app/src/main/res/drawable"
 

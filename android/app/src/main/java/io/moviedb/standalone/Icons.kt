@@ -11,19 +11,25 @@ import androidx.compose.ui.unit.dp
 // Routes and settings payloads share Lucide resources with local actions.
 private fun iconResource(name: String) = when (name) {
     HOME, "film" -> R.drawable.lucide_film
+    DISCOVER, "compass" -> R.drawable.lucide_compass
     SOURCES, "database" -> R.drawable.lucide_database
     "/media" -> R.drawable.lucide_palette
     "/catalog" -> R.drawable.lucide_layout_grid
     "/favorites" -> R.drawable.lucide_bookmark
-    "/recent" -> R.drawable.lucide_clock
-    "/unwatched" -> R.drawable.lucide_play
-    "/top", "star" -> R.drawable.lucide_star
+    "/tv/charts", "activity" -> R.drawable.lucide_activity
+    "/tv/awards", "sparkles" -> R.drawable.lucide_sparkles
+    "clock" -> R.drawable.lucide_clock
+    "star" -> R.drawable.lucide_star
+    "tv" -> R.drawable.lucide_tv
+    "user" -> R.drawable.lucide_user_round
     "/settings" -> R.drawable.lucide_settings
     "/tasks" -> R.drawable.lucide_list_todo
     "back" -> R.drawable.lucide_chevron_left
     "next" -> R.drawable.lucide_chevron_right
     "chevron-up" -> R.drawable.lucide_chevron_up
     "chevron-down" -> R.drawable.lucide_chevron_down
+    "maximize" -> R.drawable.lucide_maximize_2
+    "minimize" -> R.drawable.lucide_minimize_2
     "list" -> R.drawable.lucide_list
     "refresh" -> R.drawable.lucide_refresh_cw
     "external" -> R.drawable.lucide_external_link
@@ -34,7 +40,6 @@ private fun iconResource(name: String) = when (name) {
     "pencil" -> R.drawable.lucide_pencil
     "plug" -> R.drawable.lucide_plug
     "library" -> R.drawable.lucide_library
-    "sparkles" -> R.drawable.lucide_sparkles
     "trash-2" -> R.drawable.lucide_trash_2
     "cloud-upload", "cloud-check" -> R.drawable.lucide_cloud_upload
     "shield-check" -> R.drawable.lucide_check

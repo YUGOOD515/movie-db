@@ -26,7 +26,12 @@ class Reporter:
         self.lock = threading.RLock()
         self.data = json.loads(row.get("progress") or "{}")
         # Per-attempt stages start afresh; durable core/probe checkpoints remain.
-        self.data.update(stages={}, active=[], issues=[], waits={})
+        # 主图和图库是同一任务的后续阶段，保留已完成的探测、主图计数。
+        background = json.loads(row.get("result") or "{}").get("background")
+        if background and row.get("attempts") == 1:
+            self.data.update(active=[], waits={})
+        else:
+            self.data.update(stages={}, active=[], issues=[], waits={})
         self.active = {}
         self.last_write = 0
 
@@ -49,11 +54,13 @@ class Reporter:
 
     def progress(self, phase, done, total):
         with self.lock:
+            previous = self.data.get("core", 0)
             self.data.update(phase=phase, total=total)
             self.data[phase] = done
             if phase in ("write", "enrich"):
                 self.data["core"] = done
-            self._save(force=phase in ("write", "enrich"))
+            # 核心入库数变化时立即保存，重复的阶段通知沿用普通进度的合并间隔。
+            self._save(force=self.data.get("core", 0) != previous)
 
     def event(self, kind, **item):
         with self.lock:
@@ -69,7 +76,10 @@ class Reporter:
                 counts["done"] += 1
                 counts["failed"] += bool(item.get("failed"))
             elif kind == "title":
-                self.data["name"] = events.safe_text(item["name"], 120)
+                name = events.safe_text(item["name"], 120)
+                if self.data.get("name") == name:
+                    return
+                self.data["name"] = name
             elif kind == "issue":
                 issue = {key: events.safe_text(item.get(key), 180) for key in ("stage", "service", "code", "reason", "label")}
                 if issue not in self.data["issues"]:

@@ -4,7 +4,7 @@
 {% from "_ui.html" import empty_state %}
 
 {% block title %}
-    - {{ '源数据' if active_tab == 'associate' else '个性化' }}
+    - {{ '文件关联' if active_tab == 'associate' else '个性化' }}
 {% endblock %}
 
 {% macro refresh_ratings() %}
@@ -73,9 +73,9 @@
             </div>
 
             {% if not overview.media_items and overview.filtered %}
-                {{ empty_state("没有找到匹配的媒体资源。", "search", "可检查搜索关键词，或前往“源数据”添加网盘目录。", url_for('media_sources'), "前往源数据") }}
+                {{ empty_state("没有找到匹配的媒体资源。", "search", "可检查搜索关键词，或前往“设置 → 片源与网盘”添加网盘目录。", url_for('settings_page') ~ '#sources', "前往片源与网盘") }}
             {% elif not overview.media_items %}
-                {{ empty_state("还没有作品。", "clapperboard", "在“源数据”里添加网盘、选择扫描目录并确认关联后，作品会出现在这里。", url_for('media_sources'), "去源数据", primary=true) }}
+                {{ empty_state("还没有作品。", "clapperboard", "在“设置 → 片源与网盘”里添加网盘并选择扫描目录后，作品会自动出现在这里。", url_for('settings_page') ~ '#sources', "前往片源与网盘", primary=true) }}
             {% endif %}
         </section>
 
@@ -115,7 +115,10 @@
     {# 源数据：左栏是网盘来源与已忽略，右栏是文件与作品的关联；筛选和状态切换放在页头右侧，与个性化页一致 #}
     <div class="container-xl management-shell text-start" data-association-workspace>
         <header class="management-header d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
-            <h1 class="h3 fw-bold mb-0 text-nowrap">源数据</h1>
+            <div class="d-flex align-items-center gap-2">
+                <a class="btn icon-btn" href="{{ url_for('settings_page') }}#sources" aria-label="返回片源与网盘" title="返回片源与网盘">{{ ui_icon('arrow-left', '') }}</a>
+                <h1 class="h3 fw-bold mb-0 text-nowrap">文件关联</h1>
+            </div>
             {% if not read_only %}
             <div class="d-flex flex-wrap align-items-center gap-2 ms-auto" data-discovery-controls>
                 <div class="manager-search">
@@ -188,6 +191,7 @@
     {% elif not read_only %}
     <script src="{{ url_for('static', filename='title-search.js') }}" defer></script>
     <script src="{{ url_for('static', filename='filename-rules.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='root-browser.js') }}" defer></script>
     <script src="{{ url_for('static', filename='media-association.js') }}" defer></script>
     <script src="{{ url_for('static', filename='drives.js') }}" defer></script>
     {% endif %}

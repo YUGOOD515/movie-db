@@ -42,8 +42,11 @@ def _group(rows, now, names):
     elif active and all(row["state"] == "queued" for row in active):
         state, phase = "queued", "queued"
     elif active:
-        if core >= total:
-            phase = next((key for key in ("image", "rating", "derive") if any(item["stage"] == key for item in current)), "enrich")
+        if core >= total or all(row["progress"].get("phase") == "enrich" for row in active):
+            # 部分文件探测失败时，成功的文件也会进入补图阶段。线程池排队时可能还没有 active 事件。
+            phase = next((key for key in ("image", "rating", "derive") if any(item["stage"] == key for item in current)), None)
+            if not phase:
+                phase = next((key for key in ("image", "rating") if stages[key]["done"] < stages[key]["total"]), "enrich")
         elif any(item["stage"] == "probe" for item in current) or stages["probe"]["total"]:
             phase = "probe"
             if all(row["progress"].get("probe", 0) >= row["total"] for row in active):
@@ -88,7 +91,8 @@ def snapshot(database):
         ids.add(rating["current_title_id"])
     names = tasks.title_names(database, ids)
     posters = tasks.title_posters(database, {title_id for title_id, _ in groups})
-    entries = [{**_group(group, now, names), "poster": posters.get(title_id)} for (title_id, _), group in groups.items()]
+    imports = {key: {**_group(group, now, names), "poster": posters.get(key[0])} for key, group in groups.items()}
+    entries = list(imports.values())
     scan = media_discovery.scan_summary(database)
     from services import imdb_identity
     index = imdb_identity.status()
@@ -127,7 +131,31 @@ def snapshot(database):
         for key, value in entry.get("waits", {}).items():
             services.setdefault(key, {"service": key, "name": throttle.LABELS.get(key, key), **value})
     active = any(entry["state"] in ("running", "waiting", "queued") for entry in entries)
-    return {"tasks": entries, "services": list(services.values()), "active": active}
+    result = {"tasks": entries, "services": list(services.values()), "active": active}
+    # 覆盖手动确认、自动扫描和重启后恢复的批次，同批已完成的作品仍计入总数。
+    batches = {key[1] for key, group in groups.items() if any(row["state"] in ("running", "queued") for row in group)}
+    scanning = scan["status"] in ("running", "recognizing")
+    if scanning or batches:
+        from connectors import tmdb
+        show_scan = scanning or scan.get("batch") in batches
+        if scanning and scan.get("batch"):
+            batches.add(scan["batch"])
+        current = [entry for (_, batch), entry in imports.items() if batch in batches]
+        images = [stage for e in current for stage in e["stages"] if stage["key"] == "image"]
+        ratings = [stage for e in current for stage in e["stages"] if stage["key"] == "rating"]
+        result["pipeline"] = {
+            "scanned": scan.get("done", 0) if show_scan else 0, "total": scan.get("total", 0) if show_scan else 0,
+            "recognized": scan.get("recognized", 0) if show_scan else 0,
+            "to_recognize": scan.get("to_recognize", 0) if show_scan else 0,
+            "titles": len({title for (title, batch), entry in imports.items() if batch in batches and entry["core"]}),
+            "files": sum(e["core"] for e in current), "file_total": sum(e["files"] for e in current),
+            "images": sum(stage["done"] - stage["failed"] for stage in images),
+            "planned": sum(stage["total"] for stage in images),
+            "ratings": sum(stage["done"] for stage in ratings),
+            "rating_total": sum(stage["total"] for stage in ratings),
+            "transfer": tmdb.image_transfer(),
+        }
+    return result
 
 
 def detail(database, task_id, title_url=None):

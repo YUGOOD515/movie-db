@@ -1,0 +1,76 @@
+{% from "_ui.html" import icon as ui_icon, empty_state %}
+{% from "_tv_recommendations.html" import discover_header, tv_chart_controls, tv_ranked_card, tv_poster_card, tv_preview_modal %}
+{% extends "layout.html" %}
+
+{% block title %} - 发现 · {{ page.title }}{% endblock %}
+
+{% block main %}
+    {% macro entry(item, col_class="tv-chart-poster-item") -%}
+        class="{{ col_class }}" data-tv-id="{{ item.tmdb_id }}" data-in-library="{{ item.in_library|int }}"
+        {% if page.read_only %}data-genres="{{ item.genre_ids|join(' ') }}" data-countries="{{ item.origin_country|join(' ') }}"{% endif %}
+    {%- endmacro %}
+    <section class="container-xl" data-tv-board data-period="{{ page.period }}" {% if page.discover %}data-discover{% endif %} {% if page.read_only %}data-snapshot="{{ page.page_size }}"{% endif %}>
+        {% call discover_header('charts') %}
+            {{ tv_chart_controls(page) }}
+            {% if not page.read_only or not page.discover %}
+                {% for name, label, options in [('genre', '类型', page.genres), ('country', '地区', page.countries)] %}
+                    <select class="form-select form-select-sm rounded-pill border-0 bg-body-tertiary w-auto" aria-label="{{ label }}" data-filter="{{ name }}">
+                        <option value="">全部{{ label }}</option>
+                        {% for option in options %}
+                            <option value="{{ option.key }}"{% if page.chart[name]|string == option.key %} selected{% endif %}>{{ option.label }}</option>
+                        {% endfor %}
+                    </select>
+                {% endfor %}
+            {% endif %}
+        {% endcall %}
+
+        <div class="d-flex flex-wrap align-items-center gap-3 small text-body-secondary mb-4" aria-live="polite">
+            <span data-chart-total>{{ '已加载' if page.discover else '共' }} {{ page.chart.total }} 部剧集</span>
+            <span data-chart-library {% if not page.chart.in_library_count %}hidden{% endif %}>库内已有 {{ page.chart.in_library_count }} 部</span>
+            {% if page.hint %}<span>{{ page.hint }}</span>{% endif %}
+            {% if page.chart.updated_label %}
+                <span>{{ ui_icon('clock', 'me-1') }}{{ page.chart.updated_label }}{% if page.chart.stale %}（离线缓存）{% elif page.read_only %}（快照）{% endif %}</span>
+            {% endif %}
+            <span data-chart-status></span>
+        </div>
+
+        {% if page.chart.top3 %}
+            <div class="row row-cols-1 row-cols-lg-3 g-3 g-lg-4 align-items-end mt-1 mb-5" data-chart-top>
+                {% for item in page.chart.top3 %}
+                    <div {{ entry(item, "col") }}>{{ tv_ranked_card(item, compact_rank=page.filtered_trend) }}</div>
+                {% endfor %}
+            </div>
+        {% endif %}
+        <div class="tv-chart-poster-grid" data-chart-grid>
+            {% for item in page.chart.rail %}
+                {# 快照保留完整百强供本地筛选，首屏先藏起第 21 名之后的卡片，避免一次请求全部海报。 #}
+                <div {{ entry(item) }}{% if page.read_only and not page.discover and loop.index + page.chart.top3|length > page.page_size %} hidden data-chart-deferred{% endif %}>{{ tv_poster_card(item, show_rank=true) }}</div>
+            {% endfor %}
+        </div>
+        {% if page.next_url %}
+            <div class="text-center mt-5">
+                <a class="btn btn-outline-secondary rounded-pill px-4" data-chart-more href="{{ page.next_url }}">加载更多</a>
+            </div>
+        {% elif page.read_only and not page.discover and page.chart.total > page.page_size %}
+            <div class="text-center mt-5">
+                <button class="btn btn-outline-secondary rounded-pill px-4" type="button" data-chart-more data-chart-local-more>加载更多</button>
+            </div>
+        {% endif %}
+        {% if page.chart.unavailable %}
+            <div data-chart-unavailable>{{ empty_state('暂时无法获取榜单，请稍后重试。', icon='tv') }}</div>
+        {% else %}
+            <div data-chart-empty {% if page.chart['items'] %}hidden{% endif %}>
+                {{ empty_state('当前榜单中没有符合条件的剧集。', icon='tv') }}
+            </div>
+        {% endif %}
+    </section>
+{% endblock %}
+
+{% block modals %}
+    {{ tv_preview_modal() }}
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ url_for('static', filename='tv-preview.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='tv-recommendations.js') }}" defer></script>
+{% endblock %}

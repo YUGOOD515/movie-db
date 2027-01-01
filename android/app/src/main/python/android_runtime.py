@@ -141,7 +141,7 @@ def resume(online, foreground, smoke):
         restored = background.recover(database)
         _restored = True
         _deferred_scan = restored.get("scan")
-    if _deferred_scan is not None and not import_store.pending(database):
+    if _deferred_scan is not None and not import_store.pending(database, core_only=True):
         if "scan" in recovery_store.tasks(database) and media_discovery.scan_summary(database)["status"] not in ("running", "recognizing"):
             media_discovery.start_scan(database, refresh=_deferred_scan.get("refresh", False))
         _deferred_scan = None

@@ -13,7 +13,7 @@ from typing import Any, Final, Mapping, Optional, Sequence
 
 import requests
 
-from connectors import throttle
+from connectors import cloud_http, throttle
 from services import env_file, paths
 from models import api_usage
 
@@ -203,7 +203,7 @@ def _fetch_cloud_ratings(imdb_id: str, timeout_seconds: float) -> TitleRatingsSu
         url = f"{cloud_account.gateway_url()}/v1/ratings/{imdb_id}"
         resp = throttle.call(
             "mdblist",
-            lambda: requests.get(url, headers=cloud_account.device_headers(), timeout=timeout_seconds),
+            lambda: cloud_http.get(url, headers=cloud_account.device_headers(), timeout=timeout_seconds),
         )
         elapsed_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code != 200:

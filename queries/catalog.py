@@ -20,9 +20,12 @@ SORT_EXPRESSIONS = {
 }
 
 
-def query_catalog(db: Connection, filters: dict) -> list[dict]:
+def query_catalog(db: Connection, filters: dict | None = None) -> list[dict]:
     conditions = ["title.title_type IN ('movie', 'series')"]
     parameters = []
+
+    if filters is None:
+        return query_title_cards(db, where_sql=conditions[0], order_sql=SORT_EXPRESSIONS["added"])
 
     if filters["type"] in ("movie", "series"):
         conditions.append("title.title_type = ?")
@@ -36,6 +39,9 @@ def query_catalog(db: Connection, filters: dict) -> list[dict]:
     if filters["year"] is not None:
         conditions.append("title.start_year = ?")
         parameters.append(filters["year"])
+    elif filters.get("decade") is not None:
+        conditions.append("title.start_year >= ? AND title.start_year < ?")
+        parameters.extend((filters["decade"], filters["decade"] + 10))
     if filters["rating"] is not None:
         conditions.append("title.average_rating >= ?")
         parameters.append(filters["rating"])

@@ -21,6 +21,7 @@ from pathlib import PurePosixPath
 import requests
 
 from connectors import llm, throttle, tmdb
+from models.identifiers import is_valid_title_id
 from models import local_store as store
 from models.database import connect_database
 from services.name_cleaning import (
@@ -274,10 +275,10 @@ def _library_match(titles: list[dict], queries: list[str], expected: str | None)
 
 def _resolve(candidate: dict, database=None) -> dict | None:
     summary = _remembered(
-        database, f"summary:v2:{candidate['media_type']}:{candidate['tmdb_id']}",
+        database, f"summary:v3:{candidate['media_type']}:{candidate['tmdb_id']}",
         lambda value: SUMMARY_TTL if value.get("title_id") else MISSING_TTL,
         lambda: tmdb.fetch_title_summary(candidate["media_type"], candidate["tmdb_id"]))
-    if not re.fullmatch(r"tt[0-9]+", summary["title_id"] or ""):
+    if not is_valid_title_id(summary.get("title_id")):
         return None
     tmdb.remember_media_identity(summary["title_id"], candidate["media_type"], candidate["tmdb_id"])
     return {"title_id": summary["title_id"], "name": summary["display_title"] or candidate["name"],

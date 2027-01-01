@@ -16,13 +16,18 @@ def browse(target):
     from viewmodels.collection import build_collection_viewmodel
     from queries.catalog import query_catalog, get_catalog_options
     from viewmodels.catalog import (GENRE_NAMES, catalog_shelves, parse_catalog_filters,
-                                    build_catalog_viewmodel, build_library_viewmodel)
-    from queries.home import get_recently_added, get_unwatched, get_top_rated_movies
+                                    build_catalog_viewmodel)
+    from queries.recommendations import get_library_media_index
+    from services import tv_recommendations
+    from viewmodels.recommendations import (
+        build_awards_page_viewmodel,
+        build_detail_honors,
+    )
 
     path = urlsplit(target).path
     with app.test_request_context(target):
         db = get_db()
-        title = re.fullmatch(r"/title/(tt[0-9]+)", path)
+        title = re.fullmatch(r"/title/((?:tt[0-9]+|tmdb-(?:m|tv)-[1-9][0-9]*|local-[a-z0-9]{6,24}))", path)
         collection = re.fullmatch(r"/collection/([0-9]+)", path)
         if title:
             raw = query_title(db, title[1], season_number=request.args.get("season", type=int),
@@ -31,6 +36,16 @@ def browse(target):
                 raise ValueError("找不到这部作品")
             result = build_title_viewmodel(raw, return_to=target, select_resume=request.args.get("resume") == "1")
             result["genres"] = [GENRE_NAMES.get(name, name) for name in result["genres"]]
+            if result.get("media_type") == "tv":
+                honors = build_detail_honors(
+                    tv_recommendations.get_title_awards(
+                        raw["root"]["title_id"], raw["root"].get("tmdb_id")
+                    ),
+                    series=True,
+                )
+                result["award_badge"] = honors[0] if honors else None
+            else:
+                result["award_badge"] = None
         elif path == "/favorites" or collection:
             raw = query_collection(db, int(collection[1])) if collection else query_collection(db)
             if raw is None:
@@ -42,9 +57,9 @@ def browse(target):
             section = path.removeprefix("/shelves").strip("/")
             if section not in ("", "genre", "score", "decade"):
                 raise ValueError("未知分类")
-            result = catalog_shelves(query_catalog(db, parse_catalog_filters({})), section, request.args.get("value"))
+            result = catalog_shelves(query_catalog(db), section, request.args.get("value"))
         elif path == "/search":
-            rows = query_catalog(db, parse_catalog_filters({}))
+            rows = query_catalog(db)
             items = []
             for row in rows:
                 title_type = row.get("title_type") or ""
@@ -70,21 +85,37 @@ def browse(target):
             result = build_catalog_viewmodel(rows, get_catalog_options(db), filters)
             if not request.args:
                 result["shelves"] = catalog_shelves(rows)["shelves"]
-            result["genre_names"] = GENRE_NAMES
             result["title"] = "分类"
-        elif path == "/top":
-            result = build_library_viewmodel(
-                get_top_rated_movies(db, limit=9), title="最受好评的电影",
-                description="按评分由高到低排列，并排除票数过少的样本",
-                empty_message="当前没有满足票数条件的电影。", show_rating=True,
+        elif path == "/tv/charts" or (
+            path == "/discover" and request.args.get("tab", "").strip().lower() != "awards"
+        ):
+            from app import tv_charts_view
+
+            result = tv_charts_view()
+            result["discover_tab"] = "charts"
+            # 原生网格只消费 top3 和 rail，不再跨 Python 桥重复传整套卡片。
+            result["chart"].pop("items", None)
+        elif path in ("/tv/awards", "/discover"):
+            award_id = (request.args.get("award") or "emmy").strip().lower()
+            edition = (request.args.get("edition") or "2026").strip()
+            awards_archive = tv_recommendations.get_awards_archive()
+            library_index = get_library_media_index(db)
+            result = build_awards_page_viewmodel(
+                awards_archive, library_index,
+                award_id=award_id, edition_key=edition, read_only=False,
             )
+            result["discover_tab"] = "awards"
+        elif path == "/showcase":
+            from queries.showcase import get_showcase_titles
+            from viewmodels.showcase import build_showcase_viewmodel
+
+            rows = [
+                row for row in get_showcase_titles(db)
+                if _has_landscape(row.get("backdrop_path"))
+            ]
+            result = {"items": build_showcase_viewmodel(rows)}
         else:
-            query, label, limit = {
-                "/recent": (get_recently_added, "最近添加", None),
-                "/unwatched": (get_unwatched, "未观看", None),
-            }[path]
-            result = build_library_viewmodel(query(db, limit=limit), title=label, description="",
-                                             empty_message="暂无作品", show_rating=True)
+            raise ValueError("未知的片库页面")
         return json.dumps(result, ensure_ascii=False)
 
 
@@ -108,10 +139,29 @@ def management(path, title_id=None):
             result = build_manager_viewmodel(query_manager(get_db(), query=title_id, title_type="all"),
                                              missing=missing_by_title(app.config["DATABASE"]))
         elif path == "/settings":
-            result = {"sections": [asdict(section) for section in settings.SECTIONS]}
+            sources_payload = setup_wizard.current(app.config["DATABASE"])
+            sources_payload["types"] = drives.types()
+            if sources_payload["library"]["ready"]:
+                from models import local_store
+                sources_payload["roots"] = local_store.list_roots(app.config["DATABASE"])
+                sources_payload["missing"] = drives.missing_mounts(get_media_paths(get_db()))
+            result = {
+                "sections": [asdict(section) for section in settings.SECTIONS],
+                "sources": sources_payload,
+            }
         elif path in {"/setup", "/media/sources"}:
             result = setup_wizard.current(app.config["DATABASE"])
             result["types"] = drives.types()
+            if path == "/setup":
+                from viewmodels.setup import build_drive_picker
+
+                types = {item["kind"]: item for item in result["types"]}
+                for brand in build_drive_picker(result["types"], drives.logos()):
+                    if len(brand["kinds"]) == 2:
+                        primary, alternate = brand["kinds"]
+                        types[primary]["alternate"] = types.pop(alternate)
+                        types[primary]["alternate_label"] = brand["alt"].removeprefix("改用").strip()
+                result["types"] = list(types.values())
             if result["library"]["ready"]:
                 from models import local_store
                 result["roots"] = local_store.list_roots(app.config["DATABASE"])
@@ -121,14 +171,17 @@ def management(path, title_id=None):
         return json.dumps(result, ensure_ascii=False, default=asdict)
 
 
-def association_poster(media_type, tmdb_id):
-    """Resolve the same thumbnail as the desktop without passing local cookies to the CDN."""
+def association_poster(media_type, tmdb_id, cache_dir):
+    """Keep candidate previews in the Android cache, outside the synced library."""
+    from pathlib import Path
     from connectors import tmdb
 
     if media_type not in ("movie", "tv") or not re.fullmatch(r"[1-9][0-9]{0,9}", tmdb_id):
         return ""
-    path = tmdb.chinese_search_poster(media_type, int(tmdb_id))
-    return f"{tmdb.image_origin()}/w185/{path.lstrip('/')}" if path else ""
+    path = Path(cache_dir) / "association-posters" / f"{media_type}-{tmdb_id}.jpg"
+    if path.is_file() or tmdb.download_search_poster(media_type, int(tmdb_id), path):
+        return str(path)
+    return ""
 
 
 def match_filenames(pattern, names):
@@ -211,6 +264,15 @@ def login_image(login_id):
     return encoded_image(active_qr(login_id))
 
 
+def _has_landscape(path):
+    from services.thumbnails import image_size, normalize_image_path
+
+    if not path or not normalize_image_path(path):
+        return False
+    size = image_size(path, current_app.config["IMAGE_ROOT"].parent)
+    return bool(size and size[0] > size[1])
+
+
 def home():
     from app import app, _library_ready
     from models.database import get_db
@@ -219,8 +281,13 @@ def home():
 
     # The shared viewmodels use url_for, and get_db is scoped to this context.
     with app.test_request_context("/"):
-        page = (build_home_viewmodel(query_home(get_db(), portrait=True))
-                if _library_ready() else {"setup": True})
+        if _library_ready():
+            db = get_db()
+            raw = query_home(db, portrait=True)
+            raw["featured"] = [row for row in raw["featured"] if _has_landscape(row["backdrop_path"])]
+            page = build_home_viewmodel(raw)
+        else:
+            page = {"setup": True}
         theme = app.jinja_env.globals.get("android_theme", "system")
         if theme not in ("system", "light", "dark"):
             theme = "system"

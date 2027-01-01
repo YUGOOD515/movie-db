@@ -169,7 +169,7 @@ class LibraryIntegrationTest(unittest.TestCase):
             with self.subTest(title_id=title_id), patch.object(tmdb, "fetch_title_summary", return_value=summary), patch.object(tmdb, "remember_media_identity") as remember:
                 response = self.client.get("/manager/titles/select?type=movie&tmdb_id=9001")
                 self.assertEqual(response.status_code, 400)
-                self.assertIn("没有 IMDb 映射", response.json["error"])
+                self.assertIn("未能解析该作品编号", response.json["error"])
                 remember.assert_not_called()
 
     def test_selected_series_returns_identity_for_manual_episode_entry(self):
@@ -353,13 +353,14 @@ class LibraryIntegrationTest(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 database.execute("DELETE FROM collection_item")
 
-    def test_core_routes_and_legacy_redirects(self):
+    def test_core_routes_and_removed_pages(self):
         for path in (
             "/",
-            "/recent",
-            "/unwatched",
-            "/top",
+            "/shelves/genre",
+            "/shelves/decade",
+            "/tv/charts",
             "/catalog",
+            "/catalog?decade=2010",
             "/catalog?type=series&genre=Drama&rating=8&language=en&sort=rating",
             "/favorites",
             "/collection/1",
@@ -375,6 +376,7 @@ class LibraryIntegrationTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
 
+        self.assertEqual(self.client.get("/top").status_code, 404)
         self.assertEqual(self.client.get("/movies/157336").status_code, 404)
         self.assertEqual(self.client.get("/series/71728").status_code, 404)
 
@@ -449,6 +451,31 @@ class LibraryIntegrationTest(unittest.TestCase):
                 self.assertTrue(native_library.play("/title/tt6226232/resume"))
                 play.assert_called_with(14)
 
+    def test_android_hero_requires_a_readable_landscape_and_keeps_continue_watching(self):
+        from PIL import Image
+        from android.app.src.main.python import native_library
+        from queries.home import query_home
+
+        root = movie_app.app.config["IMAGE_ROOT"]
+        root.mkdir(exist_ok=True)
+        Image.new("RGB", (20, 30)).save(root / "portrait.jpg")
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM title_artwork WHERE artwork_type = 'landscape_poster'")
+            db.execute("UPDATE title_artwork SET local_path = 'images/portrait.jpg' WHERE artwork_type = 'poster'")
+            self.assertFalse(query_home(db, portrait=True)["featured"])
+            db.executemany("""
+                INSERT INTO title_artwork (title_id, artwork_type, position, local_path)
+                VALUES (?, 'landscape_poster', 1, ?)
+            """, [("tt0816692", "images/portrait.jpg"), ("tt6226232", "images/wide.jpg")])
+        before = json.loads(native_library.home())
+        self.assertFalse(before["featured"])
+        self.assertTrue(before["recent_watch"])
+        self.assertTrue(before["recent_added"])
+        Image.new("RGB", (48, 27)).save(root / "wide.jpg")
+        after = json.loads(native_library.home())
+        self.assertEqual([item["title_id"] for item in after["featured"]], ["tt6226232"])
+        self.assertEqual(after["recent_watch"], before["recent_watch"])
+
     def test_native_android_library_navigation(self):
         from android.app.src.main.python import native_library
 
@@ -465,8 +492,15 @@ class LibraryIntegrationTest(unittest.TestCase):
         self.assertEqual(series["selected_episode"]["episode_number"], 12)
         self.assertEqual(browse("/title/tt6226232?resume=1")["selected_episode"]["episode_number"], 13)
         self.assertTrue(series["seasons"])
-        for route in ("/recent", "/unwatched", "/top", "/favorites"):
-            self.assertIsInstance(browse(route)["items"], list)
+        for route in ("/recent", "/unwatched"):
+            with self.assertRaises(ValueError):
+                browse(route)
+            self.assertEqual(self.client.get(route).status_code, 404)
+        with self.assertRaises(ValueError):
+            browse("/top")
+        self.assertIsInstance(browse("/favorites")["items"], list)
+        self.assertIn("chart", browse("/tv/charts"))
+        self.assertIn("chapters", browse("/tv/awards?award=emmy&edition=2026"))
         with self.assertRaises(ValueError):
             browse("/title/tt0000000000000")
 
@@ -479,6 +513,22 @@ class LibraryIntegrationTest(unittest.TestCase):
         groups = browse("/shelves")["shelves"]
         self.assertEqual(groups, browse("/catalog")["shelves"])
         self.assertEqual({shelf["title"] for shelf in groups}, {"类型", "IMDb 评分", "发行年代"})
+        genres = next(group for group in groups if group["title"] == "类型")
+        grid = self.client.get("/shelves/genre").get_data(as_text=True)
+        self.assertEqual(grid.count('class="genre-card '), len(genres["cards"]))
+        for card in genres["cards"]:
+            self.assertIn(f'>{card["label"]}</span>', grid)
+            self.assertIn(f'>{card["count"]} 部</span>', grid)
+            result = self.client.get("/catalog", query_string={"genre": card["value"]}).get_data(as_text=True)
+            self.assertIn(f'筛选结果：共 {card["count"]} 部作品', result)
+        decades = next(group for group in groups if group["title"] == "发行年代")
+        decade_grid = self.client.get("/shelves/decade").get_data(as_text=True)
+        self.assertEqual(decade_grid.count('class="genre-card '), len(decades["cards"]))
+        for card in decades["cards"]:
+            self.assertIn(f'>{card["label"]}</span>', decade_grid)
+            self.assertIn(f'>{card["count"]} 部</span>', decade_grid)
+            result = self.client.get("/catalog", query_string={"decade": card["value"]}).get_data(as_text=True)
+            self.assertIn(f'筛选结果：共 {card["count"]} 部作品', result)
         for shelf in groups:
             self.assertEqual(browse(shelf["url"])["shelves"], [shelf])
             for card in shelf["cards"]:
@@ -613,22 +663,37 @@ class LibraryIntegrationTest(unittest.TestCase):
         home = self.client.get("/").get_data(as_text=True)
         self.assertIn("data-home-hero", home)
         self.assertIn("1 / 3：星际穿越", home)
+        self.assertEqual(home.count("data-hero-url="), 2)
+        self.assertIn('fetchpriority="high" data-media-image', home)
+        self.assertIn("hero-ambient.js", home)
         # 共享转场按原图路径匹配，不能拿列表里的缩略图地址与详情大图比较。
         self.assertIn('data-transition-src="imdb.png"', home)
         movie = self.client.get("/title/tt0816692").get_data(as_text=True)
         self.assertIn('data-hero-src="imdb.png"', movie)
+        self.assertIn("hero-ambient.js", movie)
+        self.assertIn('fetchpriority="high" data-media-image data-detail-backdrop', movie)
         self.assertIn('action="/play/3"', home)
         self.assertIn("vendor/embla-carousel.umd.js", home)
         self.assertIn("library-section--after-hero", home)
         self.assertIn("S3 E13 · 合同，规则和一点猪脑", home)
         self.assertIn("/title/tt6226232?resume=1", home)
         self.assertIn('action="/title/tt6226232/resume"', home)
-        self.assertIn("电影类别", home)
-        self.assertIn("剧集类别", home)
+        self.assertNotIn("电影类别", home)
+        self.assertNotIn("剧集类别", home)
+        self.assertIn('id="genres-heading">类型', home)
+        self.assertIn('href="/catalog?genre=Sci-Fi"', home)
+        self.assertIn('href="/shelves/genre"', home)
+        self.assertIn('id="decades-heading">发行年代', home)
+        self.assertIn('href="/shelves/decade"', home)
+        self.assertNotIn('href="/recent"', home)
+        self.assertNotIn('href="/unwatched"', home)
         self.assertIn("观看进度", home)
-        self.assertEqual(home.count("media-rail--span-6"), 3)
-        self.assertEqual(home.count("media-rail--span-3"), 1)
-        self.assertEqual(home.count("media-rail--span-2"), 3)
+        self.assertEqual(home.count("media-rail--span-6"), 1)
+        self.assertNotIn("container-xl px-0 overflow-x-auto media-rail", home)
+        self.assertEqual(home.count("media-rail--span-3"), 3)
+        self.assertEqual(home.count("media-rail--span-2"), 2)
+        self.assertNotIn('href="/top"', home)
+        self.assertNotIn("最受好评", home)
         self.assertRegex(
             home,
             r'continue-frame[\s\S]+?</div>\s*<div class="continue-meta pt-3">',
@@ -704,14 +769,14 @@ class LibraryIntegrationTest(unittest.TestCase):
         self.assertIn("收藏夹筛选", favorites)
         self.assertIn("genre-pills", favorites)
 
-        top = self.client.get("/top").get_data(as_text=True)
+        top = self.client.get("/tv/charts").get_data(as_text=True)
         ranked_cards = re.findall(
             r'<article class="ranked-feature">([\s\S]*?)</article>',
             top,
         )
-        self.assertEqual(len(ranked_cards), 2)
+        self.assertEqual(len(ranked_cards), 3)
         for card in ranked_cards:
-            self.assertIn("ranked-feature-logo", card)
+            self.assertRegex(card, r'ranked-feature-logo|class="tv-ranked-title fw-bold" data-logo-fallback>[^<]+')
             self.assertIn("ranked-feature-content", card)
             self.assertIn("ranked-feature-meta", card)
             self.assertNotIn('class="fw-semibold text-truncate"', card)
@@ -1346,7 +1411,7 @@ class LibraryIntegrationTest(unittest.TestCase):
         references = set()
         for path in (
             "/",
-            "/top",
+            "/tv/charts",
             "/title/tt0816692",
             "/title/tt6226232?season=3&episode=12",
             "/media?q=星际&type=movie",

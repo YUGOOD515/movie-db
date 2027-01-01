@@ -143,6 +143,11 @@ window.appIcon = (name, classes = '') => {
                 return;
             }
             field.value = option.dataset.filterValue;
+            if (option.dataset.filterSet === "year" && form.elements.namedItem("decade")) {
+                form.elements.namedItem("decade").value = "";
+            } else if (option.dataset.filterSet === "decade" && form.elements.namedItem("year")) {
+                form.elements.namedItem("year").value = "";
+            }
             form.requestSubmit();
         });
     });

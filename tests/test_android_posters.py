@@ -7,18 +7,35 @@ from flask import Flask
 from connectors import tmdb
 
 
-def test_association_poster_uses_desktop_thumbnail_and_validates_ids(monkeypatch):
+def test_association_poster_uses_desktop_thumbnail_and_validates_ids(monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "android/app/src/main/python"))
     from native_library import association_poster
 
-    with patch.object(tmdb, "chinese_search_poster", return_value="/poster.jpg") as lookup:
-        assert association_poster("movie", "42") == f"{tmdb.image_origin()}/w185/poster.jpg"
-        assert association_poster("unknown", "42") == ""
-        assert association_poster("tv", "tt123") == ""
-        assert association_poster("movie", "0") == ""
+    def fetch(session, url, destination, **kwargs):
+        destination.parent.mkdir(exist_ok=True)
+        destination.write_bytes(b"preview")
+
+    monkeypatch.delenv("TMDB_IMAGE_ORIGIN", raising=False)
+    with patch.object(tmdb, "chinese_search_poster", return_value="/poster.jpg") as lookup, \
+            patch.object(tmdb, "using_cloud", return_value=True), \
+            patch.object(tmdb, "cloud_image_origin", return_value="https://gateway.test/img"), \
+            patch.object(tmdb, "_fetch_image", side_effect=fetch) as download:
+        movie = association_poster("movie", "42", tmp_path)
+        assert Path(movie).read_bytes() == b"preview"
+        assert association_poster("movie", "42", tmp_path) == movie
+        assert association_poster("unknown", "42", tmp_path) == ""
+        assert association_poster("tv", "tt123", tmp_path) == ""
+        assert association_poster("movie", "0", tmp_path) == ""
         lookup.assert_called_once_with("movie", 42)
+        assert download.call_args.args[1] == "https://gateway.test/img/w185/poster.jpg"
+        monkeypatch.setenv("TMDB_IMAGE_ORIGIN", "https://custom.test")
+        assert association_poster("tv", "42", tmp_path) != movie
+        assert download.call_args.args[1] == "https://custom.test/w185/poster.jpg"
         lookup.return_value = None
-        assert association_poster("tv", "123") == ""
+        assert association_poster("tv", "123", tmp_path) == ""
+        lookup.return_value = "/../invalid.jpg"
+        assert association_poster("tv", "123", tmp_path) == ""
+        assert download.call_count == 2
 
 
 def test_only_unlabelled_portraits_are_layered(tmp_path):

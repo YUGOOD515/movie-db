@@ -12,7 +12,7 @@
     let selectedDrive = null;
     let inlineMode = false;
     // 弹窗挪到 body 下：页面容器的层叠上下文会把它压在内容后面
-    const modalNode = page?.querySelector("[data-drive-modal]");
+    const modalNode = page?.querySelector("[data-drive-modal]") || document.querySelector("[data-drive-modal]");
     if (modalNode) document.body.append(modalNode);
     const modal = modalNode ? bootstrap.Modal.getOrCreateInstance(modalNode) : null;
     const cancelButton = form.querySelector("[data-drive-cancel-edit]");
@@ -135,7 +135,8 @@
     }
 
     async function refreshDrives() {
-        const response = await fetch("/media/sources", { headers: { Accept: "text/html" } });
+        const refreshUrl = drivePage?.dataset.driveRefreshUrl || "/media/sources";
+        const response = await fetch(refreshUrl, { headers: { Accept: "text/html" } });
         if (!response.ok) throw new Error("refresh");
         const nextDocument = new DOMParser().parseFromString(await response.text(), "text/html");
         const next = nextDocument.querySelector("[data-drive-list]");
@@ -403,6 +404,13 @@
         selectedDrive = null;
         page.querySelectorAll("[data-drive-details-open]").forEach(node => node.setAttribute("aria-expanded", "false"));
     });
+    document.addEventListener("drives:close-details", () => {
+        if (!page || !selectedDrive) return;
+        selectedDrive = null;
+        moveFormToModal();
+        page.querySelectorAll("[data-drive-details-open]").forEach(node => node.setAttribute("aria-expanded", "false"));
+        document.dispatchEvent(new CustomEvent("drives:details-closed"));
+    });
     page?.querySelector("[data-drive-add]")?.addEventListener("click", () => openFromSidebar(() => { moveFormToModal(); resetEditor(); modal?.show(); }));
     cancelButton?.addEventListener("click", event => {
         if (!inlineMode) return;
@@ -483,7 +491,7 @@
 
     // 从 AList / OpenList 导入：读取 → 预览每个存储的处理方式 → 勾选后导入。
     // 网盘页在弹窗里，首次引导页是可折叠的内联区域
-    const importNode = page?.querySelector("[data-drive-import-modal]") || document.querySelector("[data-drive-import-inline]");
+    const importNode = page?.querySelector("[data-drive-import-modal]") || document.querySelector("[data-drive-import-modal]") || document.querySelector("[data-drive-import-inline]");
     if (importNode) {
         const inModal = importNode.hasAttribute("data-drive-import-modal");
         if (inModal) document.body.append(importNode);

@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from connectors import throttle
+from connectors import cloud_http, throttle
 
 # (连接, 读取) 超时：读取超时是两次收到数据之间的间隔，DeepSeek 排队保活的空行会重置它。
 REQUEST_TIMEOUT = (10, 120)
@@ -282,37 +282,41 @@ def _send(settings: dict, system: str, user: str, max_tokens: int | None, usage:
 
 
 def _send_cloud(task: str, user: str, max_tokens: int | None, usage: dict | None, timeout: float | None) -> str:
-    """经 MovieDB 云端防盗刷网关调用识别大模型（服务端拼接固定提示词并扣减用户额度）。"""
+    """经 MovieDB 云端无限量受保护网关调用识别大模型（支持免登录与额度用尽后的平滑限速保护）。"""
     from services import cloud_account
 
     token = cloud_account.active_token()
-    if not token:
-        raise LlmError("云端 AI 识别需要登录账号。", status=401, fatal=True)
     body: dict = {"task": task, "input": user}
     if max_tokens:
         body["max_tokens"] = int(max_tokens)
     req_timeout = (min(10, max(1, timeout)), max(1, timeout)) if timeout is not None else REQUEST_TIMEOUT
     url = f"{cloud_account.gateway_url()}/v1/llm/recognize"
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        "X-MovieDB-Client": cloud_account.anonymous_client_id(),
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     response = throttle.call(
         "llm",
-        lambda: requests.post(url, json=body, headers=headers, timeout=req_timeout),
+        lambda: cloud_http.post(url, json=body, headers=headers, timeout=req_timeout),
     )
     if response.status_code == 402:
         try:
             payload = response.json()
-            msg = str(payload.get("message") or "云端 AI 识别额度已用尽。")
+            msg = str(payload.get("message") or "云端 AI 通道额度受限，已自动回退本地智能方案。")
             quota = (payload.get("details") or {}).get("quota")
         except ValueError:
-            msg, quota = "云端 AI 识别额度已用尽。", None
+            msg, quota = "云端 AI 通道额度受限。", None
         cloud_account.update_quota_from_response(quota, remaining=0)
-        raise LlmError(msg, status=402, fatal=True)
+        raise LlmError(msg, status=402, retry=True)
     if response.status_code in (401, 403):
-        raise LlmError("云服务登录态已失效，请在设置 → 账号与云服务中重新登录。", status=response.status_code, fatal=True)
+        raise LlmError("云端 AI 鉴权未通过，请稍后重试或在设置中检查登录状态。", status=response.status_code, retry=True)
     if response.status_code == 429:
-        raise LlmError("云端 AI 通道请求过于频繁，请稍后重试。", status=429, retry=True)
+        detail = _error_message(response)
+        raise LlmError(detail or "云端 AI 通道当前触发限速保护，请稍后重试。", status=429, retry=True)
     if response.status_code >= 500:
-        raise LlmError(f"云端 AI 服务暂时不可用（HTTP {response.status_code}），本次未扣除额度。", status=response.status_code, retry=True)
+        raise LlmError(f"云端 AI 服务暂时不可用（HTTP {response.status_code}），请稍后重试。", status=response.status_code, retry=True)
     if response.status_code >= 400:
         detail = _error_message(response)
         raise LlmError(detail or f"云端 AI 识别请求被拒绝（HTTP {response.status_code}）。", status=response.status_code)
@@ -322,36 +326,41 @@ def _send_cloud(task: str, user: str, max_tokens: int | None, usage: dict | None
         raise LlmError("云端 AI 返回了无法解析的数据。", status=response.status_code, retry=True) from error
     _add_usage(usage, payload.get("usage"))
     remaining_hdr = response.headers.get("X-Quota-Remaining")
-    cloud_account.update_quota_from_response(
-        payload.get("quota"),
-        remaining=int(remaining_hdr) if remaining_hdr and remaining_hdr.isdigit() else None,
-    )
+    if payload.get("quota") or remaining_hdr:
+        cloud_account.update_quota_from_response(
+            payload.get("quota"),
+            remaining=int(remaining_hdr) if remaining_hdr and remaining_hdr.isdigit() else None,
+        )
     return str(payload.get("text") or "")
 
 
 def probe_cloud() -> dict:
-    """云端 AI 连通与额度检测（不消耗识别次数）。"""
+    """云端无限量 AI 连通检测（免登录可用，不消耗识别次数）。"""
     import time
     from services import cloud_account
 
     token = cloud_account.active_token()
-    if not token:
-        raise LlmError("尚未登录 MovieDB 云服务。", status=401, fatal=True)
+    headers = {"X-MovieDB-Client": cloud_account.anonymous_client_id()}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     started = time.monotonic()
-    response = requests.post(
+    response = cloud_http.post(
         f"{cloud_account.gateway_url()}/v1/llm/probe",
-        headers={"Authorization": f"Bearer {token}"},
+        headers=headers,
         timeout=(6, 15),
     )
     if response.status_code != 200:
         detail = _error_message(response)
         raise LlmError(detail or f"云端 AI 检测失败（HTTP {response.status_code}）。", status=response.status_code, fatal=response.status_code in (401, 403))
     payload = response.json()
-    cloud_account.update_quota_from_response(payload.get("quota"))
+    if payload.get("quota"):
+        cloud_account.update_quota_from_response(payload.get("quota"))
     return {
         "ok": True,
         "provider": "moviedb-cloud",
         "model": payload.get("model") or "deepseek-flash",
+        "ai_mode": payload.get("ai_mode") or cloud_account.llm_cloud_mode(),
+        "unlimited": bool(payload.get("unlimited", True)),
         "quota": payload.get("quota") or {},
         "elapsed": round(time.monotonic() - started, 1),
     }

@@ -36,18 +36,67 @@ ADDED_COLUMNS = (
 )
 
 
+def _relax_title_id_constraint(db: sqlite3.Connection) -> bool:
+    """将旧版 title_basic 仅允许 tt* 主键的 CHECK 约束平滑升级为支持 tmdb-* 与 local-* 兜底主键。"""
+    row = db.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'title_basic'"
+    ).fetchone()
+    if not row or not row[0]:
+        return False
+    create_sql = row[0]
+    if "tmdb-*" in create_sql or "title_id GLOB 'tt[0-9]*'" not in create_sql:
+        return False
+
+    import re
+    upgraded_sql, count = re.subn(
+        r"CHECK\s*\(\s*title_id\s+GLOB\s+'tt\[0-9\]\*'\s*\)",
+        "CHECK (title_id GLOB 'tt[0-9]*' OR title_id GLOB 'tmdb-*' OR title_id GLOB 'local-*')",
+        create_sql,
+        count=1,
+    )
+    if count == 0:
+        return False
+    upgraded_sql = re.sub(
+        r'CREATE\s+TABLE\s+(?:"title_basic"|title_basic)\b',
+        'CREATE TABLE title_basic__upgrade',
+        upgraded_sql,
+        count=1,
+    )
+
+    columns = [col[1] for col in db.execute("PRAGMA table_info(title_basic)")]
+    col_list = ", ".join(f'"{name}"' for name in columns)
+    db.execute("PRAGMA foreign_keys = OFF")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(upgraded_sql)
+        db.execute(f"INSERT INTO title_basic__upgrade ({col_list}) SELECT {col_list} FROM title_basic")
+        db.execute("DROP TABLE title_basic")
+        db.execute("ALTER TABLE title_basic__upgrade RENAME TO title_basic")
+        db.execute("COMMIT")
+    except Exception:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+        raise
+    finally:
+        db.execute("PRAGMA foreign_keys = ON")
+    return True
+
+
 def upgrade_library(database_path: str | Path) -> list[str]:
-    """给旧媒体库补上新增的列，返回补上的列名；媒体库不存在或已是最新时什么都不做。"""
+    """给旧媒体库补上新增的列与主键约束升级，返回变更项；媒体库不存在或已是最新时什么都不做。"""
     database_path = Path(database_path)
     if not database_path.is_file() or database_path.stat().st_size == 0:
         return []
     added = []
-    with closing(connect_writable(database_path)) as db, db:
-        for table, column, kind in ADDED_COLUMNS:
-            existing = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
-            if existing and column not in existing:
-                db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
-                added.append(column)
+    with closing(connect_writable(database_path)) as db:
+        with db:
+            for table, column, kind in ADDED_COLUMNS:
+                existing = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                if existing and column not in existing:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                    added.append(column)
+        if _relax_title_id_constraint(db):
+            added.append("title_basic_id_format")
     return added
 
 

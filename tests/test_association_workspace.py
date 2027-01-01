@@ -57,10 +57,16 @@ def test_linked_files_follow_snapshot_permission_boundary(workspace):
     assert response.status_code == 503 and response.json["read_only"]
 
 
-def test_old_drive_url_keeps_all_actions_in_association(workspace):
+@pytest.mark.parametrize("tab", ["associate", "drives"])
+def test_media_ignores_removed_tabs(workspace, tab):
     client, _ = workspace
-    redirect = client.get("/media?tab=drives&source=/A")
-    assert redirect.status_code == 302 and redirect.headers["Location"].endswith("/media/sources?source=/A")
+    response = client.get("/media", query_string={"tab": tab, "source": "/A"})
+    assert response.status_code == 200
+    assert "data-association-workspace" not in response.get_data(as_text=True)
+
+
+def test_sources_page_keeps_all_association_actions(workspace):
+    client, _ = workspace
     response = client.get("/media/sources")
     text = response.get_data(as_text=True)
     assert response.status_code == 200

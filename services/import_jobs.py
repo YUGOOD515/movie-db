@@ -12,11 +12,13 @@ import re
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from contextlib import closing
 from pathlib import Path
 
 from models import import_store as job_store
 from models.database import connect_database
+from models.identifiers import is_valid_title_id
 from queries.association import get_file_targets
 from services import import_runtime as runtime
 from services import background
@@ -25,6 +27,8 @@ logger = logging.getLogger(__name__)
 _lock = threading.RLock()
 _runners = {}
 _owner = uuid.uuid4().hex
+# 只复用最近的 TMDB 资料。队列与映射在本地库中，进程重启后按需重新取资料。
+_bundles = OrderedDict()
 
 
 _connect = job_store._connect
@@ -44,21 +48,96 @@ def same_version(current, expected):
     return (size == expected[0] or None in (size, expected[0])) and same_instant(modified, expected[1]) and same_instant(added, expected[2])
 
 
-def submit(database, image_root, selections):
+def submit_ready(database, *, only=None, cancel=None, image_root=None, ready_records=None, batch_id=None,
+                 directory_policy=False):
+    """将本轮已核验的文件交给与手动关联相同的持久队列。"""
+    from collections import Counter
+    from models import local_store
+    from services import paths, recognition
+    from services.media_discovery import scan_status
+
+    records = scan_status(database, for_import=True)["records"] if ready_records is None else ready_records
+    modes = local_store.root_modes(database) if directory_policy else None
+    counts = Counter(item["path"] for record in records for item in record["files"])
+    ignored = local_store.ignored_paths(database)
+    candidates = []
+    for record in records:
+        if only is not None and record["path"] != only:
+            continue
+        if modes is not None:
+            # 不用字符串前缀推测授权。重叠根目录或跨目录的分组留给人工确认。
+            owners = {root for item in record["files"] for root in modes if item["path"].startswith(root + "/")}
+            if len(owners) != 1:
+                continue
+            root = next(iter(owners))
+            if (not modes[root] or record.get("root", root) != root
+                    or not all(item["path"].startswith(root + "/") for item in record["files"])):
+                continue
+        match = record.get("recognition") or {}
+        title = match.get("title") or {}
+        if (match.get("status") != "ready" or record.get("incomplete") or match.get("issues")
+                or match.get("confidence", 0) < recognition.READY
+                or not is_valid_title_id(title.get("title_id") or "")
+                or title.get("media_type") not in ("movie", "tv")):
+            continue
+        tv = title["media_type"] == "tv"
+        positions = match.get("positions") or {}
+        if tv and (match.get("coverage") != 1 or match.get("missing_episode_ids") or match.get("unmatched_episodes") or not all(
+                isinstance(positions.get(item["path"]), (list, tuple)) and len(positions[item["path"]]) == 2
+                and all(isinstance(n, int) and n >= minimum for n, minimum in zip(positions[item["path"]], (0, 1)))
+                for item in record["files"])):
+            continue
+        for item in record["files"]:
+            path = item["path"]
+            if counts[path] != 1 or any(path == root or path.startswith(root + "/") for root in ignored):
+                continue
+            season, episode = positions[path] if tv else (None, None)
+            candidates.append((title["title_id"], item, season, episode))
+    if not candidates:
+        return []
+
+    # 不把机器识别当成人工确认来学习别名。每批最多 1000 个文件，即使全部拆开也不超队列上限。
+    jobs = []
+    with runtime.write_lock:
+        if cancel is not None and cancel.is_set():
+            return []
+        versions = {item["path"]: _signature(item) for _, item, _, _ in candidates}
+        blocked = job_store.previously_submitted(database, versions)
+        if ready_records is not None:
+            with closing(connect_database(database)) as db:
+                blocked.update(get_file_targets(db, versions))
+        selections = [{"title_id": title_id, "items": [{"path": item["path"], "season_number": season,
+                                                        "episode_number": episode}]}
+                      for title_id, item, season, episode in candidates if item["path"] not in blocked]
+        for offset in range(0, len(selections), 1000):
+            if cancel is not None and cancel.is_set():
+                break
+            batch = selections[offset:offset + 1000]
+            jobs.extend(submit(database, image_root or paths.IMAGE_ROOT, batch, expected=versions,
+                               ready_records=ready_records, batch_id=batch_id)["jobs"])
+    return jobs
+
+
+def submit(database, image_root, selections, *, expected=None, ready_records=None, batch_id=None):
     from services.media_discovery import canonical_path, scan_status
 
     if not isinstance(selections, list) or not 1 <= len(selections) <= 1000:
         raise ValueError("请选择 1–1000 项待关联内容。")
-    scan = scan_status(database, prune=False)
+    scan = (scan_status(database, prune=False) if ready_records is None
+            else {"records": ready_records, "incremental": True})
+    if batch_id:
+        scan["batch"] = batch_id
     discovered = {item["path"]: item for record in scan["records"] for item in record["files"]}
     groups, seen = {}, set()
     for selection in selections:
-        if not isinstance(selection, dict) or not re.fullmatch(r"tt[0-9]+", str(selection.get("title_id", ""))):
-            raise ValueError("作品 IMDb ID 无效。")
+        if not isinstance(selection, dict) or not is_valid_title_id(str(selection.get("title_id", ""))):
+            raise ValueError("作品编号无效。")
         items = selection.get("items")
         if not isinstance(items, list) or not items:
             raise ValueError("请选择要关联的视频。")
         group = groups.setdefault(selection["title_id"], {"items": [], "sources": [], "versions": {}})
+        if isinstance(selection.get("custom_title"), dict):
+            group["custom_title"] = selection["custom_title"]
         source = selection.get("source_name")
         if isinstance(source, str) and source.strip():
             group["sources"].append(source.strip()[:300])
@@ -66,7 +145,7 @@ def submit(database, image_root, selections):
             if not isinstance(item, dict):
                 raise ValueError("视频记录无效。")
             path = canonical_path(item.get("path"))
-            if path not in discovered:
+            if path not in discovered or (expected is not None and expected.get(path) != _signature(discovered[path])):
                 raise ValueError("文件不在本次发现结果中，请刷新待关联列表。")
             if path in seen:
                 raise ValueError("同一文件不能重复提交。")
@@ -85,8 +164,9 @@ def submit(database, image_root, selections):
 status = job_store.status
 
 
-def _claim(database):
-    return job_store._claim(database, _owner)
+def _claim(database, lane=None):
+    jobs = job_store.claim_ready(database, _owner, {lane: 1})
+    return jobs[0][1] if jobs else None
 
 
 _progress = job_store._progress
@@ -140,7 +220,63 @@ def _failure_summary(rows, imported):
 def _execute(database, row):
     from services.task_progress import Reporter
     with Reporter(database, row) as reporter:
-        _execute_observed(database, row, reporter)
+        result = json.loads(row["result"] or "{}")
+        if result.get("background"):
+            _execute_background(database, row, reporter, result)
+        else:
+            _execute_observed(database, row, reporter)
+
+
+def _handoff(database, row, reporter, result, phase, bundle):
+    if bundle is not None:
+        with _lock:
+            _bundles[row["job_id"]] = bundle
+            while len(_bundles) > 48:
+                _bundles.popitem(last=False)
+    job_store.handoff(database, row, result, phase, reporter.snapshot())
+
+
+def _execute_background(database, row, reporter, result):
+    from services.media_import import enrich_linked
+    from connectors import events
+
+    job_id, title_id = row["job_id"], row["title_id"]
+    result.pop("warning", None)
+    payload = json.loads(row["payload"])
+    written = {entry["path"] for entry in result["rows"] if entry["written"]}
+    items = [item for item in payload["items"] if item["path"] in written]
+    with _lock:
+        bundle = _bundles.pop(job_id, None)
+
+    def guard():
+        _guard(database, job_id, row["owner"])
+        with closing(connect_database(database)) as db:
+            linked = get_file_targets(db, written)
+        if not items or not all(_same_target(linked.get(item["path"]), title_id, item) for item in items):
+            raise ValueError("关联已变化，停止补齐资料。")
+        return {target["title_id"] for target in linked.values()}
+
+    phase = result["background"]
+    try:
+        targets = guard()
+        bundle, retry, warning = enrich_linked(database, row["image_root"], title_id, targets, bundle, phase, guard)
+    except Exception as error:
+        reporter.event("issue", stage="image", **events.error_info(error))
+        retry, warning, bundle = 5, True, None
+    if phase == "poster":
+        # 主图失败时图库阶段会再次检查本地缺图，不能因此推迟其他资料。
+        _handoff(database, row, reporter, result, "extras", bundle)
+        return
+    if row["attempts"] >= 3:
+        retry = 0
+    if not retry:
+        if warning or any(stage["failed"] for stage in reporter.snapshot()["stages"].values()):
+            result["warning"] = "视频已关联，部分图片或评分暂未补齐。"
+        if not result["valid"] or not result.get("warning"):
+            result.pop("background", None)  # 逐文件重试时回到核心阶段
+    reporter.finish()
+    state = "queued" if retry else "complete" if result["valid"] else "failed"
+    job_store.finish(database, row, state, result, result.get("error", ""), retry)
 
 
 def _execute_observed(database, row, reporter):
@@ -178,12 +314,13 @@ def _execute_observed(database, row, reporter):
         offset = len(written - {item["path"] for item in items})
         versions = {item["path"]: payload["versions"][item["path"]] for item in items}
         reporter.progress("write", len(written), len(payload["items"]))
+        background = []
         result = complete_association(library_database=database, image_root=row["image_root"],
-            payload={"title_id": payload["title_id"], "items": items},
+            payload={"title_id": payload["title_id"], "items": items, **({"custom_title": payload["custom_title"]} if payload.get("custom_title") else {})},
             on_progress=lambda phase, done, total: reporter.progress(phase, done + offset, len(payload["items"])),
             probe_cache=json.loads(row["probes"]),
             on_probe=lambda path, probe: _checkpoint(database, job_id, row["owner"], path, probe),
-            defer_enrichment=True, allow_existing=True,
+            defer_enrichment=True, allow_existing=True, background=background,
             commit_guard=lambda: _guard(database, job_id, row["owner"], versions, payload["title_id"], items),
             expected_files=payload["versions"]) if items else {"rows": []}
         newly_written = {item["path"] for item in result.get("rows", []) if item.get("written")}
@@ -210,6 +347,9 @@ def _execute_observed(database, row, reporter):
         retry = max(result.get("retry_after", 0), result.get("enrichment_retry_after", 0)) if row["attempts"] < 3 else 0
         public_result = {key: result.get(key) for key in ("valid", "imported", "error")}
         public_result["rows"] = [{key: item.get(key) for key in ("index", "path", "error", "written")} for item in result.get("rows", [])]
+        if background and not retry:
+            _handoff(database, row, reporter, public_result, "poster", background[0])
+            return
         state = "queued" if retry else "complete" if result["valid"] else "failed"
         error = "" if result["valid"] else result.get("error") or "部分文件需要核对。"
         if result["valid"] and result.get("enrichment_warning") and not retry:
@@ -227,22 +367,30 @@ def _execute_observed(database, row, reporter):
 
 def _run(database, stop):
     active = {}
+    lanes = {}
+    changed = threading.Event()
+
+    def execute(row):
+        try:
+            _execute(database, row)
+        finally:
+            # 交接主海报、补图或释放名额时立即调度，不必每个阶段都等一次轮询。
+            changed.set()
+
     try:
         while not stop.is_set() and Path(database).is_file():
+            changed.clear()
             active = {key: thread for key, thread in active.items() if thread.is_alive()}
             core_limit = runtime.setting("IMPORT_TITLE_CONCURRENCY", 4, 16)
-            phases = job_store.running_phases(database, _owner)
-            preparing = sum(not phases.get(job_id, {}).get("core") for job_id in active)
-            # Optional work has its own bounded window. A slow CDN must not
-            # monopolize every title slot while the probe pool sits idle.
-            while preparing < core_limit and len(active) < min(32, core_limit * 4):
-                row = _claim(database)
-                if not row:
-                    break
-                thread = threading.Thread(target=_execute, args=(database, row), name="title-import", daemon=True)
+            lanes = {key: lanes[key] for key in active}
+            slots = {"core": core_limit, "poster": 2, "extras": 6}
+            for lane in lanes.values():
+                slots[lane] -= 1
+            for lane, row in job_store.claim_ready(database, _owner, slots):
+                thread = threading.Thread(target=execute, args=(row,), name=f"title-{lane}", daemon=True)
                 active[row["job_id"]] = thread
+                lanes[row["job_id"]] = lane
                 thread.start()
-                preparing += 1
             next_at = job_store.heartbeat_and_next(database, _owner, active)
             if not active and next_at is None:
                 with _lock:
@@ -266,7 +414,7 @@ def _run(database, stop):
                     _runners[key] = (timer, stop)
                     timer.start()
                 return
-            stop.wait(.5 if active or next_at is None else max(.1, min(5, next_at - time.time())))
+            changed.wait(.5)
     except Exception:
         logger.exception("Import dispatcher stopped")
     finally:

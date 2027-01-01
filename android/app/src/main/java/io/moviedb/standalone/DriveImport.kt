@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,7 +50,7 @@ private fun copyBackup(context: Context, uri: Uri): File {
 }
 
 @Composable
-internal fun DriveImport(actions: Actions, back: () -> Unit) {
+internal fun DriveImport(actions: Actions, onboarding: Boolean = false, back: () -> Unit) {
     val context = LocalContext.current
     var backup by remember { mutableStateOf<File?>(null) }
     var entries by remember { mutableStateOf<List<JSONObject>?>(null) }
@@ -71,13 +73,22 @@ internal fun DriveImport(actions: Actions, back: () -> Unit) {
             }
         }
     }
-    Pane("从 AList 导入", { if (!actions.busy) back() }) {
+    fun applyImport() {
+        actions.post("/manager/drives/import-alist", json("action" to "apply",
+            "path" to backup!!.path, "mounts" to JSONArray(selected))) {
+            backup?.delete()
+            outcome = it
+            actions.refresh()
+        }
+    }
+    val content: LazyListScope.() -> Unit = content@{
+        if (onboarding) item { Text("从 AList 导入", style = MaterialTheme.typography.titleLarge) }
         val result = outcome
         if (result != null) {
             item { Text(result.text("message")) }
             items(result.rows("results")) { row -> Text(row.text("mount") + " · " + row.text("message")) }
-            item { Button(back) { Text("完成") } }
-            return@Pane
+            if (!onboarding) item { Button(back) { Text("完成") } }
+            return@content
         }
         item {
             Muted("选择自己的 AList 或 OpenList 数据库（data.db）或 JSON 备份。确认导入后才会检测并保存所选网盘。")
@@ -97,13 +108,17 @@ internal fun DriveImport(actions: Actions, back: () -> Unit) {
                 }
             }
         }
-        if (entries != null) item {
-            Button({ actions.post("/manager/drives/import-alist", json("action" to "apply",
-                "path" to backup!!.path, "mounts" to JSONArray(selected))) {
-                backup?.delete()
-                outcome = it
-                actions.refresh()
-            } }, enabled = !actions.busy && selected.isNotEmpty()) { Text("确认导入 ${selected.size} 个挂载") }
+        if (!onboarding && entries != null) item {
+            Button(::applyImport, enabled = !actions.busy && selected.isNotEmpty()) { Text("确认导入 ${selected.size} 个挂载") }
         }
     }
+    if (onboarding) {
+        Column(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MovieLayout.gap), content = content)
+            SetupNavigation(back, !actions.busy, outcome != null || selected.isNotEmpty(),
+                if (outcome != null) "完成" else "确认导入") {
+                if (outcome != null) back() else applyImport()
+            }
+        }
+    } else Pane("从 AList 导入", { if (!actions.busy) back() }, content = content)
 }

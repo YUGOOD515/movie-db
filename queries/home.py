@@ -1,6 +1,7 @@
 from sqlite3 import Connection
 
 from queries._shared import CARD_ARTWORK_SQL, dictionaries, query_title_cards
+from queries.catalog import query_catalog
 from queries.collection import get_collections
 
 
@@ -81,18 +82,6 @@ def get_recently_added(
     )
 
 
-def get_genre_titles(db: Connection, title_type: str) -> list[dict]:
-    return query_title_cards(
-        db,
-        where_sql="title.title_type = ? AND title.genres IS NOT NULL",
-        parameters=(title_type,),
-        order_sql=(
-            "title.average_rating DESC, title.num_votes DESC, "
-            "title.display_title COLLATE NOCASE"
-        ),
-    )
-
-
 def get_unwatched(
     db: Connection,
     limit: int | None = 12,
@@ -153,8 +142,8 @@ def get_top_rated_movies(
     )
 
 
-def get_featured_titles(db: Connection, limit: int = 6, *, portrait: bool = False) -> list[dict]:
-    """首页主视觉：桌面需要横图，安卓优先横图也允许仅有海报的作品，但绝不放完全无图的条目。"""
+def get_featured_titles(db: Connection, limit: int = 6) -> list[dict]:
+    """先筛选已录入横版海报的作品，再按入库时间取首页轮播。"""
     rows = query_title_cards(
         db,
         where_sql="""
@@ -163,13 +152,9 @@ def get_featured_titles(db: Connection, limit: int = 6, *, portrait: bool = Fals
                 SELECT 1
                   FROM title_artwork AS artwork
                  WHERE artwork.title_id = title.title_id
-                   AND (
-                       artwork.artwork_type = 'landscape_poster'
-                       OR (? AND artwork.artwork_type = 'poster')
-                   )
+                   AND artwork.artwork_type = 'landscape_poster'
             )
         """,
-        parameters=(portrait,),
         order_sql=(
             "title.added_at DESC, title.updated_at DESC, "
             "title.display_title COLLATE NOCASE"
@@ -209,12 +194,11 @@ def get_featured_titles(db: Connection, limit: int = 6, *, portrait: bool = Fals
 
 def query_home(db: Connection, *, portrait: bool = False) -> dict:
     return {
-        "featured": get_featured_titles(db, portrait=portrait),
+        "featured": get_featured_titles(db),
         "recent_watch": get_recently_watched(db),
         "collections": get_collections(db),
         "recent_added": get_recently_added(db),
-        "movie_genres": [] if portrait else get_genre_titles(db, "movie"),
-        "series_genres": [] if portrait else get_genre_titles(db, "series"),
+        "genre_titles": [] if portrait else query_catalog(db),
         "unwatched": get_unwatched(db),
-        "top_movies": get_top_rated_movies(db),
+        "top_movies": [],
     }

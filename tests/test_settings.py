@@ -64,6 +64,9 @@ def test_settings_page_renders_registry_and_setup_redirects(env):
             assert f'data-status="{group.id}"' in html  # 每组标题下都有状态行
     for name in settings.FIELDS:
         assert f'name="{name}"' in html
+    assert 'data-tab="sources"' in html
+    assert "data-settings-sources" in html
+    assert "data-drive-list" in html
 
 
 def test_state_reports_secrets_as_saved_only(env):

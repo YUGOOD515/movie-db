@@ -84,9 +84,9 @@ class TmdbTitleTest(unittest.TestCase):
         self.assertNotIn("season/1/episode/1/external_ids", ",".join(id_requests))
         positions = {item["episode_number"]: item["title_basic"]["title_id"] for item in metadata["episodes"]}
         self.assertEqual(positions[1], "tt0000001")
-        self.assertNotIn(2, positions)  # TMDB has no IMDb ID
-        self.assertNotIn(5, positions)  # Conflicts with an existing relation
-        self.assertEqual(len(positions), 23)
+        self.assertEqual(positions[2], "tmdb-ep-1396-s1e2")  # 无 IMDb ID 自动回退 TMDB 兜底单集编号
+        self.assertEqual(positions[5], "tmdb-ep-1396-s1e5")  # 冲突的 IMDb ID 被安全跳过并回退兜底编号
+        self.assertEqual(len(positions), 25)
         first = metadata["episodes"][0]["title_basic"]
         self.assertEqual((first["title_type"], first["genres"], first["start_year"], first["runtime_minutes"]),
                          ("episode", "Crime", 2008, 47))

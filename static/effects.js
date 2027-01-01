@@ -7,7 +7,7 @@ const reduceMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 const finePointerQuery = window.matchMedia("(hover: hover) and (pointer: fine)");
 const isReduced = () => reduceMotionQuery.matches;
 const isFinePointer = () => finePointerQuery.matches;
-const { animate, inView, stagger } = window.Motion || {};
+const { animate, stagger } = window.Motion || {};
 const EASE = [0.16, 1, 0.3, 1];
 
 // ---------------------------------------------------------------------------
@@ -33,12 +33,13 @@ function bindPlaceholders(scope = document) {
     scope.querySelectorAll("[data-blurhash]:not([data-blurhash-bound])").forEach((element) => {
         element.setAttribute("data-blurhash-bound", "");
         const image = element.querySelector("img.media-cover");
-        if (!image || (image.complete && image.naturalWidth)) {
+        if (!image || !image.hasAttribute("src") || (image.complete && image.naturalWidth)) {
             return;
         }
         try {
-            const ratio = element.clientWidth ? element.clientHeight / element.clientWidth : 0.5625;
-            element.style.backgroundImage = `url(${placeholderUrl(element.dataset.blurhash, ratio || 0.5625)})`;
+            const width = Number(image.getAttribute("width")), height = Number(image.getAttribute("height"));
+            const ratio = width && height ? height / width : 0.5625;
+            element.style.backgroundImage = `url(${placeholderUrl(element.dataset.blurhash, ratio)})`;
         } catch {
             return;
         }
@@ -133,48 +134,22 @@ function destroyAllTilt() {
     });
 }
 
-function bindTilt(scope = document) {
-    if (!isFinePointer() || isReduced() || !window.VanillaTilt) {
-        return;
-    }
-    const cards = [...scope.querySelectorAll("[data-tilt-card]:not([data-tilt-bound])")];
-    if (!cards.length) {
-        return;
-    }
+// pointerover 早于 mouseenter，第一次悬停就能接管，滚动时无需给整排海报创建反光层。
+document.addEventListener("pointerover", event => {
+    if (event.pointerType !== "mouse" || !isFinePointer() || isReduced() || !window.VanillaTilt) return;
+    const card = event.target.closest("[data-tilt-card]");
+    if (!card || card.contains(event.relatedTarget)) return;
+    if (activeTiltCard && activeTiltCard !== card) resetTiltCard(activeTiltCard);
+    activeTiltCard = card;
+    if (card.hasAttribute("data-tilt-bound")) return;
     bindTiltGuards();
-    cards.forEach((card) => {
-        card.setAttribute("data-tilt-bound", "");
-        if (tiltListenersBound.has(card)) {
-            return;
-        }
+    if (!tiltListenersBound.has(card)) {
         tiltListenersBound.add(card);
-        card.addEventListener("pointerenter", (event) => {
-            if (!card.hasAttribute("data-tilt-bound")) {
-                return;
-            }
-            if (event.pointerType && event.pointerType !== "mouse") {
-                resetTiltCard(card, true);
-                return;
-            }
-            if (activeTiltCard && activeTiltCard !== card) {
-                resetTiltCard(activeTiltCard);
-            }
-            activeTiltCard = card;
-        }, { passive: true });
-        card.addEventListener("pointerleave", () => {
-            if (!card.hasAttribute("data-tilt-bound")) {
-                return;
-            }
-            resetTiltCard(card);
-        }, { passive: true });
-        card.addEventListener("pointercancel", () => {
-            if (!card.hasAttribute("data-tilt-bound")) {
-                return;
-            }
-            resetTiltCard(card, true);
-        }, { passive: true });
-    });
-    window.VanillaTilt.init(cards, {
+        card.addEventListener("pointerleave", () => resetTiltCard(card), { passive: true });
+        card.addEventListener("pointercancel", () => resetTiltCard(card, true), { passive: true });
+    }
+    card.setAttribute("data-tilt-bound", "");
+    window.VanillaTilt.init(card, {
         max: 7,
         speed: 260,
         scale: 1.035,
@@ -183,17 +158,13 @@ function bindTilt(scope = document) {
         "max-glare": 0.22,
         gyroscope: false,
     });
-}
+}, { passive: true });
 
 // ---------------------------------------------------------------------------
 // 入场动画（Motion）：仅首访触发，总时长约 300ms，不隐藏剩余卡片；
 // 快滚或前进 / 后退返回时跳过动画、保持静止。
 // ---------------------------------------------------------------------------
 const REVEAL_LIMIT = 6;
-let fastScrolling = false;
-let lastScrollY = window.scrollY;
-let lastScrollAt = performance.now();
-let fastScrollResetTimer = 0;
 
 function revealAllInstantly() {
     root.classList.remove("motion-reveal");
@@ -207,12 +178,7 @@ function revealSection(section, { instant = false } = {}) {
         return;
     }
     section.classList.add("is-revealed");
-    if (instant || fastScrolling || isReduced() || !animate) {
-        return;
-    }
-    const rect = section.getBoundingClientRect();
-    // 已经滚出视口上方或距离视口很远的区块不再补播入场
-    if (rect.bottom < 0 || rect.top > window.innerHeight * 1.05) {
+    if (instant || isReduced() || !animate) {
         return;
     }
     const header = section.querySelector(":scope > header");
@@ -234,59 +200,41 @@ function revealSection(section, { instant = false } = {}) {
     }
 }
 
-function sweepVisibleSections(instant = false) {
-    document.querySelectorAll(".library-section:not(.is-revealed)").forEach((section) => {
-        const rect = section.getBoundingClientRect();
-        if (rect.top < window.innerHeight * 1.05) {
-            revealSection(section, { instant: instant || rect.bottom < 40 });
-        }
-    });
-}
-
 function bindReveal() {
-    if (!root.classList.contains("motion-reveal")) {
-        return;
-    }
+    if (!root.classList.contains("motion-reveal")) return;
     const navType = performance.getEntriesByType?.("navigation")?.[0]?.type;
-    if (!animate || !inView || isReduced() || navType === "back_forward" || window.scrollY > 120) {
+    const sections = document.querySelectorAll(".library-section");
+    if (!sections.length || !animate || !window.IntersectionObserver || isReduced() || navType === "back_forward" || window.scrollY > 120) {
         revealAllInstantly();
         return;
     }
 
-    inView(".library-section", (section) => revealSection(section), { amount: 0.05 });
-    // 首屏立即可见的区块立刻开始，不额外等观察器回调。
-    sweepVisibleSections(false);
-
-    let scrollSweepFrame = 0;
-    const onScroll = () => {
+    // 用观察器提供的坐标判断入场，滚动中不逐帧查询整页区块或强制布局。
+    let remaining = sections.length;
+    let lastY = window.scrollY, lastTime = performance.now(), fastUntil = 0;
+    function trackSpeed() {
         const now = performance.now();
-        const currentY = window.scrollY;
-        const deltaY = Math.abs(currentY - lastScrollY);
-        const dt = Math.max(16, now - lastScrollAt);
-        lastScrollY = currentY;
-        lastScrollAt = now;
-        if (deltaY > 480 || (deltaY / dt) > 1.5) {
-            fastScrolling = true;
-            clearTimeout(fastScrollResetTimer);
-            fastScrollResetTimer = window.setTimeout(() => { fastScrolling = false; }, 180);
+        const delta = Math.abs(window.scrollY - lastY);
+        if (delta > 480 || delta / Math.max(16, now - lastTime) > 1.5) fastUntil = now + 180;
+        lastY = window.scrollY;
+        lastTime = now;
+    }
+    function finish() {
+        observer.disconnect();
+        window.removeEventListener("scroll", trackSpeed);
+        revealAllInstantly();
+    }
+    const observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+            if (!entry.isIntersecting && entry.boundingClientRect.bottom > 0) continue;
+            observer.unobserve(entry.target);
+            revealSection(entry.target, {instant: performance.now() < fastUntil || entry.boundingClientRect.bottom < 40});
+            if (!--remaining) finish();
         }
-        if (!scrollSweepFrame) {
-            scrollSweepFrame = requestAnimationFrame(() => {
-                scrollSweepFrame = 0;
-                sweepVisibleSections(fastScrolling);
-                if (!document.querySelector(".library-section:not(.is-revealed)")) {
-                    window.removeEventListener("scroll", onScroll);
-                    root.classList.remove("motion-reveal");
-                }
-            });
-        }
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("pageshow", (event) => {
-        if (event.persisted) {
-            revealAllInstantly();
-        }
-    });
+    }, {rootMargin: "0px 0px 40px"});
+    sections.forEach(section => observer.observe(section));
+    window.addEventListener("scroll", trackSpeed, {passive: true});
+    window.addEventListener("pageshow", event => { if (event.persisted) finish(); });
 }
 
 function revealHeroCopy(copy) {
@@ -344,6 +292,8 @@ function bindTransitions() {
             const fromRanked = card.classList.contains("ranked-feature");
             if (fromHero) {
                 card.closest("[data-home-hero]")?.dispatchEvent(new Event("media:navigate"));
+            } else if (fromContinue || fromRanked) {
+                document.querySelector(".home-hero, .detail-hero")?.dispatchEvent(new Event("media:navigate"));
             }
             // 倾斜中的海报先复位，避免快照带着旋转与放大
             const tilted = card.querySelector("[data-tilt-bound]");
@@ -353,13 +303,21 @@ function bindTransitions() {
             let from = "poster";
             let src = "";
             if (fromHero || fromContinue || fromRanked) {
-                const visualSelector = fromHero
-                    ? ".home-hero-media"
-                    : fromRanked
+                let visual = null;
+                let candidateSrc = "";
+                if (fromHero) {
+                    const heroRoot = card.closest("[data-home-hero]");
+                    const stage = heroRoot?.querySelector("[data-hero-stage]");
+                    const activeMedia = stage?.querySelector(".home-hero-media.is-selected");
+                    visual = stage || card.querySelector(".home-hero-media");
+                    candidateSrc = activeMedia?.dataset.transitionSrc || visual?.dataset.transitionSrc || "";
+                } else {
+                    const visualSelector = fromRanked
                         ? ".ranked-feature-card"
                         : "img.media-cover:not(.d-none)";
-                const visual = card.querySelector(visualSelector);
-                const candidateSrc = visual?.dataset.transitionSrc || "";
+                    visual = card.querySelector(visualSelector);
+                    candidateSrc = visual?.dataset.transitionSrc || "";
+                }
                 if (visual && candidateSrc) {
                     from = fromHero ? "hero" : fromRanked ? "ranked" : "continue";
                     src = candidateSrc;
@@ -390,25 +348,16 @@ function bindTransitions() {
     });
 }
 
-function bindAll(scope = document) {
-    bindPlaceholders(scope);
-    bindTilt(scope);
-}
-
 reduceMotionQuery.addEventListener?.("change", () => {
     if (isReduced()) {
         revealAllInstantly();
         destroyAllTilt();
-    } else {
-        bindTilt();
     }
 });
 
 finePointerQuery.addEventListener?.("change", () => {
     if (!isFinePointer()) {
         destroyAllTilt();
-    } else {
-        bindTilt();
     }
 });
 
@@ -417,11 +366,25 @@ const bindMediaFallback = window.bindMediaFallback;
 if (typeof bindMediaFallback === "function") {
     window.bindMediaFallback = (scope) => {
         bindMediaFallback(scope);
-        bindAll(scope || document);
+        bindPlaceholders(scope || document);
     };
 }
 
-bindAll();
+const home = document.querySelector(".home-main");
+if (home && window.IntersectionObserver) {
+    const nearby = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            nearby.unobserve(entry.target);
+            bindPlaceholders(entry.target);
+        }
+    }, {rootMargin: "320px 0px"});
+    home.querySelectorAll(".library-section").forEach(section => nearby.observe(section));
+    const first = home.querySelector(".home-hero-media.is-selected") || home.querySelector(".home-hero-slide.is-selected");
+    if (first) bindPlaceholders(first);
+} else {
+    bindPlaceholders();
+}
 bindReveal();
 bindTransitions();
-window.MediaEffects = { bind: bindAll, revealHeroCopy };
+window.MediaEffects = { bind: bindPlaceholders, revealHeroCopy };

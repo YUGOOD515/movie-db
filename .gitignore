@@ -13,9 +13,11 @@ wheels/
 !.env.example
 
 static/images/
+static/.media-import-*/
 static/icons/*
 !static/icons/ratings/
 !static/icons/drives/
+!static/icons/awards/
 static/thumbnails/
 movie.db
 backups/

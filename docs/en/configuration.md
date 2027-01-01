@@ -32,7 +32,7 @@ Drive request rates, pending-file scanning, the TMDB proxy, the Douban ratings s
 - Settings can only be changed on the computer running MovieDB: they are read-only over a Cloudflare Tunnel and not available in the cloud snapshot.
 - Before a library exists (no `library.db`), `/setup` shows the first-run walkthrough; afterwards it redirects to the settings page.
 
-**Data providers → IMDb data** (数据提供商 → IMDb 数据) offers **Check for updates** and manual / daily / weekly (default) modes. The official ratings and episode tables are downloaded together and built into one local database, `imdb/index.sqlite3` (about 200 MiB); the status line shows when the data was updated, and the compressed sources are temporary. Progress appears in the status line and background tasks, errors on the status line too, and failed updates keep the old index. ETag checks avoid downloading and rebuilding when neither file changed. Once a new index is published, IMDb ratings for every title and episode in the library are updated right away. Scheduled checks run while MovieDB is open and catch up after the next launch. A new index triggers recognition again, without automatically linking files; uncertain identities or episode numbers still require review. This local index is excluded from cloud snapshots.
+**Data providers → IMDb data** (数据提供商 → IMDb 数据) offers **Check for updates** and manual / daily / weekly (default) modes. The official ratings and episode tables are downloaded together and built into one local database, `imdb/index.sqlite3` (about 200 MiB); the status line shows when the data was updated, and the compressed sources are temporary. Progress appears in the status line and background tasks, errors on the status line too, and failed updates keep the old index. ETag checks avoid downloading and rebuilding when neither file changed. Once a new index is published, IMDb ratings for every title and episode in the library are updated right away. Scheduled checks run while MovieDB is open and catch up after the next launch. A new index triggers recognition again and respects each folder’s automatic import setting; uncertain identities or episode numbers still require review. This local index is excluded from cloud snapshots.
 
 ## Wiping data
 
@@ -117,7 +117,7 @@ Mounts and credentials are managed under **Manage → Source data** and stored i
 | `IMPORT_TITLE_CONCURRENCY` | Concurrent core preparations, default 4, range 1–16; enrichment uses separate resource pools |
 | `FFPROBE_CONCURRENCY` | Total ffprobe processes shared by all imports, default 3, range 1–8 |
 | `FFPROBE_PER_SOURCE` | Probe concurrency per first-level mount directory, defaults to the global cap |
-| `IMAGE_CONCURRENCY` | Shared thumbnail/tone processing concurrency, default 2 |
+| `IMAGE_CONCURRENCY` | Shared thumbnail and tone processing concurrency, default 4 on desktop and web, 2 on Android |
 | `PLAYER` | `mpc-hc` / `iina` / `mpv` / `vlc` / `system`; empty picks automatically (the bundled mpv first) |
 | `PLAYER_PATH` | Program path for players other than MPC-HC; when set, the bundled mpv is not used; on macOS this can be an `.app` |
 | `MPC_PATH`, `MPC_WEB_URL` | MPC-HC program path and web interface (default `http://127.0.0.1:13579`) |
@@ -175,7 +175,7 @@ Free API tiers are limited, so every external request goes through `connectors/t
 
 | Service | Known limits | Default | Tune with |
 | --- | --- | --- | --- |
-| TMDB API | Service-dependent limits; retain headroom | 25/s by default, 16 concurrent, no accumulated bursts; image CDN separately, 6 concurrent | `TMDB_RATE` (maximum 30) |
+| TMDB API | Service-dependent limits with headroom | Defaults to 25/s and 16 concurrent requests without accumulated bursts. Cloud image downloads start at 6 concurrent requests and ramp up to 12, with a limit of 10/s. Direct and custom image sources allow up to 6 concurrent requests. | `TMDB_RATE` (maximum 30) |
 | Drives and AList passthrough | Each drive has its own throttling (“too many requests”) | 20/s, 4 concurrent by default, with backoff on throttling errors. Aliyun and 123 use lower service-specific rates | `DRIVE_RATE`, `DRIVE_CONCURRENCY` |
 | AI (DeepSeek) | No per-minute limit; per-account concurrency (flash 2500, v4-pro 500), 429 beyond that | 64 concurrent (halved on 429), up to 8 items per batch | `LLM_CONCURRENCY`, `LLM_BATCH_SIZE` |
 | AI (other OpenAI-compatible) | Free tiers usually allow a dozen to a few dozen requests per minute, tens to thousands per day | 10 per minute, 2 concurrent, up to 20 items per batch | `LLM_RPM`, `LLM_CONCURRENCY`, `LLM_BATCH_SIZE` |

@@ -14,7 +14,9 @@
         <script>
             (() => {
                 try {
-                    document.documentElement.dataset.bsTheme = localStorage.getItem("media-theme") || "dark";
+                    if (!document.documentElement.hasAttribute("data-first-run")) {
+                        document.documentElement.dataset.bsTheme = localStorage.getItem("media-theme") || "dark";
+                    }
                 } catch {}
                 // 从卡片进入时开启共享元素转场（见 effects.js / style.css 的 data-vt-from）
                 try {
@@ -48,23 +50,17 @@
         <title>Media{% block title %}{% endblock %}</title>
     </head>
     <body data-icon-url="{{ url_for('static', filename='vendor/lucide/sprite.svg') }}"{% if read_only %} data-read-only{% endif %}>
-        {# 导航分组：(标题, [(端点, 名称, 图标, 同样高亮该项的其他端点)]) #}
+        {# 导航分组：(标题, [(端点, 名称, 图标, 同样高亮该项的其他端点)]) — 与移动端底栏保持 1:1 一致 #}
         {% set nav_groups = [
             ("浏览", [
-                ("index", "媒体库", "film", ["title_detail"]),
-                ("recent_added_library", "最近添加", "clock", []),
-                ("unwatched_library", "未观看", "play", []),
-                ("top_rated_library", "最受好评", "star", []),
-            ]),
-            ("分类与收藏", [
-                ("catalog", "类别筛选", "layout-grid", []),
+                ("index", "媒体库", "film", ["title_detail", "catalog", "genre_shelf", "decade_shelf"]),
+                ("discover_page", "发现", "compass", ["tv_charts_page", "tv_awards_page"]),
                 ("favorites_library", "收藏", "bookmark", ["collection_detail"]),
             ]),
             ("管理", [
                 ("media", "个性化", "palette", []),
-                ("media_sources", "源数据", "database", []),
             ] + ([] if read_only else [
-                ("settings_page", "设置", "settings", ["setup_page"]),
+                ("settings_page", "设置", "settings", ["setup_page", "media_sources"]),
             ])),
         ] %}
 
@@ -106,6 +102,8 @@
         <main class="{% block main_class %}pt-5 mt-3 pb-5{% endblock %}">
             {% block main %}{% endblock %}
         </main>
+        {# 弹窗与 Bootstrap 追加到 body 的遮罩同层，避免被首页的独立层叠上下文覆盖。 #}
+        {% block modals %}{% endblock %}
         {% with messages = get_flashed_messages(with_categories=true) %}
             <div class="d-none">
                 {% for category, message in messages %}

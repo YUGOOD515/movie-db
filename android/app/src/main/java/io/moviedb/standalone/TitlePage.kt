@@ -12,9 +12,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import android.graphics.ComposeShader
+import android.graphics.LinearGradient
+import android.graphics.PorterDuff
+import android.graphics.Shader
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
@@ -37,8 +46,9 @@ private fun SectionTitle(label: String) {
     Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 5.dp))
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String) -> Unit, back: () -> Unit, edit: (String) -> Unit, motion: TitleMotion) {
+internal fun TitlePage(media: JSONObject, open: (String) -> Unit, play: (String) -> Unit, toast: (String) -> Unit, back: () -> Unit, edit: (String) -> Unit, motion: TitleMotion) {
     val seasons = remember(media) { media.rows("seasons") }
     val initial = media.optJSONObject("selected_episode")
     val initialId = initial?.text("episode_id").orEmpty()
@@ -67,17 +77,18 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             else -> (maxHeight * .56f).coerceIn(326.dp, 520.dp)
         }
         val ratings = remember(media) { media.rows("ratings") }
+        val awardBadge = remember(media) { media.optJSONObject("award_badge") }
         val episodeCount = seasons.sumOf { it.optInt("episode_count") }
         val image = media.text("hero_image").ifEmpty { media.text("poster_path") }
-        val scroll = rememberLazyListState()
+        val scroll = rememberScrollState()
+        val infoOffset = remember { mutableIntStateOf(0) }
+        val extension = coverExtension(maxHeight, wide)
+        val coverWidth = maxWidth
         val versions = playable.rows("versions")
         val menu = buildList {
             add(MenuAction("更换海报和背景", "image") { edit(media.text("media_id")) })
             if (versions.isNotEmpty()) add(MenuAction("查看媒体版本", "list") {
-                scope.launch {
-                    val infoIndex = scroll.layoutInfo.totalItemsCount - versions.size - 1
-                    scroll.animateScrollToItem(infoIndex.coerceAtLeast(0))
-                }
+                scope.launch { scroll.animateScrollTo(infoOffset.intValue) }
             })
             media.rows("external_links").forEach { link ->
                 add(MenuAction("在 ${link.text("label")} 中查看", "external") { external(link.text("url")) })
@@ -145,12 +156,43 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                     if (file.isNotEmpty()) Text(file.joinToString(" · "), color = Color.White.copy(.85f),
                         style = MaterialTheme.typography.bodySmall.tabular)
                 }
-                if (ratings.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(if (wide) 11.dp else 8.dp,
-                        if (wide) Alignment.Start else Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (ratings.isNotEmpty() || awardBadge != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(if (wide) 11.dp else 8.dp,
+                            if (wide) Alignment.Start else Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         ratings.forEach { rating ->
                             RatingBadge(rating) {
                                 if (rating.text("url").isNotBlank()) external(rating.text("url")) else toast(rating.text("title"))
+                            }
+                        }
+                        if (awardBadge != null) {
+                            val awardHref = awardBadge.text("href")
+                            val awardLabel = awardBadge.text("label")
+                            Row(
+                                Modifier
+                                    .combinedClickable(
+                                        onClick = { if (awardHref.isNotBlank()) open(awardHref) },
+                                        onLongClick = { if (awardLabel.isNotBlank()) toast(awardLabel) }
+                                    )
+                                    .semantics { contentDescription = awardLabel.ifBlank { awardBadge.text("category") } },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                AwardEmblem(
+                                    logoUrl = awardBadge.text("logo_url"),
+                                    tint = Color.White,
+                                    modifier = Modifier.height(15.dp).widthIn(max = 26.dp)
+                                )
+                                Text(
+                                    awardBadge.text("category"),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -163,48 +205,47 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             motion.entered.animateTo(1f, tween(if (from != null) 360 else 230))
         }
         val surface = MaterialTheme.colorScheme.background
-        LazyColumn(Modifier.fillMaxSize().graphicsLayer {
+        Column(Modifier.fillMaxSize().graphicsLayer {
             val p = motion.entered.value
             alpha = if (from == null) p else ((p - .2f) / .8f).coerceIn(0f, 1f)
             if (from == null) translationY = (1f - p) * (if (wide) 8.dp else 16.dp).toPx()
-        }.background(surface), state = scroll, contentPadding = PaddingValues(bottom = LocalListBottom.current + 24.dp),
+        }.background(surface).verticalScroll(scroll).padding(bottom = LocalListBottom.current + 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item {
-                Box(Modifier.fillMaxWidth().heightIn(min = hero).onSizeChanged { heroPixels = it.height }.background(Color.Black)) {
-                    if (image.isEmpty()) Landscape(Modifier.matchParentSize()) else Artwork(image, Modifier.matchParentSize())
-                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                        0f to Color.Black.copy(.24f), .3f to Color.Transparent, 1f to Color.Black.copy(.94f))))
-                    Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
-                        listOf(Color.Black.copy(if (wide) .6f else .28f), Color.Transparent))))
-                    DetailBack(back)
-                    MenuButton(Modifier.align(Alignment.TopEnd).topSafePadding()
-                        .padding(top = MovieLayout.actionTop, end = edge - MovieLayout.touchInset), overImage = true, actions = menu)
-                    val inset = 66.dp + WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-                    if (wide) {
-                        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = edge)
-                            .padding(top = inset, bottom = 20.dp), verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            metadata(Modifier.weight(1f))
-                            controls()
-                        }
-                    } else {
-                        Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = edge)
-                            .padding(top = inset, bottom = if (short) 12.dp else edge),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            metadata(Modifier.fillMaxWidth())
-                            controls()
-                        }
+            Box(Modifier.fillMaxWidth().heightIn(min = hero).onSizeChanged { heroPixels = it.height }.background(Color.Black)) {
+                if (image.isEmpty()) {
+                    Landscape(Modifier.matchParentSize())
+                } else {
+                    Artwork(image, Modifier.matchParentSize())
+                    val actualHeight = with(LocalDensity.current) { if (heroPixels > 0) heroPixels.toDp() else hero }
+                    HeroAmbient(remember(image) { listOf(image) }, coverWidth, actualHeight, extension, wide)
+                }
+                TitleScrim(Modifier.matchParentSize(), wide)
+                DetailBack(back)
+                MenuButton(Modifier.align(Alignment.TopEnd).topSafePadding()
+                    .padding(top = MovieLayout.actionTop, end = edge - MovieLayout.touchInset), overImage = true, actions = menu)
+                val inset = 66.dp + WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+                if (wide) {
+                    Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = edge)
+                        .padding(top = inset, bottom = 36.dp), verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        metadata(Modifier.weight(1f))
+                        controls()
+                    }
+                } else {
+                    Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = edge)
+                        .padding(top = inset, bottom = if (short) 20.dp else 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        metadata(Modifier.fillMaxWidth())
+                        controls()
                     }
                 }
             }
-            item {
-                Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (!wide && media.strings("genres").isNotEmpty()) Muted(media.strings("genres").joinToString(" · "))
-                    Synopsis(media.text("overview"))
-                }
+            Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (!wide && media.strings("genres").isNotEmpty()) Muted(media.strings("genres").joinToString(" · "))
+                Synopsis(media.text("overview"))
             }
             if (seasons.isNotEmpty()) {
-                if (seasons.size > 1) item {
+                if (seasons.size > 1) {
                     val seasonsState = rememberLazyListState(seasons.indexOf(season).coerceAtLeast(0))
                     LazyRow(state = seasonsState, contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(seasons) { entry ->
@@ -215,44 +256,42 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
                         }
                     }
                 }
-                item {
-                    key(seasonNumber, initialId) {
-                        val rail = rememberLazyListState(episodes.indexOf(current).coerceAtLeast(0))
-                        val cardWidth = if (wide) 198.dp else 162.dp
-                        val centerOffset = with(androidx.compose.ui.platform.LocalDensity.current) {
-                            ((maxWidth - cardWidth) / 2 - edge).roundToPx().coerceAtLeast(0)
-                        }
-                        LazyRow(state = rail, contentPadding = PaddingValues(horizontal = edge),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            itemsIndexed(episodes, key = { _, ep -> ep.text("episode_id") }) { index, ep ->
-                                val active = ep == current
-                                Column(Modifier.width(cardWidth).clip(MaterialTheme.shapes.small).clickable {
-                                    episodeId = ep.text("episode_id")
-                                    scope.launch { rail.animateScrollToItem(index, -centerOffset) }
-                                }) {
-                                    Box(Modifier.fillMaxWidth().aspectRatio(16f/9).clip(MaterialTheme.shapes.small)
-                                        .background(ink.copy(.1f)).then(if (active) Modifier.border(2.dp, ink, MaterialTheme.shapes.small) else Modifier)) {
-                                        if (ep.text("image").isBlank()) Text("第 ${ep.text("episode_number")} 集", Modifier.align(Alignment.Center))
-                                        else Artwork(ep.text("image"), Modifier.fillMaxSize())
-                                        val progressRatio = (ep.optDouble("progress", 0.0).toFloat() / 100f).coerceIn(0f, 1f)
-                                        if (progressRatio > 0f) {
-                                            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                                                .padding(horizontal = 8.dp, vertical = 6.dp).height(3.dp)
-                                                .clip(CircleShape).background(Color.Black.copy(.42f))) {
-                                                Box(Modifier.fillMaxHeight().fillMaxWidth(progressRatio.coerceAtLeast(.03f))
-                                                    .background(Color.White, CircleShape))
-                                            }
+                key(seasonNumber, initialId) {
+                    val rail = rememberLazyListState(episodes.indexOf(current).coerceAtLeast(0))
+                    val cardWidth = if (wide) 198.dp else 162.dp
+                    val centerOffset = with(LocalDensity.current) {
+                        ((coverWidth - cardWidth) / 2 - edge).roundToPx().coerceAtLeast(0)
+                    }
+                    LazyRow(state = rail, contentPadding = PaddingValues(horizontal = edge),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        itemsIndexed(episodes, key = { _, ep -> ep.text("episode_id") }) { index, ep ->
+                            val active = ep == current
+                            Column(Modifier.width(cardWidth).clip(MaterialTheme.shapes.small).clickable {
+                                episodeId = ep.text("episode_id")
+                                scope.launch { rail.animateScrollToItem(index, -centerOffset) }
+                            }) {
+                                Box(Modifier.fillMaxWidth().aspectRatio(16f/9).clip(MaterialTheme.shapes.small)
+                                    .background(ink.copy(.1f)).then(if (active) Modifier.border(2.dp, ink, MaterialTheme.shapes.small) else Modifier)) {
+                                    if (ep.text("image").isBlank()) Text("第 ${ep.text("episode_number")} 集", Modifier.align(Alignment.Center))
+                                    else Artwork(ep.text("image"), Modifier.fillMaxSize())
+                                    val progressRatio = (ep.optDouble("progress", 0.0).toFloat() / 100f).coerceIn(0f, 1f)
+                                    if (progressRatio > 0f) {
+                                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 6.dp).height(3.dp)
+                                            .clip(CircleShape).background(Color.Black.copy(.42f))) {
+                                            Box(Modifier.fillMaxHeight().fillMaxWidth(progressRatio.coerceAtLeast(.03f))
+                                                .background(Color.White, CircleShape))
                                         }
                                     }
-                                    Text("第 ${ep.text("episode_number")} 集  " + ep.text("episode_name"), Modifier.padding(top = 8.dp),
-                                        style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        color = if (active) ink else ink.copy(.72f))
                                 }
+                                Text("第 ${ep.text("episode_number")} 集  " + ep.text("episode_name"), Modifier.padding(top = 8.dp),
+                                    style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    color = if (active) ink else ink.copy(.72f))
                             }
                         }
                     }
                 }
-                if (current != null) item {
+                if (current != null) {
                     Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(listOf("第 ${current.text("episode_number")} 集", current.text("runtime_label"),
@@ -269,41 +308,38 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
             }
             val cast = media.rows("cast")
             if (cast.isNotEmpty()) {
-                item { Box(Modifier.padding(horizontal = edge)) { SectionTitle("演员阵容") } }
-                item {
-                    LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(cast) { person ->
-                            Column(Modifier.width(if (wide) 80.dp else 76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(Modifier.size(if (wide) 80.dp else 74.dp).clip(RoundedCornerShape(15.dp)).background(ink.copy(.1f)), Alignment.Center) {
-                                    Text(person.text("name").take(1), color = ink.copy(.45f))
-                                    Artwork(person.text("image"), Modifier.fillMaxSize())
-                                }
-                                Text(person.text("name"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(person.text("character"), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.padding(horizontal = edge)) { SectionTitle("演员阵容") }
+                LazyRow(contentPadding = PaddingValues(horizontal = edge), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(cast) { person ->
+                        Column(Modifier.width(if (wide) 80.dp else 76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(if (wide) 80.dp else 74.dp).clip(RoundedCornerShape(15.dp)).background(ink.copy(.1f)), Alignment.Center) {
+                                Text(person.text("name").take(1), color = ink.copy(.45f))
+                                Artwork(person.text("image"), Modifier.fillMaxSize())
                             }
+                            Text(person.text("name"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(person.text("character"), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
-            item {
-                Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("作品信息")
-                    if (media.text("tagline").isNotBlank()) Muted(media.text("tagline"), Modifier.widthIn(max = 600.dp))
-                    Text(listOf(media.text("original_name"),media.text("date_label"),media.text("media_id"))
-                        .filter { it.isNotBlank() }.joinToString(" · "), Modifier.widthIn(max = 600.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium.tabular)
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        media.rows("external_links").forEach { link ->
-                            TextButton({ external(link.text("url")) }) {
-                                Text(link.text("label"))
-                                Spacer(Modifier.width(5.dp))
-                                Glyph("external", ink, Modifier.size(14.dp))
-                            }
+            Column(Modifier.onPlaced { infoOffset.intValue = it.positionInParent().y.toInt() }
+                .padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("作品信息")
+                if (media.text("tagline").isNotBlank()) Muted(media.text("tagline"), Modifier.widthIn(max = 600.dp))
+                Text(listOf(media.text("original_name"),media.text("date_label"),media.text("media_id"))
+                    .filter { it.isNotBlank() }.joinToString(" · "), Modifier.widthIn(max = 600.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium.tabular)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    media.rows("external_links").forEach { link ->
+                        TextButton({ external(link.text("url")) }) {
+                            Text(link.text("label"))
+                            Spacer(Modifier.width(5.dp))
+                            Glyph("external", ink, Modifier.size(14.dp))
                         }
                     }
-                    if (playable.rows("versions").isNotEmpty()) SectionTitle("媒体版本")
                 }
+                if (versions.isNotEmpty()) SectionTitle("媒体版本")
             }
-            items(playable.rows("versions"), key = { "file" + it.text("file_id") }) { version ->
+            for (version in versions) key(version.text("file_id")) {
                 var expanded by rememberSaveable { mutableStateOf(false) }
                 Column(Modifier.padding(horizontal = edge).widthIn(max = MovieLayout.panelWidth).fillMaxWidth().clip(MaterialTheme.shapes.large)
                     .background(ink.copy(.07f)).clickable { expanded = !expanded }.padding(16.dp)) {
@@ -338,6 +374,43 @@ internal fun TitlePage(media: JSONObject, play: (String) -> Unit, toast: (String
 }
 
 @Composable
+private fun TitleScrim(modifier: Modifier, wide: Boolean) {
+    // 宽屏只压暗左侧文字区，避免在浅色背景上出现横贯整张图的暗带。
+    Box(modifier.drawWithCache {
+        val shade = Brush.verticalGradient(
+            0f to Color.Black.copy(.24f), .26f to Color.Transparent,
+            .76f to Color.Black.copy(if (wide) .10f else .48f),
+            .88f to Color.Black.copy(if (wide) .07f else .55f),
+            .96f to Color.Black.copy(if (wide) .02f else .16f),
+            1f to Color.Transparent
+        )
+        val label = if (wide) {
+            val horizontal = LinearGradient(
+                0f, 0f, maxOf(size.width * .61f, 510.dp.toPx()), 0f,
+                intArrayOf(0xff000000.toInt(), 0xe6000000.toInt(), 0x44000000, 0),
+                floatArrayOf(0f, .3f, .69f, 1f), Shader.TileMode.CLAMP
+            )
+            val vertical = LinearGradient(
+                0f, 0f, 0f, size.height,
+                intArrayOf(0, 0x20000000, 0x69000000, 0x88000000.toInt(), 0x73000000, 0x1a000000, 0),
+                floatArrayOf(0f, .25f, .58f, .80f, .91f, .97f, 1f), Shader.TileMode.CLAMP
+            )
+            ShaderBrush(ComposeShader(horizontal, vertical, PorterDuff.Mode.DST_IN))
+        } else null
+        onDrawBehind {
+            drawRect(shade)
+            if (label != null) drawRect(label)
+        }
+    })
+}
+
+internal fun ratingLogoWidth(key: String, height: androidx.compose.ui.unit.Dp) = when (key) {
+    "imdb", "letterboxd" -> height * 2
+    "tmdb" -> height * 2.5f
+    else -> height
+}
+
+@Composable
 private fun RatingBadge(rating: JSONObject, onClick: () -> Unit) {
     val context = LocalContext.current
     val icon = rating.text("icon")
@@ -347,10 +420,7 @@ private fun RatingBadge(rating: JSONObject, onClick: () -> Unit) {
         }.build()
     }
     val height = 15.dp
-    val width = when (rating.text("key")) {
-        "imdb", "letterboxd" -> height * 2
-        else -> height
-    }
+    val width = ratingLogoWidth(rating.text("key"), height)
     Row(Modifier.clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         AsyncImage(request, rating.text("name"), Modifier.size(width, height))
         Text(rating.text("score"), color = Color.White, style = MaterialTheme.typography.bodySmall.tabular,

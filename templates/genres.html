@@ -1,0 +1,23 @@
+{% extends "layout.html" %}
+{% from "_media_cards.html" import genre_card %}
+{% from "_ui.html" import empty_state, page_header %}
+
+{% set title = page_title|default("类型") %}
+{% set param = card_param|default("genre") %}
+{% block title %} - {{ title }}{% endblock %}
+{% block main_class %}home-grid {{ super() }}{% endblock %}
+
+{% block main %}
+    <section class="container-xl">
+        {{ page_header(title) }}
+        {% if cards %}
+            <div class="row row-cols-2 row-cols-md-4 row-cols-lg-6 g-3 g-lg-4">
+                {% for item in cards %}
+                    <div class="col">{{ genre_card(item, param) }}</div>
+                {% endfor %}
+            </div>
+        {% else %}
+            {{ empty_state(empty_message|default("暂无可用类型。")) }}
+        {% endif %}
+    </section>
+{% endblock %}

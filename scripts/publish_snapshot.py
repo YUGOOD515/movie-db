@@ -41,15 +41,29 @@ MAX_KEY_BYTES = 1000
 UPLOAD_WORKERS = 8
 SEED_PATHS = (
     "/",
-    "/recent",
-    "/unwatched",
-    "/top",
+    "/shelves/genre",
+    "/shelves/decade",
+    "/discover",
+    "/tv/charts",
+    "/tv/charts?period=day",
+    "/tv/charts?period=week",
+    "/tv/charts?period=popular",
+    "/tv/charts?period=rated",
+    "/tv/charts?period=airing",
+    # 保留旧快照中已被收藏的周榜地址。
+    "/tv/charts?source=global&period=week",
+    "/tv/awards",
+    "/tv/awards?award=emmy&edition=2026",
+    "/tv/awards?award=golden_globe&edition=2026",
+    "/tv/awards?award=bafta&edition=2026",
+    "/tv/awards?award=magnolia&edition=2026",
+    "/tv/awards?award=baeksang&edition=2026",
     "/catalog",
     "/catalog?type=movie",
     "/catalog?type=series",
     "/favorites",
     "/media",
-    "/media?tab=associate",
+    "/media/sources",
 )
 ATTRIBUTE_PATH = re.compile(r'=\s*"(/[^"\s]*)"')
 FORM_PATTERN = re.compile(r"<form\b([^>]*)>(.*?)</form>", re.S | re.I)

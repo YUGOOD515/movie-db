@@ -1,0 +1,8 @@
+<!-- Lucide 1.63.0 · user-round · scripts/build_icons.py · static/vendor/lucide/LICENSE -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#ffffff" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M7 8a5 5 0 1 0 10 0a5 5 0 1 0 -10 0Z" />
+    <path android:strokeColor="#ffffff" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M20 21a8 8 0 0 0-16 0" />
+</vector>

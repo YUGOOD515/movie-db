@@ -10,18 +10,22 @@
     {% endif %}
 {% endmacro %}
 
+{% macro poster_frame(src, alt, tone_path=none, fallback="film", portrait=false) %}
+    <span class="poster-frame squircle-card {% if portrait %}position-relative{% else %}ratio ratio-poster{% endif %} d-block overflow-hidden bg-body-tertiary shadow-sm"{{ tone_attrs(tone_path) }} data-tilt-card>
+        {% if src %}
+            <img class="media-cover" src="{{ src }}" alt="{{ alt }}" width="500" height="750" loading="lazy" referrerpolicy="no-referrer" data-media-image>
+        {% endif %}
+        {{ image_fallback(src, fallback) }}
+    </span>
+{% endmacro %}
+
 {% macro poster_card(item) %}
     <article class="poster-card h-100">
         <a class="poster-link d-block h-100 text-body text-decoration-none" href="{{ item.detail_url }}" aria-label="查看{{ item.title }}详情">
-            <span class="poster-frame squircle-card ratio ratio-poster d-block overflow-hidden bg-body-tertiary shadow-sm"{{ tone_attrs(item.poster) }} data-tilt-card>
-                {% if item.poster %}
-                    <img class="media-cover" src="{{ url_for('static', filename=item.poster) }}" alt="{{ item.title }}海报" width="500" height="750" loading="lazy" data-media-image>
-                {% endif %}
-                {{ image_fallback(item.poster) }}
-            </span>
+            {{ poster_frame(url_for('static', filename=item.poster) if item.poster else none, item.title ~ '海报', item.poster) }}
             <span class="d-block pt-3">
                 <span class="d-block text-truncate fw-semibold mb-1">{{ item.title }}</span>
-                <span class="d-flex align-items-center gap-2 small text-body-secondary">
+                <span class="poster-meta d-flex align-items-center gap-2 small text-body-secondary">
                     <span>{{ item.type_label }}</span>
                     {% if item.year %}<span>{{ item.year }}</span>{% endif %}
                     {% if item.rating is not none %}
@@ -33,31 +37,7 @@
     </article>
 {% endmacro %}
 
-{% macro backdrop_card(item, rank=none) %}
-    {% if rank %}
-    <article class="ranked-feature">
-        <span class="ranked-number" aria-hidden="true">{{ rank }}</span>
-        <div class="ranked-feature-card squircle-card ratio ratio-16x9 overflow-hidden bg-body-tertiary shadow-sm position-relative"{% if item.backdrop %} data-transition-src="{{ item.backdrop }}"{% endif %}>
-            <div class="ranked-feature-visual"{{ tone_attrs(item.backdrop) }}>
-                {% if item.backdrop %}
-                    <img class="media-cover" src="{{ url_for('static', filename=item.backdrop|card_image) }}" data-transition-src="{{ item.backdrop }}" alt="{{ item.title }}背景图" width="960" height="540" data-media-image>
-                {% endif %}
-                {{ image_fallback(item.backdrop) }}
-                <span class="ranked-feature-overlay position-absolute top-0 start-0 w-100 h-100" aria-hidden="true"></span>
-                <div class="ranked-feature-content position-absolute bottom-0 start-0 end-0 d-flex align-items-end justify-content-between gap-3 p-3 p-lg-4 text-white">
-                    {% if item.logo %}
-                        <img class="ranked-feature-logo flex-shrink-1" data-transition-logo src="{{ url_for('static', filename=item.logo|card_image) }}" alt="" width="320" height="120" data-media-logo>
-                    {% endif %}
-                    <div class="ranked-feature-meta d-flex align-items-center gap-2 ms-auto flex-shrink-0 small fw-semibold">
-                        {% if item.year %}<span>{{ item.year }}</span>{% endif %}
-                        {% if item.rating is not none %}<span class="text-warning">{{ ui_icon('star', 'me-1 icon-filled') }}{{ "%.1f"|format(item.rating) }}</span>{% endif %}
-                    </div>
-                </div>
-                <a class="continue-detail-link position-absolute top-0 start-0 w-100 h-100" href="{{ item.detail_url }}" aria-label="查看{{ item.title }}详情"></a>
-            </div>
-        </div>
-    </article>
-    {% else %}
+{% macro backdrop_card(item) %}
     <article class="continue-card">
         <div class="continue-frame squircle-card ratio ratio-16x9 overflow-hidden bg-body-tertiary shadow-sm position-relative">
             <div class="continue-visual"{{ tone_attrs(item.backdrop) }}>
@@ -82,20 +62,28 @@
             {% if item.subtitle %}<p class="small text-body-secondary text-truncate mb-0">{{ item.subtitle }}</p>{% endif %}
         </div>
     </article>
-    {% endif %}
 {% endmacro %}
 
-{% macro genre_card(item) %}
-    <a class="genre-card squircle-card ratio ratio-genre d-block overflow-hidden bg-body-tertiary shadow-sm text-decoration-none" href="{{ item.detail_url }}"{{ tone_attrs(item.backdrop) }} aria-label="查看{{ item.name }}类别">
-        {% if item.backdrop %}<img class="media-cover" src="{{ url_for('static', filename=item.backdrop|card_image) }}" alt="{{ item.representative_title }}背景图" width="960" height="420" loading="lazy" data-media-image>{% endif %}
-        {{ image_fallback(item.backdrop) }}
-        <span class="genre-overlay position-absolute top-0 start-0 w-100 h-100"></span>
-        <span class="genre-name position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center text-center text-white h3 fw-bold mb-0"><span>{{ ui_icon(item.icon, 'me-2') }}{{ item.name }}</span></span>
+{% macro genre_card(item, param='genre') %}
+    {% set href = url_for('catalog', decade=item.value) if param == 'decade' else url_for('catalog', genre=item.value) %}
+    <a class="genre-card d-block text-body text-decoration-none text-center" href="{{ href }}">
+        <span class="genre-fan d-grid" aria-hidden="true">
+            {% for poster in item.posters or [none] %}
+                <span class="genre-fan-poster ratio ratio-poster squircle-card overflow-hidden bg-body-tertiary">
+                    {% if poster %}<img class="media-cover" src="{{ url_for('static', filename=poster|card_image) }}" alt="" loading="lazy" data-media-image>{% endif %}
+                    {{ image_fallback(poster) }}
+                </span>
+            {% endfor %}
+        </span>
+        <span class="d-flex align-items-center justify-content-center gap-2 small">
+            <span class="fw-semibold text-truncate">{{ item.label }}</span>
+            <span class="text-body-secondary text-nowrap">{{ item.count }} 部</span>
+        </span>
     </a>
 {% endmacro %}
 
 {% macro collection_card(item) %}
-    <a class="collection-card squircle-card border bg-body-tertiary d-flex flex-column flex-lg-row align-items-start align-items-lg-center justify-content-between gap-1 gap-lg-3 p-3 p-lg-4 text-body text-decoration-none h-100" href="{{ item.detail_url }}">
+    <a class="collection-card squircle-card border bg-body-tertiary d-flex flex-column flex-xxl-row align-items-start align-items-xxl-center justify-content-between gap-1 gap-xxl-2 px-2 px-xl-3 py-3 text-body text-decoration-none h-100" href="{{ item.detail_url }}">
         <span class="text-truncate mw-100">{{ ui_icon(item.icon, 'me-2') }}{{ item.name }}</span>
         <span class="small text-body-secondary text-nowrap">{{ item.item_count }} 部</span>
     </a>

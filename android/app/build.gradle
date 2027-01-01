@@ -61,6 +61,7 @@ android {
     }
     sourceSets.smoke.assets.srcDir 'build/generated/smokeBackend'
     sourceSets.libraryTest.assets.srcDir 'build/generated/smokeBackend'
+    sourceSets.main.res.srcDir '../../static/welcome'
     sourceSets.main.jniLibs.srcDir 'build/generated/native'
     sourceSets.smoke.assets.srcDir 'build/generated/samples'
 }
@@ -102,7 +103,9 @@ def backendSources = copySpec {
     from(rootProject.file('..')) {
         include 'app.py', 'models/**/*.py', 'connectors/**/*.py', 'services/**/*.py',
                 'queries/**/*.py', 'viewmodels/**/*.py',
+                'data/tv_awards.json', 'data/tv_charts.json',
                 'static/*.png', 'static/icons/drives/*.svg', 'static/icons/ratings/*.svg',
+                'static/icons/awards/*.svg', 'static/icons/awards/*.png',
                 'migrations/library_schema.sql', '.env.example'
         exclude 'connectors/tmdb_builtin.py'
     }

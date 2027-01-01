@@ -3,8 +3,8 @@ import unittest
 
 from viewmodels.home import build_home_viewmodel
 
-EMPTY = {"featured": [], "recent_watch": [], "collections": [], "recent_added": [], "movie_genres": [],
-         "series_genres": [], "unwatched": [], "top_movies": []}
+EMPTY = {"featured": [], "recent_watch": [], "collections": [], "recent_added": [], "genre_titles": [],
+         "unwatched": [], "top_movies": []}
 
 
 class EmptyHomeTest(unittest.TestCase):
@@ -16,7 +16,7 @@ class EmptyHomeTest(unittest.TestCase):
         with module.app.test_request_context("/"):
             html = module.render_template("index.html", page=build_home_viewmodel(EMPTY))
         self.assertIn("媒体库还是空的", html)
-        self.assertIn("/media/sources", html)
+        self.assertIn("/settings#sources", html)
         self.assertNotIn("尚无播放记录", html)
 
 

@@ -5,7 +5,6 @@
          data-jobs-url="{{ url_for('association_jobs') }}"
          data-linked-url="{{ url_for('linked_association_files') }}"
          data-roots-url="{{ url_for('update_discovery_roots') }}"
-         data-browse-url="{{ url_for('browse_discovery_folders') }}"
          data-ignore-url="{{ url_for('ignore_discovery_record') }}"
          data-recognize-url="{{ url_for('recognize_discovery_record') }}"
          data-poster-url="{{ url_for('import_title_poster') }}"
@@ -77,25 +76,7 @@
         <div class="ui-card"><div class="linked-files" data-linked-files></div></div>
     </section>
 
-    <div class="modal fade" id="root-browser" tabindex="-1" aria-labelledby="root-browser-heading" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-            <div class="modal-content squircle-card">
-                <div class="modal-header border-0 pb-2">
-                    <h2 class="modal-title fs-5" id="root-browser-heading">扫描目录</h2>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
-                </div>
-                <nav class="root-crumbs-bar" aria-label="当前位置"><ol class="root-crumbs d-flex flex-wrap align-items-center gap-1 list-unstyled mb-0 small" data-root-crumbs></ol></nav>
-                <div class="modal-body pt-2">
-                    <ul class="root-folders list-unstyled mb-0" data-root-folders></ul>
-                </div>
-                <div class="modal-footer root-browser-footer">
-                    <span class="root-browser-target small text-body-secondary text-truncate" data-root-target></span>
-                    <button type="button" class="btn btn-sm chip-btn" data-bs-dismiss="modal">取消</button>
-                    <button type="button" class="btn btn-sm media-primary-action px-3" data-root-choose>添加此目录</button>
-                </div>
-            </div>
-        </div>
-    </div>
+    {% include "_root_browser.html" %}
 
     <section class="d-none" data-association-editor aria-labelledby="association-task-heading">
         <nav class="association-crumbs mb-3" aria-label="位置">

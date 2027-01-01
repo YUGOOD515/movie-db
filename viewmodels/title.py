@@ -4,6 +4,7 @@ from collections import defaultdict
 
 from flask import url_for
 
+from models.identifiers import is_imdb_id
 from services.playback import choose_source, select_episode, resume_episode as find_resume_episode, episode_order
 
 from viewmodels.cards import (
@@ -386,12 +387,14 @@ def _build_source_state(
 
 
 def _external_links(title: dict, is_series: bool) -> list[dict]:
-    links = [
-        {
-            "label": "IMDb",
-            "url": f"https://www.imdb.com/title/{title['title_id']}/",
-        }
-    ]
+    links = []
+    if is_imdb_id(title.get("title_id")):
+        links.append(
+            {
+                "label": "IMDb",
+                "url": f"https://www.imdb.com/title/{title['title_id']}/",
+            }
+        )
     if title.get("tmdb_id"):
         links.append(
             {

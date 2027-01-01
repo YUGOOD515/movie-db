@@ -52,7 +52,11 @@ CREATE TABLE title_basic (
     CONSTRAINT title_basic_type_valid
          CHECK (title_type IN ('movie', 'series', 'episode')),
     CONSTRAINT title_basic_id_format
-         CHECK (title_id GLOB 'tt[0-9]*'),
+         CHECK (
+             title_id GLOB 'tt[0-9]*'
+             OR title_id GLOB 'tmdb-*'
+             OR title_id GLOB 'local-*'
+         ),
     CONSTRAINT title_basic_adult_valid
          CHECK (is_adult IN (0, 1)),
     CONSTRAINT title_basic_years_valid

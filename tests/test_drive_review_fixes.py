@@ -40,7 +40,8 @@ def test_public_config_only_exposes_declared_non_secret_fields(env):
     drive_store.save_drive("pan123", "pan123", {
         "access_token": "direct-secret", "expires_at": "derived-expiry", "root_id": "0",
     }, True)
-    page = env["client"].get("/manager/drives", headers=HTML, follow_redirects=True).get_data(as_text=True)
+    page = env["client"].get("/media/sources", headers=HTML).get_data(as_text=True)
+    assert "data-drive-page" in page
     status = env["client"].get("/setup/status").get_data(as_text=True)
     for output in (page, status):
         for secret in ("refresh-secret", "ali-access-secret", "baidu-access-secret", "direct-secret",
@@ -53,7 +54,7 @@ def test_public_config_only_exposes_declared_non_secret_fields(env):
 
 def test_drive_read_and_write_reject_tunnel(env):
     headers = {**ORIGIN, "Cf-Connecting-Ip": "1.2.3.4"}
-    assert env["client"].get("/manager/drives", headers={**HTML, "Cf-Connecting-Ip": "1.2.3.4"}).status_code == 403
+    assert env["client"].get("/setup/status", headers=headers).status_code == 403
     assert env["client"].post("/manager/drives/save", json={}, headers=headers).status_code == 403
     assert env["client"].post("/manager/drives/local/test", headers=headers).status_code == 403
     assert env["client"].post("/manager/drives/local/toggle", headers=headers).status_code == 403

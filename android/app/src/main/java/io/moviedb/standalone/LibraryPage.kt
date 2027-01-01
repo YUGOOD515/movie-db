@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
@@ -28,10 +29,14 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     val target = if (path == "/catalog") path + filters else path
-    LaunchedEffect(target, revision, retry) {
+    ActivePageEffect(target, revision, retry) {
         failed = false
         try {
-            data = withContext(Dispatchers.IO) { JSONObject(nativeCall("browse", target).toString()) }
+            val previous = data
+            data = withContext(Dispatchers.IO) {
+                val next = JSONObject(nativeCall("browse", target).toString())
+                if (path == "/favorites" && previous != null && next.toString() == previous.toString()) previous else next
+            }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             android.util.Log.e("MovieDB", "片库读取失败", e)
@@ -45,10 +50,11 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
             failed -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), Alignment.Center) {
                 Button({ retry++ }) { Text("加载失败，重试") }
             }
-            page == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            detail -> key(page.text("media_id")) { TitlePage(page, play, toast, back, edit, requireNotNull(motion)) }
+            page == null -> if (LocalPageActive.current) CircularProgressIndicator(Modifier.align(Alignment.Center))
+            detail -> key(page.text("media_id")) { TitlePage(page, open, play, toast, back, edit, requireNotNull(motion)) }
             path.startsWith("/shelves/") && page.has("shelves") -> ShelfGrid(page, open, back)
-            path == "/top" -> TopMovies(page, open, back)
+            path == DISCOVER || path.startsWith("/discover") || path.startsWith("/tv/charts") || path.startsWith("/tv/awards") ->
+                DiscoverPage(page, path, open, if (isTab(path)) null else back, toast)
             else -> PosterLibrary(page, path, { filters = it }, open, back)
         }
         if (failed || (detail && page == null)) DetailBack(back)
@@ -124,6 +130,7 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
         val edge = LocalPageEdge.current
         val gap = MovieLayout.gap
         val columns = if (listView) GridCells.Fixed(1) else if (phone) GridCells.Fixed(if (maxWidth < 324.dp) 2 else 3) else GridCells.Adaptive(110.dp)
+        val density = LocalDensity.current
         val secondary = !isTab(path)
         Column {
             PageHeader(page.text("title"), back = if (secondary) back else null, menu = actions,
@@ -175,8 +182,12 @@ private fun PosterLibrary(page: JSONObject, path: String, change: (String) -> Un
                     }
                 }
                 if (showShelves) {
+                    val posterWidth = with(density) {
+                        val available = this@BoxWithConstraints.constraints.maxWidth - 2 * edge.roundToPx()
+                        with(columns) { calculateCrossAxisCellSizes(available, gap.roundToPx()).first().toDp() }
+                    }
                     shelves.forEach { shelf ->
-                        item(span = { GridItemSpan(maxLineSpan) }) { ShelfRow(shelf, 0.dp, open) }
+                        item(span = { GridItemSpan(maxLineSpan) }) { ShelfRow(shelf, 0.dp, posterWidth, open) }
                     }
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text("全部作品", style = MaterialTheme.typography.titleMedium)

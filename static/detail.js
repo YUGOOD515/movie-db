@@ -145,73 +145,50 @@
             }
         }
 
-        function switchBackdrop(backdropUrl, direction) {
+        // 快速选集时只展示最后一次选择。新图解码完成前保留旧图，避免黑帧。
+        let backdropVersion = 0;
+        async function switchBackdrop(backdropUrl, direction) {
+            const version = ++backdropVersion;
             syncSaveBackdrop(backdropUrl);
-            if (!backdropStage) {
-                return;
-            }
+            if (!backdropStage) return;
+            const current = backdropStage.querySelector(".detail-backdrop--active");
+            if (backdropUrl && current?.getAttribute("src") === backdropUrl && current.naturalWidth) return;
 
+            const next = new Image();
+            if (backdropUrl) {
+                next.className = "detail-backdrop detail-backdrop--active";
+                next.alt = "";
+                next.width = 1920;
+                next.height = 1080;
+                next.setAttribute("data-detail-backdrop", "");
+                next.src = backdropUrl;
+                try {
+                    await next.decode();
+                } catch {
+                    if (version !== backdropVersion) return;
+                    backdropUrl = "";
+                    syncSaveBackdrop("");
+                }
+            }
+            if (version !== backdropVersion) return;
+            backdropFallback?.classList.toggle("d-none", !!backdropUrl);
+            backdropFallback?.classList.toggle("d-flex", !backdropUrl);
             if (!backdropUrl) {
-                backdropStage.innerHTML = "";
-                backdropFallback?.classList.remove("d-none");
-                backdropFallback?.classList.add("d-flex");
-                return;
+                backdropStage.replaceChildren();
+            } else if (!current || !next.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+                backdropStage.replaceChildren(next);
+            } else {
+                current.getAnimations().forEach(animation => animation.cancel());
+                current.classList.remove("detail-backdrop--active");
+                backdropStage.replaceChildren(current, next);
+                const offset = direction === "from-left" ? "-4%" : "4%";
+                const fade = next.animate([
+                    { opacity: 0, transform: `translateX(${offset}) scale(1.08)` },
+                    { opacity: 1, transform: "none" },
+                ], { duration: 360, easing: "cubic-bezier(.16, 1, .3, 1)" });
+                fade.onfinish = () => current.remove();
             }
-
-            backdropFallback?.classList.add("d-none");
-            backdropFallback?.classList.remove("d-flex");
-
-            const currentActiveImg = backdropStage.querySelector(".detail-backdrop--active")
-                || backdropStage.querySelector(".detail-backdrop:not(.detail-backdrop--to-left):not(.detail-backdrop--to-right)");
-
-            if (currentActiveImg && (currentActiveImg.getAttribute("src") === backdropUrl || currentActiveImg.src.endsWith(backdropUrl))) {
-                return;
-            }
-
-            // Immediately remove any elements already animating out to keep animation crisp under fast clicks
-            backdropStage.querySelectorAll(".detail-backdrop--to-left, .detail-backdrop--to-right").forEach((el) => el.remove());
-
-            const nextImg = document.createElement("img");
-            const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-            nextImg.className = reducedMotion ? "detail-backdrop detail-backdrop--active" : `detail-backdrop detail-backdrop--${direction}`;
-            nextImg.src = backdropUrl;
-            nextImg.alt = "";
-            nextImg.width = 1920;
-            nextImg.height = 1080;
-            nextImg.setAttribute("data-media-image", "");
-            nextImg.setAttribute("data-detail-backdrop", "");
-
-            backdropStage.appendChild(nextImg);
-            window.bindMediaFallback?.(backdropStage);
-
-            if (reducedMotion) {
-                if (currentActiveImg && currentActiveImg.parentNode === backdropStage) {
-                    currentActiveImg.remove();
-                }
-                return;
-            }
-
-            // Force reflow
-            void nextImg.offsetWidth;
-
-            nextImg.classList.add("detail-backdrop--sliding");
-            if (currentActiveImg) {
-                currentActiveImg.classList.add("detail-backdrop--sliding");
-                currentActiveImg.classList.remove("detail-backdrop--active");
-                currentActiveImg.classList.add(direction === "from-left" ? "detail-backdrop--to-right" : "detail-backdrop--to-left");
-            }
-
-            requestAnimationFrame(() => {
-                nextImg.classList.remove(`detail-backdrop--${direction}`);
-                nextImg.classList.add("detail-backdrop--active");
-            });
-
-            setTimeout(() => {
-                if (currentActiveImg && currentActiveImg.parentNode === backdropStage) {
-                    currentActiveImg.remove();
-                }
-                nextImg.classList.remove("detail-backdrop--sliding");
-            }, 550);
+            backdropStage.dispatchEvent(new Event("media:backdrop", { bubbles: true }));
         }
 
         let selectionVersion = 0;

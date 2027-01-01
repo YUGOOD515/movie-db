@@ -32,11 +32,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 private val labels = linkedMapOf(
-    HOME to "媒体库", SOURCES to "元数据", "/media" to "个性化", "/catalog" to "分类",
-    "/favorites" to "收藏", "/recent" to "最近添加", "/unwatched" to "未观看",
-    "/top" to "最受好评", "/tasks" to "任务中心", "/settings" to "设置"
+    HOME to "媒体库", DISCOVER to "发现", SOURCES to "片源与网盘", "/media" to "个性化", "/catalog" to "分类",
+    "/favorites" to "收藏", "/tv/charts" to "剧集热度", "/tv/awards" to "权威获奖",
+    "/tasks" to "任务中心", "/settings" to "设置"
 )
-internal val mainTabs = listOf(HOME, SOURCES, "/media", "/favorites", "/settings")
+internal val mainTabs = listOf(HOME, DISCOVER, "/favorites", "/media", "/settings")
 internal val LocalListBottom = compositionLocalOf { 0.dp }
 internal val LocalRootPosition = compositionLocalOf { Offset.Zero }
 

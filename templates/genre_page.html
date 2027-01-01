@@ -3,7 +3,7 @@
 {% from "_media_cards.html" import poster_card %}
 {% from "_ui.html" import empty_state, page_header %}
 
-{% block title %} - 类别{% endblock %}
+{% block title %} - 类型{% endblock %}
 
 {# 下拉筛选：选项按钮写入同名隐藏字段后提交（site.js 的 data-filter-set）。 #}
 {% macro filter_menu(key, label, current, values, active, all_label=none, suffix="", labels={}, icon=none) %}
@@ -27,10 +27,10 @@
 {% block main %}
     {% set filters = page.filters %}
     {% set sort_labels = {'added': '最近添加', 'rating': '评分最高', 'year': '年份最新', 'name': '名称 (A-Z)'} %}
-    {% set is_filtered = filters.type != 'all' or filters.genre or filters.language or filters.year or filters.rating or filters.sort != 'added' %}
+    {% set is_filtered = filters.type != 'all' or filters.genre or filters.language or filters.year or filters.decade or filters.rating or filters.sort != 'added' %}
 
     <section class="container-xl" aria-labelledby="genre-page-heading">
-        {% call page_header("类别", "筛选结果：共 " ~ page["items"]|length ~ " 部作品", "genre-page-heading") %}
+        {% call page_header("类型", "筛选结果：共 " ~ page["items"]|length ~ " 部作品", "genre-page-heading") %}
             {% if is_filtered %}
                 <a class="link-secondary link-underline-opacity-0 link-underline-opacity-75-hover" href="{{ url_for('catalog') }}" title="清除所有筛选">{{ ui_icon('circle-x', 'me-1') }}重置</a>
             {% endif %}
@@ -38,6 +38,7 @@
 
         <form class="page-divider mb-4 pb-3 border-bottom" action="{{ url_for('catalog') }}" method="get" data-auto-submit>
             <input type="hidden" name="year" value="{{ filters.year or '' }}">
+            <input type="hidden" name="decade" value="{{ filters.decade or '' }}">
             <input type="hidden" name="rating" value="{{ filters.rating if filters.rating is not none else '' }}">
             <input type="hidden" name="language" value="{{ filters.language or '' }}">
             <input type="hidden" name="sort" value="{{ filters.sort }}">
@@ -51,6 +52,7 @@
                 </div>
 
                 <div class="d-flex flex-wrap align-items-center gap-2">
+                    {{ filter_menu("decade", (filters.decade ~ " 年代") if filters.decade else "年代", filters.decade, page.options.decades, filters.decade, "全部年代", " 年代") }}
                     {{ filter_menu("year", (filters.year ~ "年") if filters.year else "年份", filters.year, page.options.years, filters.year, "全部年份", "年") }}
                     {{ filter_menu("rating", (filters.rating|int ~ "分及以上") if filters.rating else "评分", filters.rating, [9, 8, 7, 6], filters.rating, "全部分数", "分及以上") }}
                     {{ filter_menu("language", filters.language or "语言", filters.language, page.options.languages, filters.language, "全部语言") }}
@@ -58,12 +60,12 @@
                 </div>
             </div>
 
-            <div class="genre-pills d-flex flex-wrap align-items-center gap-1" role="group" aria-label="类别">
+            <div class="genre-pills d-flex flex-wrap align-items-center gap-1" role="group" aria-label="类型">
                 <input class="btn-check" type="radio" name="genre" value="" id="genre-all"{% if not filters.genre %} checked{% endif %}>
                 <label class="btn btn-sm genre-pill-btn" for="genre-all">全部</label>
                 {% for genre in page.options.genres %}
                     <input class="btn-check" type="radio" name="genre" value="{{ genre }}" id="genre-{{ loop.index }}"{% if filters.genre == genre %} checked{% endif %}>
-                    <label class="btn btn-sm genre-pill-btn" for="genre-{{ loop.index }}">{{ genre }}</label>
+                    <label class="btn btn-sm genre-pill-btn" for="genre-{{ loop.index }}">{{ page.genre_names.get(genre, genre) }}</label>
                 {% endfor %}
             </div>
         </form>

@@ -22,7 +22,6 @@
     const fixedPopper = { popperConfig: config => ({ ...config, strategy: "fixed" }) };
     const rules = window.FilenameRules;
     const picker = document.getElementById("title-picker");
-    const browser = document.getElementById("root-browser");
     const panel = $("[data-discovery-panel]"), editor = $("[data-association-editor]");
 
     let records = [], ignored = [], roots = [], scan = {}, confirming = null, pollTimer = null;
@@ -40,6 +39,7 @@
     const submitted = new Map();
     const firstRun = root.hasAttribute("data-first-run");
     const pendingPaths = () => new Set([...importJobs.values()].filter(job => ["queued", "running"].includes(job.state)).flatMap(job => job.paths));
+    let refreshLinked = false;
     // 识别规则：季号来源、各文件夹的季号与集号偏移、当前样例。
     let seasonSource = "file", sampleIndex = 0, pendingMarks = null, suggestion = null;
     const adjust = new Map();
@@ -56,10 +56,12 @@
     const feedback = (text, category = "info") => window.showAppToast?.(text, category);
 
     function updateJobs(jobs, restoring = false) {
+        let changed = false;
         for (const job of jobs) {
             const previous = importJobs.get(job.id);
             if (restoring && !["queued", "running"].includes(job.state)) continue;
             importJobs.set(job.id, job);
+            if (job.progress?.core && job.progress.core !== previous?.progress?.core) changed = true;
             if (restoring && job.task_id) submitted.set(job.task_id, job.name || job.title_id || "");
             if (["queued", "running"].includes(job.state)) job.paths.forEach(path => importErrors.delete(path));
             else if (!previous || ["queued", "running"].includes(previous.state)) {
@@ -73,7 +75,7 @@
             }
         }
         renderList();
-        if (jobs.some(job => job.state === "complete")) loadLinked();
+        if (changed || jobs.some(job => job.state === "complete")) loadLinked();
     }
 
     // Paths are fetched once; subsequent state changes come from the global summary.
@@ -94,6 +96,7 @@
         });
         if (known.length) updateJobs(known);
         if (jobs.some(job => !importJobs.has(job.id) && ['running','queued'].includes(job.state))) pollJobs(true);
+        if (known.some(job => !["running", "queued"].includes(job.state)) && !scanning()) discover();
     });
     window.addEventListener('tasks:action', event => { if (event.detail.kind === 'scan') discover(); });
 
@@ -140,6 +143,7 @@
         : path === sourcePath || path.startsWith(sourcePath + "/"));
     const availableRecords = () => {
         const pending = pendingPaths();
+        for (const path of scan.pending_paths || []) pending.add(path);
         return records.flatMap(item => {
             const remaining = item.files.filter(file => !pending.has(file.path) && matchesSource(file.path));
             if (!remaining.length) return [];
@@ -173,7 +177,7 @@
         if (busy || confirming) { feedback("当前操作完成后再切换来源。", "info"); return; }
         sourcePath = path;
         // 从“已忽略”回到来源：状态重新按有内容的第一项选
-        if (tab === "ignored") tab = null;
+        tab = null;
         const url = new URL(location.href);
         if (path === "/") url.searchParams.delete("source"); else url.searchParams.set("source", path);
         history.replaceState(history.state, "", url);
@@ -187,11 +191,14 @@
     }
 
     async function loadLinked() {
-        if (linkedLoading) return;
+        if (linkedLoading) { refreshLinked = true; return; }
         linkedLoading = true;
         try { linkedRecords = (await json(root.dataset.linkedUrl)).records; linkedError = ""; }
         catch (error) { linkedError = error.message; }
-        finally { linkedLoading = false; renderList(); }
+        finally {
+            linkedLoading = false; renderList();
+            if (refreshLinked) { refreshLinked = false; loadLinked(); }
+        }
     }
 
     const visibleLinked = () => linkedRecords.flatMap(record => {
@@ -217,7 +224,10 @@
             choice.title = path;
             choice.setAttribute("aria-label", `选择关联目录：${path}`);
             const label = slot.dataset.sourceFolders === mount ? path.slice(mount.length + 1) || "根目录" : path;
-            choice.append(el("span", "min-w-0", label.replaceAll("/", " / ")));
+            choice.append(el("span", "min-w-0 flex-grow-1", label.replaceAll("/", " / ")));
+            if (roots.some(item => item.path === path && item.auto_import)) {
+                choice.append(el("small", "text-body-secondary flex-shrink-0", "自动"));
+            }
             slot.append(choice);
         }
         syncSource();
@@ -274,12 +284,18 @@
 
     // ---- 待关联列表 ------------------------------------------------------
 
-    // 识别为同一作品的多个来源目录合并成一行。
+    // 同一目录中的多个版本合并，跨扫描目录保留各自的勾选范围。
+    function groupPath(item) {
+        if (item.root) return item.root;
+        const paths = new Set(item.files.map(file => roots.find(r => file.path.startsWith(r.path + "/"))?.path || ""));
+        return paths.size === 1 ? [...paths][0] : "";
+    }
+
     function grouped(items) {
         const groups = new Map();
         for (const item of items) {
             const id = item.recognition?.title?.title_id;
-            const key = id ? `t:${id}` : `p:${item.path}`;
+            const key = id ? `t:${id}:${groupPath(item)}` : `p:${item.path}`;
             if (!groups.has(key)) groups.set(key, { key, records: [] });
             groups.get(key).records.push(item);
         }
@@ -482,15 +498,28 @@
         const readyTitles = new Set(byState.ready.map(item => item.recognition.title.title_id));
         const container = $("[data-discovery-list]");
         container.replaceChildren();
-        const list = el("ul", "discovery-list list-unstyled mb-0 squircle-card");
-        if (tab === "ignored") hidden.forEach(entry => list.append(ignoredRow(entry)));
-        else if (tab === "linked") linked.forEach(record => list.append(linkedRow(record)));
-        else {
-            const items = tab === "ready" ? byState.ready : byState[tab];
-            const groups = tab === "ready" ? grouped(items) : items.map(item => ({ key: `p:${item.path}`, records: [item] }));
-            for (const group of groups) list.append(...groupRows(group, tab, readyTitles));
+        const sections = new Map();
+        const items = tab === "ignored" ? hidden : tab === "linked" ? linked : byState[tab];
+        for (const item of items) {
+            const path = tab === "ignored" ? "" : groupPath(item);
+            if (!sections.has(path)) sections.set(path, []);
+            sections.get(path).push(item);
         }
-        if (list.childElementCount) container.append(list);
+        for (const [path, entries] of sections) {
+            if (sections.size > 1) {
+                const head = el("h3", "small fw-semibold text-body-secondary text-truncate mt-3 mb-2", path || "其他或多个目录");
+                head.title = head.textContent;
+                container.append(head);
+            }
+            const list = el("ul", "discovery-list list-unstyled mb-0 squircle-card");
+            if (tab === "ignored") entries.forEach(entry => list.append(ignoredRow(entry)));
+            else if (tab === "linked") entries.forEach(record => list.append(linkedRow(record)));
+            else {
+                const groups = tab === "ready" ? grouped(entries) : entries.map(item => ({ key: `p:${item.path}`, records: [item] }));
+                for (const group of groups) list.append(...groupRows(group, tab, readyTitles));
+            }
+            container.append(list);
+        }
 
         if (tab === "linked" && linkedError) {
             const error = el("div", "alert alert-warning py-2", `无法更新已关联内容：${linkedError}`);
@@ -517,7 +546,7 @@
             }
         } else addDrive?.remove();
         container.setAttribute('aria-busy', String(loading));
-        show(empty, !list.childElementCount);
+        show(empty, !sections.size);
         const missing = $("[data-discovery-missing]");
         missing.querySelector("span").textContent = `${scan.missing || 0} 个源文件失效`;
         missing.title = "已入库的视频在网盘中找不到，前往个性化页查看";
@@ -685,9 +714,10 @@
     // 提交后的去向：关联在后台进行（左上角圆钮），完成后给出“去首页观看”
     function submittedSummary() {
         const jobs = [...importJobs.values()];
-        const result = { total: submitted.size, running: 0, queued: 0, done: [], failed: 0 };
+        const result = { total: submitted.size, running: 0, queued: 0, done: [], failed: 0, playable: 0 };
         for (const [id, name] of submitted) {
             const own = jobs.filter(job => job.task_id === id);
+            if (own.some(job => job.progress?.core > 0)) result.playable++;
             if (!own.length || own.some(job => job.state === "running")) result.running++;
             else if (own.some(job => job.state === "queued")) result.queued++;
             else if (own.some(job => job.state === "complete" || job.state === "cancelled" && job.progress?.core >= job.total)) result.done.push(name);
@@ -713,7 +743,8 @@
         let text, mark;
         if (summary.active) {
             const parts = [summary.running ? `${summary.running} 部正在关联` : "", summary.queued ? `${summary.queued} 部排队中` : ""].filter(Boolean).join("，");
-            text = `已提交 ${summary.total} 部：${parts}。点顶部的任务入口查看进度，完成后可在首页观看。`;
+            text = summary.playable ? `已入库 ${summary.playable} 部，可以先观看。其余任务将在后台继续。`
+                : `已提交 ${summary.total} 部，${parts}。点顶部的任务入口查看进度。`;
             mark = "busy";
         } else {
             const names = summary.done.slice(0, 2).map(name => `《${name}》`).join("") + (summary.done.length > 2 ? ` 等 ${summary.done.length} 部` : "");
@@ -773,6 +804,7 @@
 
     function renderGuide() {
         if (!guide) return;
+        if (document.querySelector('[data-task-orb][aria-expanded="true"]')) { hideGuide(); return; }
         const summary = submittedSummary();
         const counts = { ready: 0, other: 0 };
         for (const item of availableRecords()) counts[stateOf(item) === "ready" ? "ready" : "other"]++;
@@ -782,7 +814,8 @@
         if (summary.total) {
             step = "watch";
             if (summary.active) {
-                text = "正在后台关联。点这里查看进度或停止任务，完成后可在首页观看。"; actions = [progressButton()];
+                text = summary.playable ? `已有 ${summary.playable} 部可以观看，图片和评分会在后台补齐。` : "正在后台关联。点这里查看进度或停止任务。";
+                actions = summary.playable ? [homeLink("去首页观看", true), progressButton()] : [progressButton()];
                 target = firstVisible("[data-task-orb]"); placement = "bottom-start";
             } else if (summary.done.length) {
                 text = "关联完成！去首页看看你的影视库吧。以后添加了新视频，回到这里重新扫描即可。"; actions = [homeLink("去首页观看", true)];
@@ -810,7 +843,9 @@
             } else target = firstVisible("[data-confirm-run]", '[data-tab="ready"]');
             placement = "bottom-end";
         } else if (scanning()) {
-            step = "scan"; text = "正在扫描和识别。识别好的作品会陆续出现在“可确认”里，不需要等到全部结束。";
+            step = "scan"; text = roots.some(item => item.auto_import)
+                ? "开启自动导入的目录会边扫描边入库。需要你核对的内容会留在这里。"
+                : "正在扫描和识别。识别好的作品会陆续出现在“可确认”里，不需要等到全部结束。";
             target = firstVisible("[data-scan-progress]"); placement = "bottom-end";
         } else if (counts.other) {
             step = "confirm"; text = "没有能直接确认的作品：到“待核对”“未识别”里点“核对”或“关联”，逐个确认。";
@@ -843,6 +878,7 @@
     }
     guide?.querySelector("[data-guide-close]").addEventListener("click", () => { guideClosed = true; hideGuide(); });
     document.addEventListener("association:view", () => renderGuide());
+    window.addEventListener("tasks:toggle", renderGuide);
     document.addEventListener("show.bs.modal", () => { modalCount++; hideGuide(); });
     document.addEventListener("hidden.bs.modal", () => { modalCount = Math.max(0, modalCount - 1); renderGuide(); });
 
@@ -872,8 +908,23 @@
             const name = button('', () => selectSource(item.path), 'btn source-choice min-w-0 flex-grow-1');
             name.dataset.sourcePath = item.path;
             name.setAttribute('aria-label', `选择扫描目录：${item.path}`);
-            name.append(icon(item.auto ? "wand-sparkles" : "folder"), el("span", "text-truncate", item.path.split("/").filter(Boolean).pop() || "/"));
+            const relative = item.path.startsWith(target.dataset.sourceRoots + "/") ? item.path.slice(target.dataset.sourceRoots.length + 1) : item.path;
+            name.append(icon(item.auto ? "wand-sparkles" : "folder"), el("span", "text-truncate", relative.replaceAll("/", " / ")));
             chip.append(name);
+            if (!item.auto) {
+                const mode = el("label", "form-check form-switch small text-nowrap flex-shrink-0 mb-0 me-2", "自动导入");
+                const toggle = el("input", "form-check-input");
+                toggle.type = "checkbox";
+                toggle.checked = !!item.auto_import;
+                toggle.setAttribute("aria-label", `自动导入 ${item.path}`);
+                toggle.addEventListener("change", async () => {
+                    toggle.disabled = true;
+                    if (await updateRoot(item.path, "mode", toggle.checked) === false) toggle.checked = !!item.auto_import;
+                    toggle.disabled = false;
+                });
+                mode.prepend(toggle);
+                chip.append(mode);
+            }
             const browseButton = button("", () => openBrowser(item.path), "btn icon-btn source-root-action");
             browseButton.setAttribute("aria-label", `浏览目录：${item.path}`);
             browseButton.append(icon("folder")); chip.append(browseButton);
@@ -923,7 +974,9 @@
             const busyPaths = new Set(records.filter(item => item.busy).map(item => item.path));
             scan = data;
             // A new scan has no roots until the drive responds; retain the last known directories.
-            if (data.roots?.length || !scanning() && data.status !== 'error') roots = data.roots || [];
+            if (data.roots?.length || !scanning() && data.status !== 'error') {
+                roots = (data.roots || []).map(item => ({...item, auto_import: data.auto_import_roots?.includes(item.path)}));
+            }
             ignored = data.ignored || [];
             records = data.records.map(item => busyPaths.has(item.path) ? { ...item, busy: true } : item);
             renderRoots(); renderList(); scanProgress();
@@ -966,6 +1019,13 @@
         renderList();
         try {
             const result = await json(root.dataset.recognizeUrl, { path: item.path });
+            if (result.auto_submitted) {
+                await pollJobs(true);
+                await discover();
+                window.TaskCenter?.refresh();
+                feedback("识别成功，已加入导入队列。", "success");
+                return;
+            }
             records = records.map(record => record.path === item.path ? { ...record, recognition: result, busy: false } : record);
             const aiNote = result.ai_error ? `（AI 未生效：${result.ai_error}）` : result.ai_deferred ? "（AI 限流，暂用规则结果）" : "";
             feedback((result.title ? `识别为 ${result.title.name}` : "仍未识别，可手动关联") + aiNote, result.title && !aiNote ? "success" : "warning");
@@ -1032,53 +1092,23 @@
         window.TaskCenter?.result(SLOW_KEY, { text: `以后扫描跳过 ${count} 个目录`, tone: "success" });
     }
 
-    async function updateRoot(path, action) {
+    async function updateRoot(path, action, automatic = false) {
         try {
-            const data = await json(root.dataset.rootsUrl, { path, action });
-            roots = data.roots.map(path => ({path, auto:false}));
+            const data = await json(root.dataset.rootsUrl, { path, action, auto_import: automatic });
+            roots = data.roots.map(path => ({path, auto:false, auto_import:data.auto_import_roots.includes(path)}));
             if (action === "remove" && sourcePath === path) selectSource("/");
             renderRoots();
-        } catch (error) { feedback(error.message, "danger"); return; }
-        bootstrap.Modal.getInstance(browser)?.hide();
+        } catch (error) { feedback(error.message, "danger"); return false; }
+        if (action === "add") selectSource(path);
+        if (!roots.length) { await discover(); return; }
         const data = await discover(true);
         if (data?.rescan) feedback("目录已更新，当前扫描结束后会自动重新扫描。", "info");
     }
 
-    async function browse(path) {
-        const crumbs = $("[data-root-crumbs]"), folders = $("[data-root-folders]"), choose = $("[data-root-choose]");
-        choose.disabled = true;
-        const loading = el("li", "root-folders-status");
-        loading.append(spinner(), el("span", "ms-2", "读取中…"));
-        folders.replaceChildren(loading);
-        let data;
-        try { data = await json(`${root.dataset.browseUrl}?${new URLSearchParams({ path })}`); }
-        catch (error) { folders.replaceChildren(el("li", "root-folders-status", error.message)); return; }
-        browser.dataset.path = data.path;
-        crumbs.replaceChildren();
-        const parts = data.path.split("/").filter(Boolean);
-        const crumb = (label, target, current) => {
-            const item = el("li", "d-flex align-items-center gap-1");
-            if (target !== "/") item.append(icon("chevron-right", "root-crumb-sep"));
-            const node = button(label, () => browse(target), "btn btn-link root-crumb p-0");
-            if (target === "/") { node.textContent = ""; node.append(icon("network")); node.setAttribute("aria-label", "根目录"); }
-            if (current) node.setAttribute("aria-current", "location");
-            item.append(node); crumbs.append(item);
-        };
-        crumb("/", "/", !parts.length);
-        parts.forEach((part, index) => crumb(part, `/${parts.slice(0, index + 1).join("/")}`, index === parts.length - 1));
-        folders.replaceChildren();
-        for (const folder of data.folders) {
-            const item = el("li");
-            const node = button("", () => browse(folder.path), "root-folder btn text-start");
-            node.append(icon("folder"), el("span", "text-truncate flex-grow-1", folder.name), icon("chevron-right", "text-body-secondary"));
-            item.append(node); folders.append(item);
-        }
-        if (!data.folders.length) folders.append(el("li", "root-folders-status", "没有子目录"));
-        const added = roots.some(item => !item.auto && item.path === data.path);
-        choose.disabled = data.path === "/" || added;
-        choose.textContent = added ? "已添加" : "添加此目录";
-        $("[data-root-target]").textContent = data.path === "/" ? "进入一个目录后添加" : added ? "这个目录已在扫描列表中" : `将扫描 ${parts[parts.length - 1]} 及其子目录`;
-    }
+    const browse = window.createRootBrowser(
+        path => roots.some(item => !item.auto && item.path === path),
+        (path, automatic) => updateRoot(path, "add", automatic)
+    );
 
     // 添加扫描目录：从当前来源的挂载开始浏览；看“全部来源”且只有一个网盘时直接进入那个网盘，省一次点击
     const addRoot = () => {
@@ -1088,7 +1118,7 @@
 
     function openBrowser(path) {
         const sidebar = document.getElementById("association-sources");
-        const open = () => { bootstrap.Modal.getOrCreateInstance(browser).show(); browse(path); };
+        const open = () => browse(path);
         if (sidebar.classList.contains("show") && matchMedia("(max-width: 991.98px)").matches) {
             sidebar.addEventListener("hidden.bs.offcanvas", open, { once: true });
             bootstrap.Offcanvas.getInstance(sidebar)?.hide();
@@ -2086,7 +2116,6 @@
         if (index < 0 || !step) return;
         event.preventDefault(); const next = nodes[(index + step + nodes.length) % nodes.length]; next.click(); next.focus();
     });
-    $("[data-root-choose]").addEventListener("click", () => updateRoot(browser.dataset.path, "add"));
     $("[data-discovery-filter]").addEventListener("input", renderList);
     window.addEventListener("beforeunload", event => { if (busy || confirming) { event.preventDefault(); event.returnValue = ""; } });
     // 引导页完成后带 add_root=1 跳转过来：直接打开“添加目录”，并从地址栏去掉该参数。

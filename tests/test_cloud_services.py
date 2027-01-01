@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
-from connectors import llm, mdblist, throttle, tmdb
+from connectors import cloud_http, llm, mdblist, throttle, tmdb
 from models import api_usage, library, local_store
 from services import cloud_account, setup_wizard, telemetry
 
@@ -108,6 +108,103 @@ def _seed_session(lib_db: Path, *, plus: bool = False, remaining: int = 50):
     return account
 
 
+def test_android_return_is_one_time_and_survives_restart(isolated_cloud, monkeypatch):
+    import app as movie_app
+
+    database, _ = isolated_cloud
+    monkeypatch.setitem(movie_app.app.config, "DATABASE", database)
+    monkeypatch.setitem(movie_app.app.config, "READ_ONLY", False)
+    client = movie_app.app.test_client()
+    exchange = MagicMock(return_value={"signed_in": True})
+    monkeypatch.setattr(cloud_account, "exchange_code", exchange)
+
+    def post(path, **payload):
+        return client.post("/cloud/login/" + path, json=payload, headers={"Origin": "http://localhost"})
+
+    def start():
+        return post("start", callback="moviedb://cloud-auth").get_json()["state"]
+
+    def finish(state, code="A7K9M2PX"):
+        return post("finish", code=code, state=state)
+
+    assert post("start", callback="moviedb://other").status_code == 400
+    stale, current = start(), start()
+    cloud_account.reset()
+    for invalid in ("", stale, "bad", post("start").get_json()["state"]):
+        assert finish(invalid).get_json()["code"] == "invalid_state"
+    assert finish(current, "short").get_json()["code"] == "invalid_code"
+    exchange.assert_not_called()
+    assert finish(current).get_json()["cloud"]["signed_in"]
+    assert finish(current).get_json()["code"] == "invalid_state"
+    cancelled = start()
+    cloud_account.logout(database)
+    assert finish(cancelled).get_json()["code"] == "invalid_state"
+    expired = start()
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + cloud_account.PAIR_STATE_TTL_SECONDS + 1)
+    assert finish(expired).get_json()["code"] == "invalid_state"
+    exchange.assert_called_once()
+
+
+def test_android_resume_private_and_single_use(isolated_cloud, monkeypatch):
+    import hashlib
+    import app as movie_app
+
+    database, _ = isolated_cloud
+    monkeypatch.setitem(movie_app.app.config, "DATABASE", database)
+    monkeypatch.setitem(movie_app.app.config, "READ_ONLY", False)
+    client = movie_app.app.test_client()
+
+    def resume():
+        return client.post("/cloud/login/resume", json={}, headers={"Origin": "http://localhost"})
+
+    monkeypatch.setitem(movie_app.app.config, "ANDROID_APP", False)
+    assert resume().status_code == 404
+    monkeypatch.setitem(movie_app.app.config, "ANDROID_APP", True)
+    assert client.post("/cloud/login/resume", json={}).status_code == 403
+    send = MagicMock(side_effect=[
+        _fake_response(202, {"pending": True}),
+        requests.ConnectTimeout(),
+        _fake_response(200, {"device_id": "android", "device_token": "mdb_private", "account": {"wb_uid": "alice"}}),
+    ])
+    monkeypatch.setattr(cloud_account.cloud_http, "post", send)
+    assert not resume().get_json()["completed"]
+    started = cloud_account.begin_login(cloud_account.ANDROID_CALLBACK, database=database)
+    cloud_account.reset()
+    cloud_account.configure(database)
+    assert not resume().get_json()["completed"]
+    call = send.call_args
+    assert call.args[0].endswith("/v1/auth/device-resume")
+    assert not call.kwargs["allow_redirects"]
+    verifier = call.kwargs["json"]["verifier"]
+    assert verifier not in str(started)
+    assert hashlib.sha256(verifier.encode()).hexdigest() == started["state"]
+    assert resume().status_code == 502
+    assert resume().get_json() == {"ok": True, "completed": True}
+    assert cloud_account.status(database)["account"]["wb_uid"] == "alice"
+    assert not resume().get_json()["completed"]
+    assert send.call_count == 3
+
+
+def test_android_resume_skips_stale_and_cancelled_requests(isolated_cloud, monkeypatch):
+    database, _ = isolated_cloud
+    send = MagicMock(return_value=_fake_response(409, {"code": "device_limit_reached", "message": "设备已满"}))
+    monkeypatch.setattr(cloud_account.cloud_http, "post", send)
+    cloud_account.begin_login(cloud_account.ANDROID_CALLBACK, database=database)
+    cloud_account.logout(database)
+    assert cloud_account.resume_android_login(database) is None
+    cloud_account.begin_login(cloud_account.ANDROID_CALLBACK, database=database)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 601)
+    assert cloud_account.resume_android_login(database) is None
+    send.assert_not_called()
+    cloud_account.begin_login(cloud_account.ANDROID_CALLBACK, database=database)
+    with pytest.raises(cloud_account.CloudError, match="设备已满"):
+        cloud_account.resume_android_login(database)
+    assert cloud_account.resume_android_login(database) is None
+    send.assert_called_once()
+
+
 def test_cloud_login_state_redeem_offline_and_logout(isolated_cloud, monkeypatch):
     lib_db, _ = isolated_cloud
     started = cloud_account.begin_login("http://127.0.0.1:5000/cloud/callback")
@@ -151,7 +248,7 @@ def test_cloud_login_state_redeem_offline_and_logout(isolated_cloud, monkeypatch
             })
         raise AssertionError(f"unexpected post {url}")
 
-    monkeypatch.setattr(requests, "post", fake_post)
+    monkeypatch.setattr(cloud_http, "post", fake_post)
     st = cloud_account.finish_callback("A7K9-M2PX", started["state"])
     assert st["signed_in"] is True
     assert "device_token" not in st  # 凭据绝不暴露给前端
@@ -165,16 +262,44 @@ def test_cloud_login_state_redeem_offline_and_logout(isolated_cloud, monkeypatch
     assert redeemed["status"]["active_channels"]["remote_artwork"] is True
 
     # 断网刷新保留缓存权益，不登出
-    monkeypatch.setattr(requests, "get", lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("offline")))
+    monkeypatch.setattr(cloud_http, "get", lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("offline")))
     offline_st = cloud_account.refresh(force=True)
     assert offline_st["signed_in"] is True
     assert offline_st["offline"] is True
     assert offline_st["account"]["active_plus"] is True
 
     # 登出删除本机会话
-    monkeypatch.setattr(requests, "delete", lambda *a, **kw: _fake_response(200, {"ok": True}))
+    monkeypatch.setattr(cloud_http, "delete", lambda *a, **kw: _fake_response(200, {"ok": True}))
     out = cloud_account.logout()
     assert out["signed_in"] is False
+
+
+def test_gateway_pool_survives_session_close_without_sharing_credentials(isolated_cloud, monkeypatch):
+    lib_db, _ = isolated_cloud
+    _seed_session(lib_db, plus=False)
+    seen = []
+
+    def capture(session, method, url, **kwargs):
+        assert session.get_adapter(url) is adapter
+        seen.append(session.prepare_request(requests.Request(method, url, headers=kwargs.get("headers"))))
+        return _fake_response()
+
+    monkeypatch.setattr(cloud_http.Session, "request", capture)
+    with tmdb._session() as first:
+        adapter = first.get_adapter(tmdb.cloud_api_origin())
+        monkeypatch.setattr(adapter, "close", lambda: pytest.fail("shared pool closed"))
+        first.cookies.set("test", "private")
+        first.get(tmdb.cloud_api_origin() + "/authentication")
+    cloud_http.get(tmdb.cloud_image_origin() + "/w342/example.jpg", headers={"Authorization": "Bearer next"})
+    cloud_http.get(cloud_account.gateway_url() + "/v1/health")
+    assert seen[0].headers["Authorization"] == cloud_account.device_headers()["Authorization"]
+    assert seen[0].headers["Cookie"] == "test=private"
+    assert seen[1].headers["Authorization"] == "Bearer next"
+    assert "Cookie" not in seen[1].headers and "Authorization" not in seen[2].headers
+    monkeypatch.setenv("TMDB_PROXY", "http://127.0.0.1:7890")
+    monkeypatch.setenv("TMDB_TOKEN", "a" * 32)
+    with tmdb._session() as direct:
+        assert direct.get_adapter(tmdb.api_origin()) is not adapter
 
 
 def test_tmdb_cloud_proxy_and_byok_precedence(isolated_cloud, monkeypatch):
@@ -223,7 +348,7 @@ def test_llm_cloud_byok_precedence_and_quota_exhausted_402(isolated_cloud, monke
             )
         return _fake_response(402, {"ok": False, "code": "quota_exceeded", "message": "体验额度已用完"})
 
-    monkeypatch.setattr(requests, "post", fake_post)
+    monkeypatch.setattr(cloud_http, "post", fake_post)
     usage = {}
     ans = llm.complete_json("ignored_system", '{"items":[{"id":"1","name":"人苼苆剨朮"}]}', usage=usage, task="recognize_v7")
     assert ans["items"][0]["candidates"][0]["title"] == "人生切割术"
@@ -231,7 +356,8 @@ def test_llm_cloud_byok_precedence_and_quota_exhausted_402(isolated_cloud, monke
     assert "system" not in posted[0][1]  # 服务端拼接提示词，客户端绝不传 system
     assert usage["input_tokens"] == 400
     assert cloud_account.status()["account"]["quota"]["remaining"] == 0
-    assert llm.using_cloud() is False  # 额度归零自动停用云 AI
+    assert llm.using_cloud() is True  # 额度归零后自动降级为无限量受保护云端 AI
+    assert cloud_account.llm_cloud_mode() == "unlimited_free"
 
     # 填入个人 Key 后立即切换 BYOK，不受云额度限制
     monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com")
@@ -263,7 +389,7 @@ def test_mdblist_cloud_for_plus_and_byok_override(isolated_cloud, monkeypatch):
             },
         })
 
-    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr(cloud_http, "get", fake_get)
     summary = mdblist.fetch_mdblist_ratings("tt0816692")
     assert summary.status == "success"
     assert summary.score == 88
@@ -367,7 +493,7 @@ def test_flask_cloud_routes_diagnostics_and_remote_artwork(isolated_cloud, monke
         movie_app.app.config["DATABASE"] = uninit_db
         movie_app.app.config.pop("LIBRARY_READY", None)
         monkeypatch.setattr(
-            requests,
+            cloud_http,
             "post",
             lambda url, **kw: _fake_response(200, {
                 "ok": True,
@@ -409,7 +535,7 @@ def test_flask_cloud_routes_diagnostics_and_remote_artwork(isolated_cloud, monke
                 return _fake_response(201, {"ok": True, "code": "MB-9K2P4Q", "expires_at": int(time.time()) + 86400 * 7})
             raise AssertionError(f"unexpected POST {url}")
 
-        monkeypatch.setattr(requests, "post", fake_post)
+        monkeypatch.setattr(cloud_http, "post", fake_post)
         paired = client.post("/cloud/pair", json={"code": "A7K9M2PX"}, headers=same_origin).get_json()
         assert paired["ok"] is True and paired["cloud"]["signed_in"] is True
 
@@ -421,7 +547,7 @@ def test_flask_cloud_routes_diagnostics_and_remote_artwork(isolated_cloud, monke
 
         # Plus 在线全量海报检索与应用
         monkeypatch.setattr(
-            requests,
+            cloud_http,
             "get",
             lambda url, **kw: _fake_response(200, {
                 "ok": True,

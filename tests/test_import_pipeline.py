@@ -2,6 +2,7 @@
 
 import json
 import io
+import os
 import sqlite3
 import threading
 import time
@@ -27,6 +28,14 @@ def eventually(check, timeout=5):
             return value
         threading.Event().wait(.01)
     raise AssertionError("Timed out waiting for background work")
+
+
+def finish_background(database):
+    """手动执行调度器已交接的两个阶段，测试中不用等待后台线程。"""
+    for phase in ("poster", "extras"):
+        row = import_jobs._claim(database, phase)
+        assert row is not None, phase
+        import_jobs._execute(database, row)
 
 
 class ImportJobsTest(unittest.TestCase):
@@ -170,33 +179,44 @@ class ImportJobsTest(unittest.TestCase):
         path = "/share/movie.mkv"
         self.seed([path])
         release = threading.Event()
+        gallery_started = threading.Event()
         images = tmdb.build_title_artwork("tt9000001", {"posters": [
-            {"file_path": f"/{n}.jpg", "iso_639_1": "zh"} for n in (1, 2)]})
+            {"file_path": f"/{n}.jpg", "iso_639_1": "zh"} for n in (1, 2)],
+            "backdrops": [{"file_path": "/wide.jpg", "iso_639_1": None}]})
 
         def download(session, url, target):
             if url.endswith("/2.jpg"):
+                gallery_started.set()
                 assert release.wait(8)
             target.parent.mkdir(parents=True, exist_ok=True)
             from PIL import Image
-            Image.new("RGB", (20, 30)).save(target)
+            Image.new("RGB", (48, 27) if url.endswith("/wide.jpg") else (20, 30)).save(target)
 
         def visible():
             with closing(self.connect()) as db:
                 return any(row["title_id"] == "tt9000001" and row["poster_path"] == images[0]["local_path"]
                            for row in query_home(db, portrait=True)["recent_added"])
 
-        with patch.object(tmdb, "build_media_metadata", side_effect=fixtures.fake_metadata_with(images)), \
+        from android.app.src.main.python import native_library
+        with patch.object(media_import, "poster_published", threading.Event()), \
+             patch.object(tmdb, "build_media_metadata", side_effect=fixtures.fake_metadata_with(images)), \
              patch.object(tmdb, "_download_image", side_effect=download), \
              patch.object(media_import, "fetch_title_rating", side_effect=lambda *_: release.wait(8) and {"status": "no_key"}):
             job = self.submit([self.selection([path])])[0]
             try:
                 eventually(visible)
+                eventually(native_library.consume_poster_update)
+                self.assertFalse(json.loads(native_library.home())["featured"])
                 self.assertTrue((Path(self.temporary_directory.name) / images[0]["local_path"]).is_file())
+                # 主海报发布后任务会短暂排队，等图库真正开始再检查运行状态。
+                self.assertTrue(gallery_started.wait(5))
                 self.assertEqual(import_jobs.status(self.database_path, [job["id"]])["jobs"][0]["state"], "running")
             finally:
                 release.set()
             self.assertEqual(self.finished([job["id"]])[0]["state"], "complete")
             self.assertTrue(visible())
+            self.assertTrue(native_library.consume_poster_update())
+            self.assertEqual(json.loads(native_library.home())["featured"][0]["title_id"], "tt9000001")
 
     def test_multiple_titles_overlap_but_share_one_probe_limit(self):
         movies = [f"/share/movie{i}.mkv" for i in range(3)]
@@ -309,6 +329,7 @@ class ImportJobsTest(unittest.TestCase):
         self.assertEqual(response.status_code, 202)
         with patch.object(media_probe, "probe_video", return_value={"duration_ms": 2000}) as call:
             import_jobs._execute(self.database_path, import_jobs._claim(self.database_path))
+            finish_background(self.database_path)
         self.assertEqual(call.call_count, 1)
         self.assertIn("/b.mkv", call.call_args.args[0])
         self.assertEqual(self.finished([job["id"]])[0]["result"]["imported"], 2)
@@ -363,6 +384,7 @@ class ImportJobsTest(unittest.TestCase):
             self.client.post("/manager/association/jobs", json={"action": "retry", "ids": [job["id"]], "indexes": [1]})
         with patch.object(media_probe, "probe_video") as probe:
             import_jobs._execute(self.database_path, import_jobs._claim(self.database_path))
+            finish_background(self.database_path)
             probe.assert_not_called()
         self.assertEqual(self.finished([job["id"]])[0]["state"], "complete")
 
@@ -384,6 +406,7 @@ class ImportJobsTest(unittest.TestCase):
             self.assertIsNotNone(db.execute("SELECT 1 FROM import_reservation WHERE job_id = ?", (job["id"],)).fetchone())
         with patch.object(media_probe, "probe_video") as probe:
             import_jobs._execute(self.database_path, resumed)
+            finish_background(self.database_path)
             probe.assert_not_called()
         self.assertEqual(import_jobs.status(self.database_path, [job["id"]])["jobs"][0]["state"], "complete")
 
@@ -408,6 +431,7 @@ class ImportJobsTest(unittest.TestCase):
         resumed = import_jobs._claim(self.database_path)
         with patch.object(media_probe, "probe_video") as probe:
             import_jobs._execute(self.database_path, resumed)
+            finish_background(self.database_path)
             probe.assert_not_called()
         self.assertEqual(import_jobs.status(self.database_path, [job["id"]])["jobs"][0]["state"], "complete")
 
@@ -464,6 +488,7 @@ class ImportJobsTest(unittest.TestCase):
             job = self.submit([self.selection([path])])[0]
         media_discovery._scans.pop(str(self.database_path))
         import_jobs._execute(self.database_path, import_jobs._claim(self.database_path))
+        finish_background(self.database_path)
         self.assertEqual(import_jobs.status(self.database_path, [job["id"]])["jobs"][0]["state"], "complete")
 
     def test_expired_video_link_is_refreshed_once(self):
@@ -474,6 +499,250 @@ class ImportJobsTest(unittest.TestCase):
             self.assertEqual(self.finished([job["id"] for job in jobs])[0]["state"], "complete")
             self.assertEqual(probe.call_count, 2)
             self.assertEqual(link.call_count, 2)
+
+    def test_manual_desktop_root_keeps_android_auto_import(self):
+        from models import local_store
+        from services import paths
+        db = self.database_path
+        local_store.add_root(db, "/share")
+        match = {"status": "ready", "confidence": .9, "title": {"title_id": "tt9000001", "media_type": "movie"}}
+        with patch.object(paths, "IMAGE_ROOT", db.parent / "images"), \
+             patch.object(media_source, "list_directory", return_value=[{"name": "movie.mkv", "size": 100}]), \
+             patch.object(recognition, "prepare", side_effect=lambda db, item, **kw: {"record": item, "needs_ai": False}), \
+             patch.object(recognition, "finish", return_value=match):
+            with patch.dict(os.environ, MOVIEDB_ANDROID="0"):
+                media_discovery._scans[str(db)] = media_discovery._empty_state("running")
+                media_discovery._run_scan(str(db), db, False)
+                desktop = media_discovery.scan_status(db)
+                self.assertEqual(desktop["records"][0]["recognition"]["status"], "ready")
+                self.assertNotIn("pending_paths", desktop)
+                self.assertEqual(import_jobs.status(db)["jobs"], [])
+            with patch.dict(os.environ, MOVIEDB_ANDROID="1"):
+                media_discovery._scans[str(db)] = media_discovery._empty_state("running")
+                media_discovery._run_scan(str(db), db, False)
+            jobs = import_jobs.status(db)["jobs"]
+            self.assertEqual(len(jobs), 1, media_discovery.scan_status(db))
+            self.assertEqual(self.finished([jobs[0]["id"]])[0]["state"], "complete")
+            self.assertFalse(media_discovery.scan_status(db)["records"])
+
+    def test_android_imports_cached_and_new_results_before_slow_directory(self):
+        self._stream_ready_before_slow_directory(android=True)
+
+    def test_desktop_streams_only_authorized_roots_before_slow_directory(self):
+        self._stream_ready_before_slow_directory(android=False)
+
+    def _stream_ready_before_slow_directory(self, android):
+        from models import local_store
+        from services import paths, task_status
+        db = self.database_path
+        local_store.add_root(db, "/share", auto_import=not android)
+        if not android:
+            local_store.add_root(db, "/share-other")
+        ready = {"status": "ready", "confidence": .92, "title": {"title_id": "tt9000001", "media_type": "movie"}}
+        entries = [{"name": "a.mkv", "size": 100}, {"name": "b.mkv", "size": 120},
+                   {"name": "slow", "is_dir": True}]
+        entry = entries[0]
+        cached = media_discovery._file("/share/a.mkv", entry)
+        record = media_discovery.group_pending(cached["path"], entry, [cached], {})[0]
+        local_store.save_recognition(db, record["path"], recognition.signature(record), ready)
+        release = threading.Event()
+        def listing(path, **kwargs):
+            if path == "/share":
+                return entries
+            if path == "/share-other":
+                return [{"name": "manual.mkv", "size": 150}]
+            assert release.wait(10)
+            return []
+        def written():
+            with closing(self.connect()) as conn:
+                return conn.execute("SELECT COUNT(*) FROM media_file WHERE alist_path LIKE '/share/%'").fetchone()[0] == 2
+
+        with patch.dict(os.environ, MOVIEDB_ANDROID="1" if android else "0"), patch.object(paths, "IMAGE_ROOT", db.parent / "images"), \
+             patch.object(media_source, "list_directory", side_effect=listing), \
+             patch.object(recognition, "prepare", side_effect=lambda db, item, **kw: {"record": item, "needs_ai": False}) as prepare, \
+             patch.object(recognition, "finish", return_value=ready):
+            media_discovery._scans[str(db)] = media_discovery._empty_state("running")
+            scan = threading.Thread(target=media_discovery._run_scan, args=(str(db), db, False))
+            scan.start()
+            try:
+                eventually(written)
+                self.assertTrue(scan.is_alive())
+                expected = 2 if android else 3
+                eventually(lambda: task_status.snapshot(db)["pipeline"]["recognized"] == expected)
+                self.assertEqual(prepare.call_count, expected - 1)
+                self.assertEqual(len(local_store.load_snapshot(db)["records"]), expected)
+                eventually(lambda: task_status.snapshot(db)["pipeline"]["files"] == 2)
+                self.assertEqual(task_status.snapshot(db)["pipeline"]["file_total"], 2)
+            finally:
+                release.set()
+                scan.join(10)
+            jobs = import_jobs.status(db)["jobs"]
+            self.assertEqual(sum(j["total"] for j in jobs), 2)
+            self.assertTrue(all(j["state"] == "complete" for j in self.finished([j["id"] for j in jobs])))
+            self.assertEqual(media_discovery.scan_summary(db)["status"], "complete")
+            remaining = media_discovery.scan_status(db)["records"]
+            self.assertEqual([item["path"] for item in remaining], [] if android else ["/share-other/manual.mkv"])
+
+    def test_desktop_does_not_guess_owner_for_nested_roots(self):
+        from models import local_store
+        db = self.database_path
+        self.seed(["/share/manual/movie.mkv"])
+        local_store.add_root(db, "/share", auto_import=True)
+        local_store.add_root(db, "/share/manual")
+        record = media_discovery._scans[str(db)]["records"][0]
+        record["recognition"] = {"status": "ready", "confidence": .9,
+                                 "title": {"title_id": "tt9000001", "media_type": "movie"}}
+        with patch.object(import_jobs, "start"):
+            self.assertEqual(import_jobs.submit_ready(db, directory_policy=True, ready_records=[record]), [])
+            self.assertEqual(import_jobs.status(db)["jobs"], [])
+
+    def test_android_background_recovery_does_not_resolve_or_probe_again(self):
+        from models import import_store
+        db = self.database_path
+        self.seed(["/share/a.mkv"])
+        with patch.dict(os.environ, MOVIEDB_ANDROID="1"), patch.object(import_jobs, "start"):
+            job = self.submit([self.selection(["/share/a.mkv"])])[0]
+            import_jobs._execute(db, import_jobs._claim(db, "core"))
+            self.assertIsNone(import_jobs._claim(db, "core"))
+            self.assertTrue(import_store.pending(db))
+            self.assertFalse(import_store.pending(db, core_only=True))
+            with patch.object(media_source, "get_file", side_effect=AssertionError("unexpected link")) as link, \
+                 patch.object(media_probe, "probe_video") as probe:
+                for phase in ("poster", "extras"):
+                    self.assertIsNotNone(import_jobs._claim(db, phase))
+                    import_jobs._bundles.clear()
+                    self.assertEqual(import_store.requeue_interrupted(db), 1)
+                    import_jobs._execute(db, import_jobs._claim(db, phase))
+                link.assert_not_called()
+                probe.assert_not_called()
+            self.assertEqual(import_jobs.status(db, [job["id"]])["jobs"][0]["state"], "complete")
+            self.assertFalse(import_store.reserved_paths(db))
+
+    def test_desktop_resume_after_expired_background_lease(self):
+        from models import import_store
+        db = self.database_path
+        self.seed(["/share/a.mkv"])
+        with patch.dict(os.environ, MOVIEDB_ANDROID="0"), patch.object(import_jobs, "start"):
+            job = self.submit([self.selection(["/share/a.mkv"])])[0]
+            import_jobs._execute(db, import_jobs._claim(db, "core"))
+            with patch.object(media_source, "get_file") as link, patch.object(media_probe, "probe_video") as probe:
+                for phase in ("poster", "extras"):
+                    interrupted = import_jobs._claim(db, phase)
+                    self.assertIsNone(import_jobs._claim(db, phase))
+                    import_jobs._bundles.clear()
+                    with closing(import_store._connect(db)) as conn, conn:
+                        conn.execute("UPDATE import_job SET lease_until = 0 WHERE job_id = ?", (job["id"],))
+                    resumed = import_jobs._claim(db, phase)
+                    self.assertNotEqual(interrupted["owner"], resumed["owner"])
+                    import_jobs._execute(db, resumed)
+                link.assert_not_called()
+                probe.assert_not_called()
+            self.assertEqual(import_jobs.status(db, [job["id"]])["jobs"][0]["state"], "complete")
+            self.assertFalse(import_store.reserved_paths(db))
+
+    def test_android_poster_is_visible_before_gallery_and_cancel_keeps_core(self):
+        from models import import_store
+        from PIL import Image
+        db = self.database_path
+        self.seed(["/share/a.mkv"])
+        images = tmdb.build_title_artwork("tt9000001", {"posters": [
+            {"file_path": f"/{n}.jpg", "iso_639_1": "zh"} for n in (1, 2)]})
+        def download(session, url, target):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (20, 30)).save(target)
+        with patch.dict(os.environ, MOVIEDB_ANDROID="1"), patch.object(import_jobs, "start"), \
+             patch.object(tmdb, "build_media_metadata", side_effect=fixtures.fake_metadata_with(images)), \
+             patch.object(tmdb, "_download_image", side_effect=download) as requests_made:
+            job = self.submit([self.selection(["/share/a.mkv"])])[0]
+            import_jobs._execute(db, import_jobs._claim(db, "core"))
+            requests_made.assert_not_called()
+            import_jobs._execute(db, import_jobs._claim(db, "poster"))
+            self.assertEqual(requests_made.call_count, 1)
+            self.assertTrue(requests_made.call_args.args[1].endswith("/1.jpg"))
+            import_jobs.cancel(db, [job["id"]])
+            self.assertIsNone(import_jobs._claim(db, "extras"))
+            self.assertFalse(import_store.reserved_paths(db))
+            with closing(self.connect()) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM title_artwork WHERE title_id = 'tt9000001'").fetchone()[0], 1)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM media_file WHERE alist_path = '/share/a.mkv'").fetchone()[0], 1)
+
+    def test_android_scan_cancel_drops_buffered_matches(self):
+        cancel = threading.Event()
+        with patch.dict(os.environ, MOVIEDB_ANDROID="1"), patch.object(import_jobs, "submit_ready") as submit:
+            with media_discovery._ready_queue(self.database_path, {"batch": "123"}, cancel) as offer:
+                cancel.set()
+                offer({"path": "/share/a.mkv"}, {"status": "ready"})
+            submit.assert_not_called()
+
+    def test_android_overlapping_roots_cannot_import_duplicate(self):
+        from models import local_store
+        db = self.database_path
+        local_store.add_roots(db, ["/share", "/share/folder"])
+        def listing(path, **kwargs):
+            if path == "/share":
+                return [{"name": "folder", "is_dir": True}]
+            return [{"name": "movie.mkv", "size": 100}]
+        match = {"status": "ready", "confidence": .9, "title": {"title_id": "tt9000001", "media_type": "movie"}}
+        with patch.dict(os.environ, MOVIEDB_ANDROID="1"), patch.object(import_jobs, "start"), \
+             patch.object(media_source, "list_directory", side_effect=listing), \
+             patch.object(recognition, "prepare", side_effect=lambda db, item, **kw: {"record": item, "needs_ai": False}), \
+             patch.object(recognition, "finish", return_value=match):
+            media_discovery._scans[str(db)] = media_discovery._empty_state("running")
+            media_discovery._run_scan(str(db), db, False)
+            self.assertEqual(media_discovery.scan_summary(db)["status"], "complete")
+            self.assertEqual(len(media_discovery.scan_status(db)["records"]), 2)
+            self.assertFalse(import_jobs.status(db)["jobs"])
+
+    def test_only_android_recognize_again_queues_the_requested_ready_match(self):
+        from models import local_store
+        self.seed(["/share/movie.mkv"])
+        match = {"status": "ready", "confidence": .95, "title": {"title_id": "tt9000001", "media_type": "movie"}}
+        other = {"path": "/other", "name": "Other", "kind": "folder", "sort_time": 0,
+                 "files": [{"path": "/other/movie.mkv", "name": "movie.mkv", "size": 100}]}
+        media_discovery._scans[str(self.database_path)]["records"].append(other)
+        local_store.save_recognition(self.database_path, other["path"], recognition.signature(other), match)
+        with patch.object(recognition, "recognize", return_value=match), patch.object(import_jobs, "start"):
+            desktop = self.client.post("/manager/discovery/recognize", json={"path": "/share"})
+            self.assertEqual(desktop.json, match)
+            self.assertEqual(import_jobs.status(self.database_path)["jobs"], [])
+            with patch.dict(self.client.application.config, ANDROID_APP=True), patch.dict(os.environ, MOVIEDB_ANDROID="1"):
+                result = self.client.post("/manager/discovery/recognize", json={"path": "/share"})
+                self.assertEqual(self.client.get("/manager/discovery").json["pending_paths"], ["/share/movie.mkv"])
+            self.assertTrue(result.json["auto_submitted"])
+            self.assertEqual(import_jobs.status(self.database_path)["jobs"][0]["paths"], ["/share/movie.mkv"])
+
+    def test_auto_import_checks_episodes_and_respects_cancellation(self):
+        from models import local_store
+        db = self.database_path
+        paths = ["/share/a.mkv", "/share/b.mkv"]
+        self.seed(paths)
+        record = media_discovery._scans[str(db)]["records"][0]
+        match = {"status": "ready", "confidence": .8, "coverage": 1,
+                 "title": {"title_id": "tt9000002", "media_type": "tv"},
+                 "positions": {paths[0]: [1, 1], paths[1]: [1, 2]}}
+        with patch.object(import_jobs, "start"):
+            for changes in ({"status": "review"}, {"status": "unknown"}, {"confidence": .79}, {"issues": ["冲突"]},
+                            {"coverage": .5}, {"missing_episode_ids": 1}, {"unmatched_episodes": 1},
+                            {"positions": {paths[0]: [1, 1]}}):
+                local_store.save_recognition(db, record["path"], recognition.signature(record), {**match, **changes})
+                self.assertEqual(import_jobs.submit_ready(db), [])
+            local_store.save_recognition(db, record["path"], recognition.signature(record), match)
+            record["incomplete"] = True
+            self.assertEqual(import_jobs.submit_ready(db), [])
+            record["incomplete"] = False
+            local_store.set_ignored(db, "/share", "Offline", True)
+            self.assertEqual(import_jobs.submit_ready(db), [])
+            local_store.set_ignored(db, "/share", "Offline", False)
+            cancelled = threading.Event()
+            cancelled.set()
+            self.assertEqual(import_jobs.submit_ready(db, cancel=cancelled), [])
+            jobs = import_jobs.submit_ready(db)
+            self.assertEqual(jobs[0]["paths"], paths)
+            self.assertEqual(import_jobs.submit_ready(db), [])
+            import_jobs.cancel(db, [jobs[0]["id"]])
+            self.assertEqual(import_jobs.submit_ready(db), [])
+            with patch.dict(os.environ, MOVIEDB_ANDROID="1"):
+                self.assertEqual(media_discovery.scan_status(db)["pending_paths"], [])
 
     def test_partial_import_keeps_recognition_of_remaining_files(self):
         from models import local_store
@@ -510,6 +779,69 @@ class ImportJobsTest(unittest.TestCase):
                 self.assertTrue(all(job["state"] == "complete" for job in self.finished([job["id"] for job in jobs])))
         finally:
             release.set()
+
+    def test_android_gallery_never_occupies_core_slots(self):
+        self._check_gallery_slots("1")
+
+    def test_desktop_gallery_never_occupies_core_slots(self):
+        self._check_gallery_slots("0")
+
+    def _check_gallery_slots(self, android):
+        paths = [f"/share/movie{i}.mkv" for i in range(20)]
+        self.seed(paths)
+        release = threading.Event()
+        def metadata(title_id, **kwargs):
+            value = fixtures.fake_media_metadata("tt9000001")
+            value["title_basic"]["title_id"] = title_id
+            return value
+        def artwork(*args):
+            assert release.wait(20)
+        def written():
+            with closing(self.connect()) as conn:
+                return conn.execute("SELECT COUNT(*) FROM media_file WHERE alist_path LIKE '/share/%'").fetchone()[0]
+        with patch.dict(os.environ, MOVIEDB_ANDROID=android), \
+             patch.object(tmdb, "identify_title", side_effect=lambda title_id: {"title_type": "movie", "root_id": title_id}), \
+             patch.object(tmdb, "build_media_metadata", side_effect=metadata), \
+             patch.object(media_import, "_stage_context_images", side_effect=artwork) as gallery:
+            jobs = self.submit([self.selection([p], f"tt91000{i:02d}") for i, p in enumerate(paths)])
+            try:
+                eventually(lambda: written() == 20, timeout=14)
+                eventually(lambda: gallery.call_count == 6)
+                self.assertTrue(import_jobs.busy(self.database_path))
+            finally:
+                release.set()
+            self.assertTrue(all(j["state"] == "complete" for j in self.finished([j["id"] for j in jobs])))
+
+
+@pytest.mark.parametrize("android, default", [("0", 4), ("1", 2)])
+def test_import_pool_limits(monkeypatch, android, default):
+    monkeypatch.setenv("MOVIEDB_ANDROID", android)
+    monkeypatch.delenv("IMAGE_CONCURRENCY", raising=False)
+    assert import_runtime.pool("derive").limit == default
+    monkeypatch.setenv("IMAGE_CONCURRENCY", "3")
+    assert import_runtime.pool("derive").limit == 3
+    assert import_runtime.pool("image").limit == 12
+    assert import_runtime.pool("poster").limit == 2
+    assert import_runtime.pool("artwork").limit == 6
+
+
+@pytest.mark.parametrize("android", ["0", "1"])
+def test_cloud_image_concurrency_ramps_and_reacts_to_timeouts(monkeypatch, android):
+    monkeypatch.setenv("MOVIEDB_ANDROID", android)
+    service = tmdb.image_service(True)
+    assert service == "tmdb-cloud-image"
+    assert tmdb.image_service(False) == "tmdb-image"
+    gate = throttle.Limiter(service, throttle.Policy(rate=10, burst=1, concurrency=12, max_wait=30))
+    monkeypatch.setattr(throttle, "limiter", lambda name: gate)
+    assert gate.concurrency == 6
+    for _ in range(80):
+        gate.succeeded()
+    assert gate.concurrency == 12
+    with pytest.raises(requests.Timeout):
+        throttle.call(service, Mock(side_effect=requests.Timeout()), attempts=1)
+    assert gate.concurrency == 6
+    gate.limited()
+    assert gate.concurrency == 3
 
 
 def test_fair_pool_round_robins_titles():
