@@ -1119,7 +1119,6 @@ internal fun EmptyFallbackHome(
     onOpenDiscover: () -> Unit,
     onOpenIsland: () -> Unit
 ) {
-    val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val ink = MaterialTheme.colorScheme.onSurface
     val bg = MaterialTheme.colorScheme.background
     val emptyKind = home.text("empty_state_kind").ifBlank { "no_drive" }
@@ -1133,30 +1132,18 @@ internal fun EmptyFallbackHome(
     }
 
     var maxTitles by rememberSaveable { mutableIntStateOf(0) }
-    var firstImportAt by rememberSaveable { mutableLongStateOf(0L) }
     var lastRefreshAt by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(liveTitles) {
         if (liveTitles > maxTitles) maxTitles = liveTitles
-        if (maxTitles > 0 && firstImportAt == 0L) firstImportAt = System.currentTimeMillis()
     }
 
-    // 满足任一条件切到正式首页：已入库 6 部、首部入库满 15 秒、或导入结束且至少有 1 部；
-    // 页面在后台或灵动岛打开时暂缓。
-    LaunchedEffect(maxTitles, isActive, foreground, island.expanded, firstImportAt) {
+    // 首部作品一入库就立刻切进正式首页，不再硬等 6 部或 15 秒；前台且未展开灵动岛时即时生效。
+    LaunchedEffect(maxTitles, isActive, foreground, island.expanded) {
         if (maxTitles <= 0 || !foreground || island.expanded) return@LaunchedEffect
         val now = System.currentTimeMillis()
-        if (now - lastRefreshAt < 10_000L) return@LaunchedEffect
-        val elapsed = if (firstImportAt > 0L) now - firstImportAt else 0L
-        if (maxTitles >= 6 || !isActive || elapsed >= 15_000L) {
-            lastRefreshAt = now
-            onAutoRefresh()
-        } else {
-            delay(max(100L, 15_000L - elapsed))
-            if (foreground && !island.expanded && System.currentTimeMillis() - lastRefreshAt >= 10_000L) {
-                lastRefreshAt = System.currentTimeMillis()
-                onAutoRefresh()
-            }
-        }
+        if (now - lastRefreshAt < 1_500L) return@LaunchedEffect
+        lastRefreshAt = now
+        onAutoRefresh()
     }
 
     val topSafe = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
@@ -1176,32 +1163,44 @@ internal fun EmptyFallbackHome(
             Modifier.widthIn(max = 384.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // 后台仍在扫描或导入时，始终保持平静顺畅的准备态，不把零星待核对项以错误形式抛到首页。
+            val preparing = isActive || emptyKind == "importing"
             when {
-                pendingIssues > 0 -> {
-                    Glyph("triangle-alert", toneColor("warning", light, ink), Modifier.size(28.dp))
+                preparing -> {
+                    val hasImport = maxTitles > 0 || island.tasks.any {
+                        it.text("kind") == "import" && it.text("state") in setOf("running", "queued", "waiting")
+                    }
+                    val scanTask = island.tasks.firstOrNull { it.text("kind") == "scan" }
+                    val recognizing = scanTask?.text("phase") == "recognizing" || (island.pipeline?.optInt("recognized", 0) ?: 0) > 0
+                    val subtitle = when {
+                        hasImport -> "首批影片与海报即将呈现"
+                        recognizing -> "正在识别片源并准备首批海报…"
+                        else -> "正在扫描片源目录，影片入库后会立即呈现"
+                    }
+                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.4.dp, color = ink, trackColor = ink.copy(.18f))
                     Spacer(Modifier.height(16.dp))
-                    Text("有 $pendingIssues 项需要你确认", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = ink, textAlign = TextAlign.Center)
+                    Text("正在准备你的媒体库", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = ink, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
-                    Text("确认后会继续入库", fontSize = 14.sp, lineHeight = 22.sp, color = ink.copy(.72f), textAlign = TextAlign.Center)
+                    Text(subtitle, fontSize = 14.sp, lineHeight = 22.sp, color = ink.copy(.72f), textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(24.dp))
+                    OutlinedButton(onOpenDiscover, shape = CircleShape) {
+                        Text("先去发现页逛逛", color = ink)
+                    }
+                }
+                pendingIssues > 0 -> {
+                    Glyph("sparkles", ink, Modifier.size(28.dp))
+                    Spacer(Modifier.height(16.dp))
+                    Text("有 $pendingIssues 个文件需要一起确认", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = ink, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    Text("这些文件命名较特殊，打开 AI 导入助手即可批量匹配入库", fontSize = 14.sp, lineHeight = 22.sp, color = ink.copy(.72f), textAlign = TextAlign.Center)
                     Spacer(Modifier.height(24.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(onOpenIsland, shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = bg)) {
-                            Text("去确认", fontWeight = FontWeight.SemiBold)
+                            Text("打开 AI 导入助手", fontWeight = FontWeight.SemiBold)
                         }
                         OutlinedButton(onOpenDiscover, shape = CircleShape) {
                             Text("去发现页逛逛", color = ink)
                         }
-                    }
-                }
-                isActive -> {
-                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.4.dp, color = ink, trackColor = ink.copy(.18f))
-                    Spacer(Modifier.height(16.dp))
-                    Text("正在导入影片", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = ink, textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(8.dp))
-                    Text("影片入库后会自动显示在这里", fontSize = 14.sp, lineHeight = 22.sp, color = ink.copy(.72f), textAlign = TextAlign.Center)
-                    Spacer(Modifier.height(24.dp))
-                    OutlinedButton(onOpenDiscover, shape = CircleShape) {
-                        Text("去发现页逛逛", color = ink)
                     }
                 }
                 else -> {

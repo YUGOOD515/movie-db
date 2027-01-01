@@ -467,7 +467,7 @@
             const now = Date.now();
             let lastAt = 0;
             try { lastAt = Number(sessionStorage.getItem("empty-auto-reload-at") || 0); } catch {}
-            if (now - lastAt < 10000) return;
+            if (now - lastAt < 3000) return;
             try { sessionStorage.setItem("empty-auto-reload-at", String(now)); } catch {}
             location.reload();
         }
@@ -483,12 +483,13 @@
             const hasActive = Boolean(payload?.active) || tasks.some(activeTask);
             const importCount = tasks.reduce((acc, t) => acc + (t.kind === "import" ? Number(t.core || 0) : 0), 0);
             const titles = Math.max(Number(pipeline?.titles || 0), importCount);
+            const images = Number(pipeline?.images || 0);
             if (titles > maxTitles) maxTitles = titles;
 
+            // 首部作品一入库就立刻进入媒体库（若主图正并发下载，最多等 1.5s 让首张海报/横图一起亮出）。
             if (maxTitles > 0) {
                 if (!firstImportAt) firstImportAt = Date.now();
-                const elapsed = Date.now() - firstImportAt;
-                if (maxTitles >= 6 || !hasActive || elapsed >= 15000) {
+                if (images > 0 || !hasActive || Date.now() - firstImportAt >= 1500) {
                     pendingReload = true;
                     tryAutoReload();
                 } else if (!reloadTimer) {
@@ -496,23 +497,32 @@
                         reloadTimer = 0;
                         pendingReload = true;
                         tryAutoReload();
-                    }, Math.max(100, 15000 - elapsed));
+                    }, 1500);
                 }
             }
 
-            if (pendingIssues > 0) {
-                setIcon("triangle-alert", { warning: true });
-                titleEl.textContent = `有 ${pendingIssues} 项需要你确认`;
-                descEl.textContent = "确认后会继续入库";
-                renderActions([
-                    { key: "confirm", label: "去确认", primary: true, onClick: openAssistant },
-                    { key: "discover", label: "去发现页逛逛", primary: false, href: discoverUrl },
-                ]);
-            } else if (hasActive) {
+            // 后台仍在扫描或导入时，始终保持平静顺畅的准备态，不把零星待核对项以错误形式抛到首页。
+            if (hasActive) {
                 setIcon("loader-circle", { spinning: true });
-                titleEl.textContent = "正在导入影片";
-                descEl.textContent = "影片入库后会自动显示在这里";
+                titleEl.textContent = "正在准备你的媒体库";
+                const hasImport = maxTitles > 0 || tasks.some((t) => t.kind === "import" && activeTask(t));
+                const scan = tasks.find((t) => t.kind === "scan");
+                if (hasImport) {
+                    descEl.textContent = "首批影片与海报即将呈现";
+                } else if (scan?.phase === "recognizing" || Number(pipeline?.recognized || 0) > 0) {
+                    descEl.textContent = "正在识别片源并准备首批海报…";
+                } else {
+                    descEl.textContent = "正在扫描片源目录，影片入库后会立即呈现";
+                }
                 renderActions([
+                    { key: "discover", label: "先去发现页逛逛", primary: false, href: discoverUrl },
+                ]);
+            } else if (pendingIssues > 0) {
+                setIcon("sparkles");
+                titleEl.textContent = `有 ${pendingIssues} 个文件需要一起确认`;
+                descEl.textContent = "这些文件命名较特殊，打开 AI 导入助手即可批量匹配入库";
+                renderActions([
+                    { key: "confirm", label: "打开 AI 导入助手", primary: true, onClick: openAssistant },
                     { key: "discover", label: "去发现页逛逛", primary: false, href: discoverUrl },
                 ]);
             } else if (emptyKind === "no_drive") {
@@ -553,9 +563,32 @@
             .then((r) => (r.ok ? r.json() : null))
             .then((d) => { if (d) applyState(d); })
             .catch(() => {});
+        return;
     }
 
     const hero = document.querySelector("[data-home-hero]");
+
+    // 首批入库刚切进首页时，如果主视觉横图还没就绪，等主图快车道落地后顺滑补刷一次。
+    if (!hero && !document.querySelector("[data-empty-library]")) {
+        let heroReloaded = false;
+        const onWarmHero = (event) => {
+            if (heroReloaded || document.hidden || window.scrollY > 80) return;
+            const panel = document.querySelector("[data-task-panel]");
+            if (panel && !panel.hidden) return;
+            const payload = event.detail || {};
+            const images = Number(payload?.pipeline?.images || 0);
+            const active = Boolean(payload?.active);
+            if (images <= 0 && active) return;
+            const now = Date.now();
+            let lastAt = 0;
+            try { lastAt = Number(sessionStorage.getItem("home-hero-reload-at") || 0); } catch {}
+            if (now - lastAt < 8000) return;
+            heroReloaded = true;
+            try { sessionStorage.setItem("home-hero-reload-at", String(now)); } catch {}
+            location.reload();
+        };
+        window.addEventListener("tasks:update", onWarmHero);
+    }
 
     // -----------------------------------------------------------------------
     // 首页主视觉轮播

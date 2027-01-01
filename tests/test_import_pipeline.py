@@ -206,7 +206,8 @@ class ImportJobsTest(unittest.TestCase):
             try:
                 eventually(visible)
                 eventually(native_library.consume_poster_update)
-                self.assertFalse(json.loads(native_library.home())["featured"])
+                # 主视觉快车道同时下发主海报与精选横图，慢图库和评分结束前首页就能出完整主视觉。
+                self.assertEqual(json.loads(native_library.home())["featured"][0]["title_id"], "tt9000001")
                 self.assertTrue((Path(self.temporary_directory.name) / images[0]["local_path"]).is_file())
                 # 主海报发布后任务会短暂排队，等图库真正开始再检查运行状态。
                 self.assertTrue(gallery_started.wait(5))
@@ -215,7 +216,6 @@ class ImportJobsTest(unittest.TestCase):
                 release.set()
             self.assertEqual(self.finished([job["id"]])[0]["state"], "complete")
             self.assertTrue(visible())
-            self.assertTrue(native_library.consume_poster_update())
             self.assertEqual(json.loads(native_library.home())["featured"][0]["title_id"], "tt9000001")
 
     def test_multiple_titles_overlap_but_share_one_probe_limit(self):
@@ -1019,6 +1019,32 @@ def test_tmdb_network_errors_are_counted_for_the_scan_warning(monkeypatch):
     saved = []
     stats = recognition.recognize_many(None, [{"path": "a"}, {"path": "b"}], on_result=lambda *args: saved.append(args))
     assert stats["offline"] == 2 and not saved
+
+
+def test_core_claims_single_movie_before_long_series(tmp_path):
+    """核心入库阶段应先调度单文件电影，避免首屏被多集长剧阻塞。"""
+    from models import import_store
+
+    db = tmp_path / "library.db"
+    img = tmp_path / "images"
+    series_items = [{"path": f"/share/S01E0{i}.mkv", "season_number": 1, "episode_number": i} for i in range(1, 7)]
+    movie_items = [{"path": "/share/Movie.mkv", "season_number": None, "episode_number": None}]
+    scan = {"records": [], "batch": "b1", "incremental": True}
+    groups = {
+        "tt9000002": {
+            "items": series_items,
+            "sources": [],
+            "versions": {item["path"]: [100, "v1", None] for item in series_items},
+        },
+        "tt9000001": {
+            "items": movie_items,
+            "sources": [],
+            "versions": {"/share/Movie.mkv": [100, "v1", None]},
+        },
+    }
+    import_store.enqueue(db, img, groups, scan)
+    claimed = import_store.claim_ready(db, "test", {"core": 1})
+    assert len(claimed) == 1 and claimed[0][1]["title_id"] == "tt9000001"
 
 
 def test_failure_summary_includes_file_reasons():

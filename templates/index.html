@@ -187,12 +187,12 @@
         data-tasks-url="{{ url_for('background_tasks') }}"
     >
         <div class="empty-fall-box">
-            <span class="empty-fall-icon" data-ef-icon aria-hidden="true">{% if page.empty_state_kind == 'no_drive' %}{{ ui_icon('hard-drive', '') }}{% elif page.empty_state_kind == 'no_root' %}{{ ui_icon('folder', '') }}{% else %}{{ ui_icon('folder-search', '') }}{% endif %}</span>
-            <h1 class="empty-fall-title" data-ef-title>{% if page.empty_state_kind == 'no_drive' %}还没有连接网盘{% elif page.empty_state_kind == 'no_root' %}还没选择影视目录{% else %}没有找到可导入的影片{% endif %}</h1>
-            <p class="empty-fall-desc" data-ef-desc>{% if page.empty_state_kind == 'no_drive' %}连接后会自动识别并导入影片{% elif page.empty_state_kind == 'no_root' %}选好后会自动开始扫描{% else %}检查所选目录，或换一个目录再试{% endif %}</p>
+            <span class="empty-fall-icon{% if page.empty_state_kind == 'importing' %} is-spinning{% endif %}" data-ef-icon aria-hidden="true">{% if page.empty_state_kind == 'importing' %}{{ ui_icon('loader-circle', '') }}{% elif page.empty_state_kind == 'no_drive' %}{{ ui_icon('hard-drive', '') }}{% elif page.empty_state_kind == 'no_root' %}{{ ui_icon('folder', '') }}{% else %}{{ ui_icon('folder-search', '') }}{% endif %}</span>
+            <h1 class="empty-fall-title" data-ef-title>{% if page.empty_state_kind == 'importing' %}正在准备你的媒体库{% elif page.empty_state_kind == 'no_drive' %}还没有连接网盘{% elif page.empty_state_kind == 'no_root' %}还没选择影视目录{% else %}没有找到可导入的影片{% endif %}</h1>
+            <p class="empty-fall-desc" data-ef-desc>{% if page.empty_state_kind == 'importing' %}正在扫描片源目录，影片入库后会立即呈现{% elif page.empty_state_kind == 'no_drive' %}连接后会自动识别并导入影片{% elif page.empty_state_kind == 'no_root' %}选好后会自动开始扫描{% else %}检查所选目录，或换一个目录再试{% endif %}</p>
             <div class="empty-fall-actions" data-ef-actions>
-                <a class="btn media-primary-action" href="{{ url_for('settings_page') }}#sources">前往片源与网盘</a>
-                <a class="btn chip-btn" href="{{ url_for('discover_page') }}">去发现页逛逛</a>
+                {% if page.empty_state_kind != 'importing' %}<a class="btn media-primary-action" href="{{ url_for('settings_page') }}#sources">前往片源与网盘</a>{% endif %}
+                <a class="btn chip-btn" href="{{ url_for('discover_page') }}">{% if page.empty_state_kind == 'importing' %}先去发现页逛逛{% else %}去发现页逛逛{% endif %}</a>
             </div>
         </div>
     </section>

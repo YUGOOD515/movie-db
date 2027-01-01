@@ -43,6 +43,18 @@ class EmptyHomeTest(unittest.TestCase):
         self.assertIn("/discover", html)
         self.assertNotIn("尚无播放记录", html)
 
+    def test_empty_fallback_renders_importing_without_error_flash(self):
+        import app as module
+        with module.app.test_request_context("/"):
+            html = module.render_template(
+                "index.html",
+                page=build_home_viewmodel(EMPTY, empty_state_kind="importing", show_guide=False),
+            )
+        self.assertIn("data-empty-fallback", html)
+        self.assertIn("正在准备你的媒体库", html)
+        self.assertNotIn("需要你确认", html)
+        self.assertNotIn("没有找到可导入的影片", html)
+
     def test_guide_state_persists_across_clear(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "library.db"

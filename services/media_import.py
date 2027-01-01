@@ -930,7 +930,7 @@ poster_published = threading.Event()
 def _publish_poster(database_path, bundle, commit_guard):
     artwork, files = bundle.poster_future.result()
     if not artwork:
-        return False
+        return []
     published = []
     with runtime.write_lock:
         if commit_guard:
@@ -940,12 +940,12 @@ def _publish_poster(database_path, bundle, commit_guard):
                 _publish_staged_files(files, published)
                 if not attach_artwork(db, bundle.root["title_id"], artwork):
                     _remove_moved_files(published)
-                    return False
+                    return []
             poster_published.set()
         except Exception:
             _remove_moved_files(published)
             raise
-    return artwork[0]["local_path"]
+    return [row["local_path"] for row in artwork]
 
 
 def _enrich_prepared(database_path, image_root, bundles, commit_guard=None):
@@ -957,9 +957,9 @@ def _enrich_prepared(database_path, image_root, bundles, commit_guard=None):
     published_posters = []
     for future in as_completed(posters):
         try:
-            path = _publish_poster(database_path, posters[future], commit_guard)
-            if path:
-                published_posters.append(path)
+            paths = _publish_poster(database_path, posters[future], commit_guard)
+            if paths:
+                published_posters.extend(paths)
                 continue
         except Exception as error:
             logger.warning("Primary poster failed: %s", type(error).__name__)
@@ -1015,17 +1015,23 @@ def enrich_linked(database, image_root, title_id, targets, bundle, phase, guard)
             if phase == "extras":
                 bundle.rating_future, bundle.douban_future = _start_ratings(db, bundle.root, scope)
         if phase == "poster":
-            primary = next((row for row in artwork if row["title_id"] == title_id
-                            and row["artwork_type"] == "poster" and row["position"] == 1), None)
-            if primary:
-                events.emit("plan", stage="image", total=1)
+            # 主视觉快车道：一次并发拉取首页所需的竖海报、横版精选图与标题 Logo，
+            # 让首屏英雄区和海报墙在 1 秒左右同时成型，不必等整套图库和评分结束。
+            primaries = [
+                row for kind in ("poster", "landscape_poster", "logo")
+                for row in (next((item for item in artwork if item["title_id"] == title_id
+                                  and item["artwork_type"] == kind and item["position"] == 1), None),)
+                if row is not None
+            ]
+            if primaries:
+                events.emit("plan", stage="image", total=len(primaries))
                 # 主图有独立执行名额，仍与图库共用网络并发限制。
                 bundle.poster_future = scope.submit("poster", title_id, _stage_new_artwork,
-                                                    [primary], image_root, Path(temp))
-                path = _publish_poster(database, bundle, guard)
+                                                    primaries, image_root, Path(temp))
+                paths = _publish_poster(database, bundle, guard)
                 bundle.poster_future = None
-                if path:
-                    _finish_derivatives(image_root, (), [path])
+                if paths:
+                    _finish_derivatives(image_root, (), paths)
             return bundle, 0, False
         bundle.image_future = scope.submit("artwork", title_id, _stage_context_images,
                                           bundle, artwork, image_root, Path(temp))

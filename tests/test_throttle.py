@@ -92,6 +92,44 @@ class CallTest(unittest.TestCase):
         throttle.call("tmdb", send)
         self.assertEqual(throttle.limiter("tmdb").concurrency, throttle.limiter("tmdb").policy.concurrency // 2)
 
+    def test_priority_preempts_background_waiters(self):
+        import threading
+        gate = throttle.Limiter("tmdb", throttle.Policy(rate=100, burst=10, concurrency=1, max_wait=5))
+        order = []
+        bg_waiting = threading.Event()
+        prio_waiting = threading.Event()
+        release = threading.Event()
+
+        def holder():
+            with gate.slot():
+                assert bg_waiting.wait(2)
+                assert prio_waiting.wait(2)
+                time.sleep(0.03)
+                release.set()
+
+        def bg():
+            bg_waiting.set()
+            with gate.slot():
+                order.append("bg")
+
+        def prio():
+            prio_waiting.set()
+            with throttle.priority():
+                with gate.slot():
+                    order.append("priority")
+
+        t0 = threading.Thread(target=holder)
+        t1 = threading.Thread(target=bg)
+        t2 = threading.Thread(target=prio)
+        t0.start()
+        time.sleep(0.02)
+        t1.start()
+        time.sleep(0.02)
+        t2.start()
+        for t in (t0, t1, t2):
+            t.join(timeout=3)
+        self.assertEqual(order, ["priority", "bg"])
+
 
 class AlistTest(unittest.TestCase):
     def test_driver_throttling_message_is_retried(self):

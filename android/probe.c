@@ -6,22 +6,31 @@ static int interrupt(void *deadline) {
     return av_gettime_relative() >= *(int64_t *)deadline;
 }
 
-// Only FFmpeg's fixed enum names and numbers go into the result, never file metadata.
-int movie_probe(const char *url, int timeout, char *output, size_t capacity) {
-    if (avformat_version() != LIBAVFORMAT_VERSION_INT) return AVERROR(EINVAL);
+static int open_and_probe(const char *url, int64_t deadline, int fast,
+                          AVFormatContext **out_ctx, AVStream **out_video,
+                          AVCodecParameters **out_audio) {
     AVFormatContext *ctx = avformat_alloc_context();
     if (!ctx) return AVERROR(ENOMEM);
-    int64_t deadline = av_gettime_relative() + (int64_t)timeout * AV_TIME_BASE;
     ctx->interrupt_callback = (AVIOInterruptCB){interrupt, &deadline};
+    if (fast) {
+        // 首次探测限定 1 MiB / 1s，高码率 4K 网盘视频不必多拉 10MB 即可拿到分辨率与 HDR 信息。
+        ctx->probesize = 1024 * 1024;
+        ctx->max_analyze_duration = 1000000;
+    }
     AVDictionary *opts = NULL;
     av_dict_set(&opts, "user_agent", "MovieDB-Probe", 0);
     av_dict_set(&opts, "protocol_whitelist", "http,https,tcp,tls", 0);
     int rc = avformat_open_input(&ctx, url, NULL, &opts);
     av_dict_free(&opts);
-    if (rc < 0) goto done;
+    if (rc < 0) {
+        avformat_close_input(&ctx);
+        return rc;
+    }
     rc = avformat_find_stream_info(ctx, NULL);
-    if (rc < 0) goto done;
-
+    if (rc < 0) {
+        avformat_close_input(&ctx);
+        return rc;
+    }
     AVStream *video = NULL;
     AVCodecParameters *audio = NULL;
     for (unsigned i = 0; i < ctx->nb_streams; i++) {
@@ -30,10 +39,30 @@ int movie_probe(const char *url, int timeout, char *output, size_t capacity) {
             !(s->disposition & AV_DISPOSITION_ATTACHED_PIC)) video = s;
         if (!audio && s->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) audio = s->codecpar;
     }
-    if (!video) {
-        rc = AVERROR_STREAM_NOT_FOUND;
-        goto done;
+    if (!video || video->codecpar->width <= 0 || video->codecpar->height <= 0) {
+        avformat_close_input(&ctx);
+        return AVERROR_STREAM_NOT_FOUND;
     }
+    *out_ctx = ctx;
+    *out_video = video;
+    *out_audio = audio;
+    return 0;
+}
+
+// Only FFmpeg's fixed enum names and numbers go into the result, never file metadata.
+int movie_probe(const char *url, int timeout, char *output, size_t capacity) {
+    if (avformat_version() != LIBAVFORMAT_VERSION_INT) return AVERROR(EINVAL);
+    int64_t deadline = av_gettime_relative() + (int64_t)timeout * AV_TIME_BASE;
+    AVFormatContext *ctx = NULL;
+    AVStream *video = NULL;
+    AVCodecParameters *audio = NULL;
+    int rc = open_and_probe(url, deadline, 1, &ctx, &video, &audio);
+    if (rc < 0 && av_gettime_relative() < deadline) {
+        // 极少数封装头较深的文件回退到 FFmpeg 默认探测窗口。
+        rc = open_and_probe(url, deadline, 0, &ctx, &video, &audio);
+    }
+    if (rc < 0) goto done;
+
     AVCodecParameters *v = video->codecpar;
     const char *side = "";
     for (int i = 0; i < v->nb_coded_side_data; i++) {

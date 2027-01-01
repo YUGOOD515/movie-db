@@ -403,9 +403,9 @@ def setup_save():
     _local_store.mark_guide_pending(app.config["DATABASE"])
     has_roots = bool(_local_store.list_roots(app.config["DATABASE"]))
     if has_roots and not app.config.get("TESTING") and not os.environ.get("MOVIEDB_AUTOSCAN_DISABLED"):
-        from services.media_discovery import start_autoscan
+        from services.media_discovery import start_scan
 
-        start_autoscan(app.config["DATABASE"])
+        start_scan(app.config["DATABASE"])
     result["next"] = url_for("index")
     return jsonify(result)
 
@@ -747,6 +747,10 @@ def _empty_state_kind() -> str:
             return "no_drive"
         if not _local_store.list_roots(app.config["DATABASE"]):
             return "no_root"
+        from services import import_jobs, media_discovery
+        scan = media_discovery.scan_summary(app.config["DATABASE"])
+        if scan.get("status") in ("running", "recognizing") or import_jobs.busy(app.config["DATABASE"]):
+            return "importing"
         return "empty_scan"
     except Exception:
         return "no_drive"

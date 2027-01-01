@@ -95,20 +95,18 @@ def explain_failure(stderr: str, video_url: str = "") -> tuple[str, str]:
     return f"ffprobe 读取媒体参数失败{detail}。", "invalid"
 
 
-def probe_video(video_url: str) -> dict:
-    if hasattr(sys, "getandroidapilevel"):
-        from android_runtime import probe
-        return _parse_probe(probe(video_url))
-
+def _run_ffprobe(video_url: str, *, fast: bool) -> subprocess.CompletedProcess:
+    is_http = video_url.startswith(("http://", "https://"))
     command = [
         executable(),
         "-v",
         "error",
+        *(["-probesize", "1048576", "-analyzeduration", "1000000"] if (fast and is_http) else []),
         "-show_format",
         "-show_streams",
         "-of",
         "json",
-        *(["-user_agent", "MovieDB-Probe"] if video_url.startswith(("http://", "https://")) else []),
+        *(["-user_agent", "MovieDB-Probe"] if is_http else []),
         video_url,
     ]
     run_options = {
@@ -121,23 +119,50 @@ def probe_video(video_url: str) -> dict:
     }
     if hasattr(subprocess, "CREATE_NO_WINDOW"):
         run_options["creationflags"] = subprocess.CREATE_NO_WINDOW
-
     try:
-        result = subprocess.run(command, **run_options)
+        return subprocess.run(command, **run_options)
     except FileNotFoundError as error:
         raise ProbeError("未找到 ffprobe，请安装 FFmpeg 或设置 FFPROBE_PATH。") from error
     except subprocess.TimeoutExpired as error:
         raise ProbeError("ffprobe 读取媒体参数超时。", code="timeout", retryable=True) from error
+
+
+def probe_video(video_url: str) -> dict:
+    if hasattr(sys, "getandroidapilevel"):
+        from android_runtime import probe
+        return _parse_probe(probe(video_url))
+
+    is_http = video_url.startswith(("http://", "https://"))
+    result = _run_ffprobe(video_url, fast=is_http)
+    parsed = None
+    if result.returncode == 0:
+        try:
+            payload = json.loads(result.stdout)
+            parsed = _parse_probe(payload)
+        except (TypeError, json.JSONDecodeError):
+            parsed = None
+    # 极少数远程文件封装头较深，1 MiB 快速探测未拿到视频尺寸或报错时回退到默认窗口重试一次。
+    if is_http and (result.returncode != 0 or not parsed or not parsed.get("video_width")):
+        _, code = explain_failure(result.stderr or "", video_url) if result.returncode != 0 else ("", "")
+        if code not in ("expired", "busy", "missing", "connection"):
+            fallback = _run_ffprobe(video_url, fast=False)
+            if fallback.returncode == 0:
+                result = fallback
+                try:
+                    parsed = _parse_probe(json.loads(result.stdout))
+                except (TypeError, json.JSONDecodeError) as error:
+                    raise ValueError("ffprobe 返回了无效的 JSON 数据。") from error
+            elif result.returncode != 0:
+                result = fallback
+
     if result.returncode != 0:
         message, code = explain_failure(result.stderr or "", video_url)
         raise ProbeError(message, code=code, retryable=code == "busy")
 
-    try:
-        payload = json.loads(result.stdout)
-    except (TypeError, json.JSONDecodeError) as error:
-        raise ValueError("ffprobe 返回了无效的 JSON 数据。") from error
+    if parsed is None:
+        raise ValueError("ffprobe 返回了无效的 JSON 数据。")
 
-    return _parse_probe(payload)
+    return parsed
 
 
 def _parse_probe(payload: dict) -> dict:

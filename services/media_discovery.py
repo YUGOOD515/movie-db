@@ -467,8 +467,23 @@ def _run_scan(key, database, refresh):
             return root, entry["name"], records, warnings, {item["path"] for item in files}, bool(skipped), slow
 
         # 顶层条目 4 路并行；目录读取共用一个池，单个大合集也能并行展开。
-        # 重叠的扫描根、重复条目及同目录重复文件留到最后统一去重。
+        # 冷启动时优先扫单视频文件与单部电影目录，把多季长剧和工具/合集目录放后面，让首屏海报尽快出现。
         from collections import Counter
+        _HEAVY_FOLDER_RE = re.compile(r"(?:全\s*\d+\s*季|\d+\s*季全|S0?\d\s*[-~–—到至]\s*S?0?\d|合集|系列|工具|软件|教程|素材)", re.IGNORECASE)
+        _MOVIE_YEAR_RE = re.compile(r"(?:^|[^0-9])(19\d{2}|20\d{2})(?:$|[^0-9])")
+
+        def _scan_priority(item):
+            _, entry = item
+            name = entry.get("name") or ""
+            if not entry.get("is_dir"):
+                return (0, 0)
+            if _HEAVY_FOLDER_RE.search(name):
+                return (3, 0)
+            if _MOVIE_YEAR_RE.search(name) and not re.search(r"(?:第\s*\d+\s*季|S\d{1,2}\b)", name, re.IGNORECASE):
+                return (1, 0)
+            return (2, 0)
+
+        plan.sort(key=_scan_priority)
         entries_count = Counter((root, entry["name"]) for root, entry in plan)
         overlap = {root for root, _ in roots if any(
             root != other and (root.startswith(other.rstrip("/") + "/") or other.startswith(root.rstrip("/") + "/"))

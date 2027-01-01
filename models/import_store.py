@@ -86,8 +86,14 @@ def claim_ready(database, owner_prefix, slots):
         if expired.rowcount:
             db.execute("DELETE FROM import_reservation WHERE job_id IN (SELECT job_id FROM import_job WHERE state IN ('failed', 'cancelled', 'complete'))")
         for lane, free in slots.items():
+            # 核心入库优先挑单文件电影，避免首屏被几十集长剧的探测阻塞。
+            order = (
+                "COALESCE(json_array_length(job.payload, '$.items'), 999999) ASC, job.created_at ASC, job.job_id ASC"
+                if lane == "core"
+                else "job.created_at ASC, job.job_id ASC"
+            )
             for _ in range(free):
-                row = db.execute("""
+                row = db.execute(f"""
                     SELECT job.*
                       FROM import_job AS job
                      WHERE job.library_path = ? AND job.state = 'queued' AND job.next_at <= ?
@@ -97,7 +103,7 @@ def claim_ready(database, owner_prefix, slots):
                              WHERE active.library_path = job.library_path
                                AND active.title_id = job.title_id AND active.state = 'running'
                        )
-                     ORDER BY job.created_at, job.job_id LIMIT 1
+                     ORDER BY {order} LIMIT 1
                 """, (library, now, lane, lane)).fetchone()
                 if not row:
                     break

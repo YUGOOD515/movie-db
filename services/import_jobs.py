@@ -218,13 +218,19 @@ def _failure_summary(rows, imported):
 
 
 def _execute(database, row):
+    from connectors import throttle
     from services.task_progress import Reporter
     with Reporter(database, row) as reporter:
         result = json.loads(row["result"] or "{}")
-        if result.get("background"):
+        phase = result.get("background")
+        if phase == "poster":
+            with throttle.priority():
+                _execute_background(database, row, reporter, result)
+        elif phase:
             _execute_background(database, row, reporter, result)
         else:
-            _execute_observed(database, row, reporter)
+            with throttle.priority():
+                _execute_observed(database, row, reporter)
 
 
 def _handoff(database, row, reporter, result, phase, bundle):
@@ -383,7 +389,7 @@ def _run(database, stop):
             active = {key: thread for key, thread in active.items() if thread.is_alive()}
             core_limit = runtime.setting("IMPORT_TITLE_CONCURRENCY", 4, 16)
             lanes = {key: lanes[key] for key in active}
-            slots = {"core": core_limit, "poster": 2, "extras": 6}
+            slots = {"core": core_limit, "poster": 4, "extras": 6}
             for lane in lanes.values():
                 slots[lane] -= 1
             for lane, row in job_store.claim_ready(database, _owner, slots):

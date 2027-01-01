@@ -32,6 +32,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import requests
@@ -135,6 +136,19 @@ def _policies() -> dict[str, Policy]:
     }
 
 
+_priority_depth: ContextVar[int] = ContextVar("throttle_priority_depth", default=0)
+
+
+@contextmanager
+def priority():
+    """在活跃入库与主图下载期间优先取得限流名额，避免被后台全库扫描和批量识别挤占。"""
+    token = _priority_depth.set(_priority_depth.get() + 1)
+    try:
+        yield
+    finally:
+        _priority_depth.reset(token)
+
+
 class Limiter:
     def __init__(self, name: str, policy: Policy):
         self.name = name
@@ -149,6 +163,7 @@ class Limiter:
         if name == "tmdb-cloud-image":
             self._limit = min(6, self._ceiling)
         self._active = 0
+        self._priority_waiters = 0
         self._streak = 0
         self._network_failures = 0
         self._free = threading.Condition(self._lock)
@@ -194,7 +209,10 @@ class Limiter:
     def _release(self) -> None:
         with self._free:
             self._active -= 1
-            self._free.notify()
+            if self._priority_waiters > 0:
+                self._free.notify_all()
+            else:
+                self._free.notify()
 
     def pause(self, seconds: float, *, reason="cooldown") -> None:
         """整个服务暂停 seconds 秒（所有线程共享）。"""
@@ -237,20 +255,29 @@ class Limiter:
         diagnosis = self.diagnosis()
         if diagnosis:
             events.emit("wait", **{key: diagnosis[key] for key in ("service", "until", "code", "reason")})
+        is_priority = _priority_depth.get() > 0
         with self._free:
-            while True:
-                now = time.monotonic()
-                blocked = self.blocked_for()
-                if blocked > self.policy.max_wait or now >= deadline:
-                    reason = self._diagnosis.get("code", "cooldown") if blocked else "capacity"
-                    raise RateLimitError(self.name, blocked or None, reason)
-                delay = blocked
-                if self._active < self._limit and not blocked:
-                    delay = self._take()
-                    if delay == 0:
-                        self._active += 1
-                        break
-                self._free.wait(min(delay or .5, deadline - now))
+            if is_priority:
+                self._priority_waiters += 1
+            try:
+                while True:
+                    now = time.monotonic()
+                    blocked = self.blocked_for()
+                    if blocked > self.policy.max_wait or now >= deadline:
+                        reason = self._diagnosis.get("code", "cooldown") if blocked else "capacity"
+                        raise RateLimitError(self.name, blocked or None, reason)
+                    delay = blocked
+                    if (is_priority or self._priority_waiters == 0) and self._active < self._limit and not blocked:
+                        delay = self._take()
+                        if delay == 0:
+                            self._active += 1
+                            break
+                    self._free.wait(min(delay or .25, deadline - now))
+            finally:
+                if is_priority:
+                    self._priority_waiters -= 1
+                    if self._priority_waiters == 0:
+                        self._free.notify_all()
         try:
             yield
         finally:
