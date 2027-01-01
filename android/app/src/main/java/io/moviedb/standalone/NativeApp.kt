@@ -89,7 +89,6 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
     val focus = LocalFocusManager.current
     var lastPayload by remember { mutableStateOf("") }
     var home by remember { mutableStateOf<JSONObject?>(null) }
-    var guideOpen by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     var refreshing by remember { mutableIntStateOf(0) }
     var cloudRevision by remember { mutableIntStateOf(0) }
@@ -172,9 +171,6 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 themeLoaded = true
             }
             if (data.optBoolean("setup") && path == HOME) pages.open(SETUP)
-            if (!data.optBoolean("setup") && data.optBoolean("empty_library")) {
-                guideOpen = true
-            }
             home = data
             lastPayload = payload
             error = false
@@ -186,6 +182,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
     }
 
     val ready = home?.optBoolean("setup") == false
+    val showGuide = ready && path == HOME && home?.optBoolean("show_guide") == true
     LaunchedEffect(ready, foreground) {
         if (!ready || !foreground) return@LaunchedEffect
         while (isActive) {
@@ -221,19 +218,25 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
 
     MovieTheme(light) {
         val background = MaterialTheme.colorScheme.background
-        val imageHeader = path.startsWith("/title/") || (path == HOME && !guideOpen && (home?.optJSONArray("featured")?.length() ?: 0) > 0)
+        val imageHeader = path.startsWith("/title/") || (path == HOME && !showGuide && (home?.optJSONArray("featured")?.length() ?: 0) > 0)
 
-        LaunchedEffect(light, imageHeader, showcaseOpen) {
+        LaunchedEffect(light, imageHeader, showcaseOpen, showGuide) {
             val window = host.window
-            window.decorView.setBackgroundColor(background.toArgb())
+            window.decorView.setBackgroundColor(if (showGuide) android.graphics.Color.parseColor("#101114") else background.toArgb())
             @Suppress("DEPRECATION")
             window.navigationBarColor = android.graphics.Color.TRANSPARENT
             @Suppress("DEPRECATION")
             window.statusBarColor = android.graphics.Color.TRANSPARENT
             if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(window, window.decorView).apply {
-                isAppearanceLightStatusBars = light && !imageHeader && !showcaseOpen
-                isAppearanceLightNavigationBars = light && !showcaseOpen
+                if (showGuide) {
+                    systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+                } else if (!showcaseOpen) {
+                    show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+                }
+                isAppearanceLightStatusBars = light && !imageHeader && !showcaseOpen && !showGuide
+                isAppearanceLightNavigationBars = light && !showcaseOpen && !showGuide
             }
         }
 
@@ -254,7 +257,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             ) {
             val wide = maxWidth >= MovieLayout.wide
             val short = maxHeight < 480.dp
-            val isPrimaryTab = ready && isTab(path) && !sourceEditor
+            val isPrimaryTab = ready && isTab(path) && !sourceEditor && !showGuide
             val navigation = isPrimaryTab
             val hasSearchFab = navigation && wide
             val dockHeight = if (wide || short) 56.dp else 62.dp
@@ -313,7 +316,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 }.background(background)) {
                     // Retain the measured home, including pager, rail positions and decoded artwork.
                     val library = home
-                    if (ready && library != null && !library.optBoolean("empty_library") && !guideOpen && !error) {
+                    if (ready && library != null && !library.optBoolean("empty_library") && !showGuide && !error) {
                         val homeInput = if (path == HOME) Modifier else Modifier.clearAndSetSemantics {}
                         Box(homeInput.tabLayer {
                             pages.current == HOME || (pages.previous == HOME && (back.value > 0f || title?.moving == true))
@@ -355,13 +358,11 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                         when {
                             error -> Button({ refreshing++ }, Modifier.align(Alignment.Center)) { Text("读取失败，重试") }
                             home == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                            ready && (home!!.optBoolean("empty_library") || guideOpen) -> EmptyGuide(
+                            ready && !showGuide && home!!.optBoolean("empty_library") -> EmptyFallbackHome(
                                 home = home!!,
                                 island = island,
-                                onEnterLibrary = {
-                                    guideOpen = false
-                                    refreshing++
-                                },
+                                foreground = foreground,
+                                onAutoRefresh = { refreshing++ },
                                 onOpenSources = { open("/settings/sources") },
                                 onOpenDiscover = { open(DISCOVER) },
                                 onOpenIsland = { island.openPanel() }
@@ -463,7 +464,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
 
                 // Top-left frosted Dynamic Island pill (only shown when tasks or live moments are active)
                 AnimatedVisibility(
-                    visible = ready && path != SETUP && !searchOpen && islandVisible,
+                    visible = ready && path != SETUP && !showGuide && !searchOpen && islandVisible,
                     modifier = Modifier.align(Alignment.TopStart).islandChrome(island, pill = true),
                     enter = fadeIn(tween(90, delayMillis = 90)),
                     exit = fadeOut(tween(70))
@@ -505,6 +506,18 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 )
             }
             }
+
+            // 全屏三页电影海报引导（铺满整块屏幕、隐藏状态栏与一切外围控件）
+            PosterGuideOverlay(
+                visible = showGuide,
+                onFinish = {
+                    val payload = nativeCall("complete_guide").toString()
+                    val data = withContext(Dispatchers.Default) { JSONObject(payload) }
+                    home = data
+                    lastPayload = payload
+                    error = false
+                }
+            )
 
             // 全屏沉浸式海报墙（位于安全边距与所有浮层之上，铺满整块屏幕）
             CinemaShowcaseOverlay(

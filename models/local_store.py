@@ -83,9 +83,14 @@ CREATE TABLE IF NOT EXISTS cloud_session (
     synced_at REAL NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS local_state (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
 """
 
-KEEP_ON_CLEAR = ("drive", "cloud_session")
+KEEP_ON_CLEAR = ("drive", "cloud_session", "local_state")
 
 
 def store_path(library_database) -> Path:
@@ -405,3 +410,23 @@ def delete_cloud_session(library_database):
         ("DELETE FROM cloud_session WHERE id = 1", ()),
         ("DELETE FROM lookup_cache WHERE key = 'cloud.android.login'", ()),
     ])
+
+
+def get_state(library_database, key: str, default: str = "") -> str:
+    with closing(_connect(library_database)) as db:
+        row = db.execute("SELECT value FROM local_state WHERE key = ?", (key,)).fetchone()
+    return str(row["value"]) if row is not None else default
+
+
+def set_state(library_database, key: str, value: str) -> None:
+    _write(library_database, [(
+        "INSERT INTO local_state (key, value, updated_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        (key, value, time.time()),
+    )])
+
+
+def mark_guide_pending(library_database) -> None:
+    """首次配置完成时置为 pending；若用户已看过（done）则不再重置。"""
+    if get_state(library_database, "guide_state") != "done":
+        set_state(library_database, "guide_state", "pending")

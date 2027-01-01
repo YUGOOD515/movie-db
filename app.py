@@ -400,6 +400,7 @@ def setup_save():
     if secret_key:
         app.secret_key = secret_key
     app.config.get("LIBRARY_READY", set()).discard(str(app.config["DATABASE"]))
+    _local_store.mark_guide_pending(app.config["DATABASE"])
     has_roots = bool(_local_store.list_roots(app.config["DATABASE"]))
     if has_roots and not app.config.get("TESTING") and not os.environ.get("MOVIEDB_AUTOSCAN_DISABLED"):
         from services.media_discovery import start_autoscan
@@ -751,13 +752,42 @@ def _empty_state_kind() -> str:
         return "no_drive"
 
 
+def _should_show_guide(empty_library: bool) -> bool:
+    if app.config["READ_ONLY"]:
+        return False
+    try:
+        state = _local_store.get_state(app.config["DATABASE"], "guide_state")
+    except Exception:
+        return False
+    if state == "done":
+        return False
+    if state == "pending":
+        return True
+    return empty_library
+
+
 @app.get("/")
 def index():
     db = get_db()
     raw = query_home(db)
     is_empty = not raw["recent_added"] and not raw["recent_watch"] and not raw["collections"]
-    page = build_home_viewmodel(raw, empty_state_kind=_empty_state_kind() if is_empty else "")
-    return render_template("index.html", page=page)
+    show_guide = _should_show_guide(is_empty)
+    page = build_home_viewmodel(
+        raw,
+        empty_state_kind=_empty_state_kind() if is_empty else "",
+        show_guide=show_guide,
+    )
+    return render_template("index.html", page=page, first_run=show_guide)
+
+
+@app.post("/guide/complete")
+def complete_guide():
+    if app.config["READ_ONLY"]:
+        abort(404)
+    _local_store.set_state(app.config["DATABASE"], "guide_state", "done")
+    raw = query_home(get_db())
+    is_empty = not raw["recent_added"] and not raw["recent_watch"] and not raw["collections"]
+    return jsonify({"ok": True, "empty_library": is_empty})
 
 
 @app.get("/api/showcase")

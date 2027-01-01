@@ -1,500 +1,506 @@
-// 首页主视觉：空库导览台、Embla 淡入淡出轮播、自动播放（悬停暂停）、圆点导航，以及全屏沉浸式海报墙。
+// 首页主视觉：三页电影海报引导、极简空库落点页、Embla 淡入淡出轮播，以及全屏沉浸式海报墙。
 (() => {
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-
-    // 消费首次引导遗留标记，不再自动刷新页面，由空库导览台状态条承接并交由用户点击「进入媒体库」。
     try { sessionStorage.removeItem("onboard-import"); } catch {}
 
     // -----------------------------------------------------------------------
-    // 空库首页：建库进度与新手导览台
+    // 三页电影海报式新手引导（首次配置完 / 空库首访）
     // -----------------------------------------------------------------------
-    const guide = document.querySelector("[data-empty-guide]");
-    if (guide) {
+    const posterGuide = document.querySelector("[data-poster-guide-root]");
+    if (posterGuide) {
         const SVG_NS = "http://www.w3.org/2000/svg";
-        const VW = 1280;
-        const VH = 720;
-        const FOCUS_CONFIG = [
-            // 图 1：侧边栏（主题切换为主焦点）
-            [
-                { x: 0.1773, y: 0.9042, w: 0.0281, h: 0.05, shape: "circle", label: "深浅主题", tagPos: "right" },
-            ],
-            // 图 2：AI 导入助手面板
-            [
-                { x: 0.0516, y: 0.0944, w: 0.30, h: 0.488, shape: "rect", rx: 22, label: "AI 导入助手", tagPos: "right-top" },
-            ],
-            // 图 3：个性化换图操作区
-            [
-                { x: 0.0641, y: 0.3178, w: 0.2781, h: 0.1977, shape: "rect", rx: 14, label: "更换海报与背景", tagPos: "bottom" },
-                { x: 0.2744, y: 0.2467, w: 0.0678, h: 0.0411, shape: "rect", rx: 10, label: "更多图片", tagPos: "right" },
-            ],
+        const RATIO = 16 / 9;
+        const SLIDES = [
+            {
+                title: "侧边栏",
+                body: "点左上角打开，切换页面和深浅主题。",
+                focuses: [
+                    { x: 0.1773, y: 0.9042, w: 0.0281, h: 0.05, shape: "circle", label: "深浅主题", tagPos: "right" },
+                ],
+            },
+            {
+                title: "AI 导入助手",
+                body: "点左上角圆钮查看进度，认错的影片也在这里改。",
+                focuses: [
+                    { x: 0.0516, y: 0.0944, w: 0.30, h: 0.488, shape: "rect", rx: 20, label: "AI 导入助手", tagPos: "right-top" },
+                ],
+            },
+            {
+                title: "个性化",
+                body: "给喜欢的作品更换海报和背景图。",
+                focuses: [
+                    { x: 0.0641, y: 0.3178, w: 0.2781, h: 0.1977, shape: "rect", rx: 14, label: "更换海报与背景", tagPos: "bottom" },
+                    { x: 0.2744, y: 0.2467, w: 0.0678, h: 0.0411, shape: "rect", rx: 10, label: "更多图片", tagPos: "right" },
+                ],
+            },
         ];
-        const TIP_BODIES = [
-            "点左上角打开侧边栏，切换页面，也能切换深浅主题。",
-            "点左上角圆钮查看进度、更新网盘，认错的影片也在这里改。",
-            "更换海报和背景图，在首页还能打开全屏海报墙。",
-        ];
 
-        const statusBox = guide.querySelector("[data-guide-status]");
-        const iconBox = guide.querySelector("[data-guide-icon]");
-        const titleEl = guide.querySelector("[data-guide-title]");
-        const descEl = guide.querySelector("[data-guide-desc]");
-        const actionsEl = guide.querySelector("[data-guide-actions]");
-        const progressWrap = guide.querySelector("[data-guide-progress]");
-        const progressBar = guide.querySelector("[data-guide-progress-bar]");
-        const liveEl = guide.querySelector("[data-guide-live]");
+        const stage = posterGuide.querySelector("[data-pg-stage]");
+        const dimLayer = posterGuide.querySelector("[data-pg-dim]");
+        const focusLayer = posterGuide.querySelector("[data-pg-focus]");
+        const ambientImgs = [...posterGuide.querySelectorAll("[data-pg-ambient]")];
+        const sharpImgs = [...posterGuide.querySelectorAll("[data-pg-img]")];
+        const copyBox = posterGuide.querySelector("[data-pg-copy]");
+        const titleEl = posterGuide.querySelector("[data-pg-title]");
+        const bodyEl = posterGuide.querySelector("[data-pg-body]");
+        const stepsWrap = posterGuide.querySelector("[data-pg-steps]");
+        const stepDots = [...posterGuide.querySelectorAll(".poster-guide-step")];
+        const nextBtn = posterGuide.querySelector("[data-pg-next]");
+        const completeUrl = posterGuide.dataset.completeUrl || "/guide/complete";
 
-        const stage = guide.querySelector("[data-guide-stage]");
-        const slides = [...guide.querySelectorAll("[data-guide-slide]")];
-        const focusLayer = guide.querySelector("[data-guide-focus]");
-        const prevBtn = guide.querySelector("[data-guide-prev]");
-        const nextBtn = guide.querySelector("[data-guide-next]");
-        const tabs = [...guide.querySelectorAll("[data-guide-tab]")];
-        const mobileBody = guide.querySelector("[data-guide-mobile-body]");
+        let index = 0;
+        let lockUntil = 0;
+        let finishing = false;
+        let timers = [];
 
-        const emptyKind = guide.dataset.emptyKind || "no_drive";
-        const sourcesUrl = guide.dataset.sourcesUrl || "/settings#sources";
-        const discoverUrl = guide.dataset.discoverUrl || "/discover";
-        const tasksUrl = guide.dataset.tasksUrl || "/manager/tasks";
+        function clearTimers() {
+            timers.forEach((id) => window.clearTimeout(id));
+            timers = [];
+        }
 
-        let currentIndex = 0;
-        let focusTimer = 0;
-        let maxTitles = 0;
-        let lastPhaseKey = "";
-        let lastActionSig = "";
-        let receivedTasks = false;
+        function after(ms, fn) {
+            const id = window.setTimeout(fn, ms);
+            timers.push(id);
+            return id;
+        }
 
         function svgEl(tag, attrs = {}) {
             const node = document.createElementNS(SVG_NS, tag);
-            for (const [key, val] of Object.entries(attrs)) {
-                node.setAttribute(key, String(val));
-            }
+            for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
             return node;
         }
 
-        function iconHtml(name) {
-            return window.appIcon ? window.appIcon(name, "") : "";
+        function layoutStage() {
+            if (!stage) return;
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const shortWide = vh < 560 && vw >= 768;
+            let sw, sh;
+            if (shortWide) {
+                const availW = vw * 0.6;
+                sh = Math.min(vh, availW / RATIO);
+                sw = sh * RATIO;
+            } else {
+                const panelH = vw < 768 ? 256 : 224;
+                const maxH = Math.max(200, vh - panelH);
+                sh = Math.min(vw / RATIO, maxH, 1664 / RATIO);
+                sw = sh * RATIO;
+            }
+            sw = Math.round(sw);
+            sh = Math.round(sh);
+            stage.style.width = `${sw}px`;
+            stage.style.height = `${sh}px`;
+            stage.classList.toggle("is-full-width", !shortWide && sw >= vw - 2);
+            renderFocus(index, { instant: true });
         }
 
-        function openAssistant(event) {
-            event.preventDefault();
-            event.stopPropagation();
-            const orb = document.querySelector("[data-task-orb]");
-            if (orb) orb.click();
-        }
+        function renderFocus(idx, { instant = false } = {}) {
+            if (!stage || !dimLayer || !focusLayer) return;
+            const w = stage.clientWidth;
+            const h = stage.clientHeight;
+            if (!w || !h) return;
 
-        function buildFocus(index) {
-            if (!focusLayer) return;
-            const items = FOCUS_CONFIG[index] || [];
+            const items = SLIDES[idx]?.focuses || [];
+            dimLayer.innerHTML = "";
             focusLayer.innerHTML = "";
-            if (!items.length) return;
 
-            const maskId = `guide-focus-mask-${index}-${Date.now()}`;
-            const svg = svgEl("svg", {
-                class: "empty-guide-focus-svg",
-                viewBox: `0 0 ${VW} ${VH}`,
-                preserveAspectRatio: "none",
-            });
+            // 1. 清晰图内部压暗层（36% 压黑，焦点处镂空；翻页时通过 base 层淡出实现“由暗变亮”）
+            const maskId = `pg-mask-${idx}-${Date.now()}`;
+            const svg = svgEl("svg", { class: "poster-guide-dim-svg", viewBox: `0 0 ${w} ${h}` });
             const defs = svgEl("defs");
             const mask = svgEl("mask", { id: maskId });
-            mask.append(svgEl("rect", { x: 0, y: 0, width: VW, height: VH, fill: "#ffffff" }));
+            mask.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#ffffff" }));
 
-            const rings = [];
-            const tags = [];
-            const pad = 6;
+            const ringNodes = [];
+            const pulseNodes = [];
+            const tagNodes = [];
+            const pad = 6; // 屏幕像素固定外扩 6px
 
-            items.forEach((item, idx) => {
-                const isPrimary = idx === 0;
-                const x = item.x * VW;
-                const y = item.y * VH;
-                const w = item.w * VW;
-                const h = item.h * VH;
+            items.forEach((item, i) => {
+                const primary = i === 0;
+                const bx = item.x * w;
+                const by = item.y * h;
+                const bw = item.w * w;
+                const bh = item.h * h;
 
+                let rx, ry, rw, rh, radius;
                 if (item.shape === "circle") {
-                    const cx = x + w / 2;
-                    const cy = y + h / 2;
-                    const r = Math.max(w, h) / 2;
+                    const cx = bx + bw / 2;
+                    const cy = by + bh / 2;
+                    const r = Math.max(bw, bh) / 2;
                     mask.append(svgEl("circle", { cx, cy, r, fill: "#000000" }));
-                    const ringR = r + pad;
-                    rings.push(svgEl("circle", {
-                        cx, cy, r: ringR,
-                        fill: "none",
-                        stroke: "#ffffff",
-                        "stroke-width": "1.5",
-                        "vector-effect": "non-scaling-stroke",
-                        class: isPrimary ? "empty-guide-ring" : "empty-guide-ring empty-guide-ring--secondary",
-                    }));
-                    if (isPrimary) {
-                        rings.push(svgEl("circle", {
-                            cx, cy, r: ringR,
-                            fill: "none",
-                            stroke: "#ffffff",
-                            "stroke-width": "1.5",
-                            "vector-effect": "non-scaling-stroke",
-                            class: "empty-guide-pulse",
-                        }));
-                    }
-                    tags.push({ item, left: cx + ringR + 8, top: cy - 12, box: { x: cx - ringR, y: cy - ringR, w: ringR * 2, h: ringR * 2 } });
+                    const rr = r + pad;
+                    rx = cx - rr;
+                    ry = cy - rr;
+                    rw = rr * 2;
+                    rh = rr * 2;
+                    radius = "50%";
                 } else {
-                    const rx = item.rx ?? 14;
-                    mask.append(svgEl("rect", { x, y, width: w, height: h, rx, ry: rx, fill: "#000000" }));
-                    const rxOut = rx + pad;
-                    const boxAttrs = {
-                        x: x - pad, y: y - pad, width: w + pad * 2, height: h + pad * 2,
-                        rx: rxOut, ry: rxOut,
-                        fill: "none",
-                        stroke: "#ffffff",
-                        "stroke-width": "1.5",
-                        "vector-effect": "non-scaling-stroke",
-                    };
-                    rings.push(svgEl("rect", {
-                        ...boxAttrs,
-                        class: isPrimary ? "empty-guide-ring" : "empty-guide-ring empty-guide-ring--secondary",
-                    }));
-                    if (isPrimary) {
-                        rings.push(svgEl("rect", { ...boxAttrs, class: "empty-guide-pulse" }));
+                    const cr = Math.max(6, (item.rx || 14) * (w / 1280));
+                    mask.append(svgEl("rect", { x: bx, y: by, width: bw, height: bh, rx: cr, ry: cr, fill: "#000000" }));
+                    rx = bx - pad;
+                    ry = by - pad;
+                    rw = bw + pad * 2;
+                    rh = bh + pad * 2;
+                    radius = `${Math.round(cr + pad)}px`;
+                }
+
+                const ring = document.createElement("span");
+                ring.className = primary ? "poster-guide-ring" : "poster-guide-ring poster-guide-ring--secondary";
+                ring.style.left = `${rx}px`;
+                ring.style.top = `${ry}px`;
+                ring.style.width = `${rw}px`;
+                ring.style.height = `${rh}px`;
+                ring.style.borderRadius = radius;
+                focusLayer.append(ring);
+                ringNodes.push(ring);
+
+                if (primary) {
+                    const pulse = document.createElement("span");
+                    pulse.className = "poster-guide-pulse";
+                    pulse.style.left = `${rx}px`;
+                    pulse.style.top = `${ry}px`;
+                    pulse.style.width = `${rw}px`;
+                    pulse.style.height = `${rh}px`;
+                    pulse.style.borderRadius = radius;
+                    pulse.style.setProperty("--pg-pulse-sx", String((rw + 16) / Math.max(1, rw)));
+                    pulse.style.setProperty("--pg-pulse-sy", String((rh + 16) / Math.max(1, rh)));
+                    focusLayer.append(pulse);
+                    pulseNodes.push(pulse);
+                }
+
+                if (item.label) {
+                    const tag = document.createElement("span");
+                    tag.className = "poster-guide-tag";
+                    tag.textContent = item.label;
+                    focusLayer.append(tag);
+                    const tw = tag.offsetWidth || (item.label.length * 13 + 16);
+                    const th = 24;
+                    let tx = rx + rw + 8;
+                    let ty = ry + rh / 2 - th / 2;
+                    if (item.tagPos === "right-top") {
+                        tx = rx + rw + 8;
+                        ty = ry + 6;
+                    } else if (item.tagPos === "bottom") {
+                        tx = rx;
+                        ty = ry + rh + 8;
+                    } else if (item.tagPos === "top") {
+                        tx = rx + rw / 2 - tw / 2;
+                        ty = ry - th - 8;
+                    } else if (item.tagPos === "left") {
+                        tx = rx - tw - 8;
+                        ty = ry + rh / 2 - th / 2;
                     }
-                    tags.push({ item, box: { x: x - pad, y: y - pad, w: w + pad * 2, h: h + pad * 2 } });
+                    // 标签距截图边缘至少 8px 且不进入下方文字区
+                    tx = Math.min(w - tw - 8, Math.max(8, tx));
+                    ty = Math.min(h - th - 8, Math.max(8, ty));
+                    tag.style.left = `${Math.round(tx)}px`;
+                    tag.style.top = `${Math.round(ty)}px`;
+                    tagNodes.push(tag);
                 }
             });
 
             defs.append(mask);
             svg.append(defs);
-            svg.append(svgEl("rect", {
-                x: 0, y: 0, width: VW, height: VH,
+            svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "rgba(0,0,0,0.36)", mask: `url(#${maskId})` }));
+            const baseDim = svgEl("rect", {
+                x: 0, y: 0, width: w, height: h,
                 fill: "rgba(0,0,0,0.36)",
-                mask: `url(#${maskId})`,
-                class: "empty-guide-dim",
-            }));
-            rings.forEach((r) => svg.append(r));
-            focusLayer.append(svg);
-
-            tags.forEach(({ item, box }) => {
-                if (!item.label) return;
-                const tag = document.createElement("span");
-                tag.className = "empty-guide-tag";
-                tag.textContent = item.label;
-                const pos = item.tagPos || "right";
-                let px = box.x + box.w + 8;
-                let py = box.y + box.h / 2 - 12;
-                if (pos === "right-top") {
-                    px = box.x + box.w + 8;
-                    py = box.y + 8;
-                } else if (pos === "bottom") {
-                    px = box.x + 4;
-                    py = box.y + box.h + 8;
-                } else if (pos === "top") {
-                    px = box.x + 4;
-                    py = box.y - 32;
-                }
-                tag.style.left = `${(Math.min(VW - 120, Math.max(8, px)) / VW) * 100}%`;
-                tag.style.top = `${(Math.min(VH - 32, Math.max(8, py)) / VH) * 100}%`;
-                focusLayer.append(tag);
+                class: "poster-guide-dim-base",
             });
-        }
+            svg.append(baseDim);
+            dimLayer.append(svg);
 
-        function ensureLoaded(index) {
-            const img = slides[index]?.querySelector("img[data-src]");
-            if (img) {
-                img.src = img.dataset.src;
-                img.removeAttribute("data-src");
-            }
-        }
-
-        function selectTip(nextIndex, { focusTab = false } = {}) {
-            const bounded = Math.max(0, Math.min(slides.length - 1, nextIndex));
-            if (bounded === currentIndex) {
-                if (focusTab) tabs[bounded]?.focus();
+            if (instant || reduceMotion.matches) {
+                baseDim.classList.add("is-revealed");
+                ringNodes.forEach((n) => n.classList.add("is-visible"));
+                tagNodes.forEach((n) => n.classList.add("is-visible"));
                 return;
             }
-            const dir = bounded > currentIndex ? 1 : -1;
-            const prevIndex = currentIndex;
-            currentIndex = bounded;
 
-            ensureLoaded(bounded);
-            clearTimeout(focusTimer);
-
-            tabs.forEach((tab, idx) => {
-                const selected = idx === bounded;
-                tab.classList.toggle("is-selected", selected);
-                tab.setAttribute("aria-selected", selected ? "true" : "false");
-                tab.setAttribute("tabindex", selected ? "0" : "-1");
+            // 按定案时序：200ms 焦点变亮(180ms) + 白环缩入(260ms) -> 280ms 标签淡入(160ms) -> 460ms 单次脉冲(600ms)
+            after(200, () => {
+                baseDim.classList.add("is-revealed");
+                ringNodes.forEach((n) => n.classList.add("is-visible"));
             });
-            if (focusTab) tabs[bounded]?.focus();
-            stage?.setAttribute("aria-labelledby", `guide-tab-${bounded}`);
-            if (mobileBody) mobileBody.textContent = TIP_BODIES[bounded] || "";
-            if (prevBtn) prevBtn.hidden = bounded === 0;
-            if (nextBtn) nextBtn.hidden = bounded === slides.length - 1;
+            after(280, () => {
+                tagNodes.forEach((n) => n.classList.add("is-visible"));
+            });
+            after(460, () => {
+                pulseNodes.forEach((n) => n.classList.add("is-running"));
+            });
+        }
 
-            const outgoing = slides[prevIndex];
-            const incoming = slides[bounded];
+        function ensureDecoded(idx) {
+            const sharp = sharpImgs[idx];
+            const amb = ambientImgs[idx];
+            if (amb && amb.dataset.src) {
+                amb.src = amb.dataset.src;
+                amb.removeAttribute("data-src");
+            }
+            if (!sharp) return Promise.resolve();
+            if (sharp.dataset.src) {
+                sharp.src = sharp.dataset.src;
+                sharp.removeAttribute("data-src");
+            }
+            if (sharp.complete && sharp.naturalWidth) return Promise.resolve();
+            return typeof sharp.decode === "function"
+                ? sharp.decode().catch(() => {})
+                : new Promise((resolve) => {
+                    sharp.addEventListener("load", resolve, { once: true });
+                    sharp.addEventListener("error", resolve, { once: true });
+                });
+        }
+
+        async function goTo(nextIdx) {
+            const target = Math.max(0, Math.min(SLIDES.length - 1, nextIdx));
+            if (target === index || finishing) return;
+            const now = Date.now();
+            if (now < lockUntil) return;
+
+            await ensureDecoded(target);
+            if (finishing) return;
+
+            lockUntil = Date.now() + 300;
+            clearTimers();
+            index = target;
+
+            sharpImgs.forEach((img, i) => img.classList.toggle("is-active", i === target));
+            ambientImgs.forEach((img, i) => img.classList.toggle("is-active", i === target));
+            stepDots.forEach((dot, i) => dot.classList.toggle("is-active", i === target));
+            stepsWrap?.setAttribute("aria-label", `第 ${target + 1} 页，共 ${SLIDES.length} 页`);
+            if (nextBtn) nextBtn.textContent = target === SLIDES.length - 1 ? "进入媒体库" : "下一步";
+
+            const slide = SLIDES[target];
             if (reduceMotion.matches) {
-                outgoing?.classList.remove("is-active", "is-entering-next", "is-entering-prev");
-                incoming?.classList.remove("is-entering-next", "is-entering-prev");
-                incoming?.classList.add("is-active");
-                focusLayer?.classList.remove("is-fading");
-                buildFocus(bounded);
+                titleEl.textContent = slide.title;
+                bodyEl.textContent = slide.body;
+                renderFocus(target, { instant: true });
                 return;
             }
 
-            focusLayer?.classList.add("is-fading");
-            incoming?.classList.remove("is-active", "is-entering-next", "is-entering-prev");
-            incoming?.classList.add(dir > 0 ? "is-entering-next" : "is-entering-prev");
-            void incoming?.offsetWidth;
-            outgoing?.classList.remove("is-active");
-            incoming?.classList.remove("is-entering-next", "is-entering-prev");
-            incoming?.classList.add("is-active");
-
-            focusTimer = window.setTimeout(() => {
-                focusLayer?.classList.remove("is-fading");
-                buildFocus(bounded);
-            }, 140);
+            // 文字：旧文字 120ms 淡出，随后新文字淡入并上移 8px（240ms）
+            copyBox.classList.remove("is-in", "is-enter");
+            copyBox.classList.add("is-out");
+            after(120, () => {
+                titleEl.textContent = slide.title;
+                bodyEl.textContent = slide.body;
+                copyBox.classList.remove("is-out");
+                copyBox.classList.add("is-enter");
+                void copyBox.offsetWidth;
+                copyBox.classList.remove("is-enter");
+                copyBox.classList.add("is-in");
+            });
+            renderFocus(target, { instant: false });
         }
 
-        tabs.forEach((tab, idx) => {
-            tab.addEventListener("click", () => selectTip(idx));
-            tab.addEventListener("keydown", (event) => {
-                if (event.key === "ArrowRight") { event.preventDefault(); selectTip(idx + 1, { focusTab: true }); }
-                else if (event.key === "ArrowLeft") { event.preventDefault(); selectTip(idx - 1, { focusTab: true }); }
-                else if (event.key === "Home") { event.preventDefault(); selectTip(0, { focusTab: true }); }
-                else if (event.key === "End") { event.preventDefault(); selectTip(slides.length - 1, { focusTab: true }); }
-            });
-        });
-        prevBtn?.addEventListener("click", () => selectTip(currentIndex - 1));
-        nextBtn?.addEventListener("click", () => selectTip(currentIndex + 1));
+        async function finishGuide() {
+            if (finishing || Date.now() < lockUntil) return;
+            finishing = true;
+            if (nextBtn) nextBtn.disabled = true;
+            const req = fetch(completeUrl, { method: "POST", headers: { Accept: "application/json" } }).catch(() => {});
+            if (!reduceMotion.matches) {
+                posterGuide.classList.add("is-leaving");
+                await Promise.all([req, new Promise((r) => window.setTimeout(r, 240))]);
+            } else {
+                await req;
+            }
+            location.reload();
+        }
 
-        // 触屏左右滑动切换截图（首尾不循环）
-        let touchStartX = 0;
-        let touchStartY = 0;
-        stage?.addEventListener("touchstart", (event) => {
-            if (event.touches.length !== 1) return;
-            touchStartX = event.touches[0].clientX;
-            touchStartY = event.touches[0].clientY;
+        nextBtn?.addEventListener("click", () => {
+            if (index < SLIDES.length - 1) goTo(index + 1);
+            else finishGuide();
+        });
+
+        document.addEventListener("keydown", (event) => {
+            if (event.key === "ArrowLeft") {
+                event.preventDefault();
+                if (index > 0) goTo(index - 1);
+            } else if (event.key === "ArrowRight") {
+                event.preventDefault();
+                // 第 3 页按右方向键不自动进入媒体库
+                if (index < SLIDES.length - 1) goTo(index + 1);
+            }
+        });
+
+        let touchX = 0;
+        let touchY = 0;
+        posterGuide.addEventListener("touchstart", (e) => {
+            if (e.touches.length !== 1) return;
+            touchX = e.touches[0].clientX;
+            touchY = e.touches[0].clientY;
         }, { passive: true });
-        stage?.addEventListener("touchend", (event) => {
-            if (!event.changedTouches.length) return;
-            const dx = event.changedTouches[0].clientX - touchStartX;
-            const dy = event.changedTouches[0].clientY - touchStartY;
-            if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-                selectTip(dx < 0 ? currentIndex + 1 : currentIndex - 1);
+        posterGuide.addEventListener("touchend", (e) => {
+            if (!e.changedTouches.length) return;
+            const dx = e.changedTouches[0].clientX - touchX;
+            const dy = e.changedTouches[0].clientY - touchY;
+            if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                if (dx < 0 && index < SLIDES.length - 1) goTo(index + 1);
+                else if (dx > 0 && index > 0) goTo(index - 1);
             }
         }, { passive: true });
 
-        // 首次渲染焦点 + 空闲时预载另两张图
-        buildFocus(0);
-        const warmSlides = () => { ensureLoaded(1); ensureLoaded(2); };
-        if ("requestIdleCallback" in window) window.requestIdleCallback(warmSlides, { timeout: 1800 });
-        else window.setTimeout(warmSlides, 700);
+        window.addEventListener("resize", layoutStage);
+        layoutStage();
+        if (!reduceMotion.matches) renderFocus(0, { instant: false });
+        // 空闲时预载第 2、3 张
+        const warm = () => { ensureDecoded(1); ensureDecoded(2); };
+        if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 1500 });
+        else window.setTimeout(warm, 500);
+        return;
+    }
 
-        // ---- 状态条状态机：C(已入库) > B(待确认) > A(进行中) > D(未开始/空) ----
-        function renderButtons(buttons) {
-            const sig = buttons.map((b) => `${b.key}:${b.label}`).join("|");
+    // -----------------------------------------------------------------------
+    // 极简空库落点页（看完引导后库仍为空）
+    // -----------------------------------------------------------------------
+    const fallback = document.querySelector("[data-empty-fallback]");
+    if (fallback) {
+        const iconBox = fallback.querySelector("[data-ef-icon]");
+        const titleEl = fallback.querySelector("[data-ef-title]");
+        const descEl = fallback.querySelector("[data-ef-desc]");
+        const actionsEl = fallback.querySelector("[data-ef-actions]");
+
+        const emptyKind = fallback.dataset.emptyKind || "no_drive";
+        const sourcesUrl = fallback.dataset.sourcesUrl || "/settings#sources";
+        const discoverUrl = fallback.dataset.discoverUrl || "/discover";
+        const tasksUrl = fallback.dataset.tasksUrl || "/manager/tasks";
+
+        let lastActionSig = "";
+        let firstImportAt = 0;
+        let maxTitles = 0;
+        let pendingReload = false;
+        let reloadTimer = 0;
+
+        function setIcon(name, { warning = false, spinning = false } = {}) {
+            iconBox.classList.toggle("is-warning", warning);
+            iconBox.classList.toggle("is-spinning", spinning);
+            if (iconBox.dataset.icon === name) return;
+            iconBox.dataset.icon = name;
+            const node = window.appIcon?.(name, "");
+            if (node instanceof Node) iconBox.replaceChildren(node);
+        }
+
+        function openAssistant(event) {
+            event.preventDefault();
+            event.stopPropagation();
+            document.querySelector("[data-task-orb]")?.click();
+        }
+
+        function renderActions(list) {
+            const sig = list.map((b) => `${b.key}:${b.label}`).join("|");
             if (sig === lastActionSig) return;
             lastActionSig = sig;
             actionsEl.replaceChildren();
-            for (const cfg of buttons) {
-                const node = cfg.href ? document.createElement("a") : document.createElement("button");
-                if (cfg.href) {
-                    node.href = cfg.href;
-                } else {
-                    node.type = "button";
-                    node.addEventListener("click", cfg.onClick);
+            for (const item of list) {
+                const el = item.href ? document.createElement("a") : document.createElement("button");
+                if (item.href) el.href = item.href;
+                else {
+                    el.type = "button";
+                    el.addEventListener("click", item.onClick);
                 }
-                node.className = cfg.primary
-                    ? "btn btn-sm media-primary-action is-compact"
-                    : "btn btn-sm chip-btn";
-                node.textContent = cfg.label;
-                actionsEl.append(node);
+                el.className = item.primary ? "btn media-primary-action" : "btn chip-btn";
+                el.textContent = item.label;
+                actionsEl.append(el);
             }
         }
 
-        function setIcon(kind) {
-            if (iconBox.dataset.kind === kind) return;
-            iconBox.dataset.kind = kind;
-            if (kind === "spinner") {
-                const spin = document.createElement("span");
-                spin.className = "empty-guide-spinner";
-                iconBox.replaceChildren(spin);
-            } else if (window.appIcon) {
-                const node = window.appIcon(kind, "");
-                if (node instanceof Node) iconBox.replaceChildren(node);
-                else iconBox.innerHTML = String(node || "");
-            } else {
-                iconBox.replaceChildren();
-            }
+        function panelOpen() {
+            const panel = document.querySelector("[data-task-panel]");
+            return Boolean(panel && !panel.hidden);
         }
 
-        function activeTask(task) {
-            return task && (task.state === "running" || task.state === "queued" || task.state === "waiting");
+        function tryAutoReload() {
+            if (!pendingReload || document.hidden || panelOpen()) return;
+            const now = Date.now();
+            let lastAt = 0;
+            try { lastAt = Number(sessionStorage.getItem("empty-auto-reload-at") || 0); } catch {}
+            if (now - lastAt < 10000) return;
+            try { sessionStorage.setItem("empty-auto-reload-at", String(now)); } catch {}
+            location.reload();
         }
 
-        function applyTaskState(payload) {
-            receivedTasks = true;
+        function activeTask(t) {
+            return t && (t.state === "running" || t.state === "queued" || t.state === "waiting");
+        }
+
+        function applyState(payload) {
             const tasks = Array.isArray(payload?.tasks) ? payload.tasks : [];
             const pipeline = payload?.pipeline || null;
             const pendingIssues = Number(payload?.pending_issues || 0);
             const hasActive = Boolean(payload?.active) || tasks.some(activeTask);
-            const importCount = tasks.reduce((acc, task) => acc + (task.kind === "import" ? Number(task.core || 0) : 0), 0);
-            const currentTitles = Math.max(Number(pipeline?.titles || 0), importCount);
-            if (currentTitles > maxTitles) maxTitles = currentTitles;
-
-            let phaseKey = "";
-            let title = "";
-            let desc = "";
-            let icon = "spinner";
-            let isWarning = false;
-            let progressRatio = null;
-            let buttons = [];
+            const importCount = tasks.reduce((acc, t) => acc + (t.kind === "import" ? Number(t.core || 0) : 0), 0);
+            const titles = Math.max(Number(pipeline?.titles || 0), importCount);
+            if (titles > maxTitles) maxTitles = titles;
 
             if (maxTitles > 0) {
-                // C：已入库（优先级最高）
-                phaseKey = "C";
-                icon = "circle-check";
-                title = `已有 ${maxTitles} 部作品入库`;
-                const hasImportRunning = tasks.some((t) => t.kind === "import" && activeTask(t) && !t.core);
-                const imagesDone = Number(pipeline?.images || 0);
-                const imagesTotal = Number(pipeline?.planned || 0);
-                if (hasImportRunning || (pipeline && Number(pipeline.file_total || 0) > Number(pipeline.files || 0))) {
-                    desc = "仍在导入，可以先进去看看";
-                } else if (hasActive && imagesTotal > 0 && imagesDone < imagesTotal) {
-                    desc = `正在补充海报与剧照 · ${imagesDone} / ${imagesTotal}`;
-                } else if (hasActive) {
-                    desc = "仍在导入，可以先进去看看";
-                } else {
-                    desc = "海报和资料已准备好";
+                if (!firstImportAt) firstImportAt = Date.now();
+                const elapsed = Date.now() - firstImportAt;
+                if (maxTitles >= 6 || !hasActive || elapsed >= 15000) {
+                    pendingReload = true;
+                    tryAutoReload();
+                } else if (!reloadTimer) {
+                    reloadTimer = window.setTimeout(() => {
+                        reloadTimer = 0;
+                        pendingReload = true;
+                        tryAutoReload();
+                    }, Math.max(100, 15000 - elapsed));
                 }
-                buttons.push({
-                    key: "enter",
-                    label: "进入媒体库",
-                    primary: true,
-                    onClick: () => location.reload(),
-                });
-                if (pendingIssues > 0) {
-                    buttons.push({
-                        key: "issues",
-                        label: `${pendingIssues} 项待确认`,
-                        primary: false,
-                        onClick: openAssistant,
-                    });
-                } else if (hasActive) {
-                    buttons.push({
-                        key: "progress",
-                        label: "查看进度",
-                        primary: false,
-                        onClick: openAssistant,
-                    });
-                }
-            } else if (pendingIssues > 0) {
-                // B：待确认
-                phaseKey = "B";
-                icon = "triangle-alert";
-                isWarning = true;
-                title = `有 ${pendingIssues} 项需要你确认`;
-                desc = "其余影片会继续导入";
-                buttons.push({
-                    key: "confirm",
-                    label: "去确认",
-                    primary: true,
-                    onClick: openAssistant,
-                });
+            }
+
+            if (pendingIssues > 0) {
+                setIcon("triangle-alert", { warning: true });
+                titleEl.textContent = `有 ${pendingIssues} 项需要你确认`;
+                descEl.textContent = "确认后会继续入库";
+                renderActions([
+                    { key: "confirm", label: "去确认", primary: true, onClick: openAssistant },
+                    { key: "discover", label: "去发现页逛逛", primary: false, href: discoverUrl },
+                ]);
             } else if (hasActive) {
-                // A：进行中
-                phaseKey = "A";
-                icon = "spinner";
-                title = "正在建立媒体库";
-                const files = Number(pipeline?.files || 0);
-                const fileTotal = Number(pipeline?.file_total || 0);
-                const recognized = Number(pipeline?.recognized || 0);
-                const toRecognize = Number(pipeline?.to_recognize || 0);
-                const scanned = Number(pipeline?.scanned || 0);
-                const scanTotal = Number(pipeline?.total || 0);
-                const scanTask = tasks.find((t) => t.kind === "scan" && activeTask(t));
-
-                if (fileTotal > 0) {
-                    desc = `正在导入 · ${files} / ${fileTotal} 个视频`;
-                    progressRatio = Math.min(1, files / fileTotal);
-                } else if (toRecognize > 0) {
-                    desc = `正在识别 · ${recognized} / ${toRecognize}`;
-                    progressRatio = Math.min(1, recognized / toRecognize);
-                } else if (scanned > 0) {
-                    desc = `正在扫描 · 已发现 ${scanned} 项`;
-                    if (scanTotal > 0) progressRatio = Math.min(1, scanned / scanTotal);
-                } else if (scanTask && Number(scanTask.done || 0) > 0) {
-                    desc = `正在扫描 · 已发现 ${scanTask.done} 项`;
-                    if (Number(scanTask.total || 0) > 0) progressRatio = Math.min(1, scanTask.done / scanTask.total);
-                } else {
-                    desc = "正在扫描网盘目录…";
-                }
-                buttons.push({
-                    key: "progress",
-                    label: "查看进度",
-                    primary: false,
-                    onClick: openAssistant,
-                });
+                setIcon("loader-circle", { spinning: true });
+                titleEl.textContent = "正在导入影片";
+                descEl.textContent = "影片入库后会自动显示在这里";
+                renderActions([
+                    { key: "discover", label: "去发现页逛逛", primary: false, href: discoverUrl },
+                ]);
             } else if (emptyKind === "no_drive") {
-                // D1：未连网盘
-                phaseKey = "D1";
-                icon = "hard-drive";
-                title = "连接网盘，开始建库";
-                desc = "选好影视目录后会自动识别并导入";
-                buttons = [
+                setIcon("hard-drive");
+                titleEl.textContent = "还没有连接网盘";
+                descEl.textContent = "连接后会自动识别并导入影片";
+                renderActions([
                     { key: "sources", label: "前往片源与网盘", primary: true, href: sourcesUrl },
-                    { key: "discover", label: "先去发现页逛逛", primary: false, href: discoverUrl },
-                ];
+                    { key: "discover", label: "去发现页逛逛", primary: false, href: discoverUrl },
+                ]);
             } else if (emptyKind === "no_root") {
-                // D2：未选目录
-                phaseKey = "D2";
-                icon = "folder";
-                title = "还没选择影视目录";
-                desc = "选好后会自动开始扫描";
-                buttons = [
+                setIcon("folder");
+                titleEl.textContent = "还没选择影视目录";
+                descEl.textContent = "选好后会自动开始扫描";
+                renderActions([
                     { key: "sources", label: "前往片源与网盘", primary: true, href: sourcesUrl },
-                    { key: "discover", label: "先去发现页逛逛", primary: false, href: discoverUrl },
-                ];
+                    { key: "discover", label: "去发现页逛逛", primary: false, href: discoverUrl },
+                ]);
             } else {
-                // D3：扫描后仍空
-                phaseKey = "D3";
-                icon = "folder-search";
-                title = "没有找到可导入的影片";
-                desc = "检查所选目录，或换一个目录再试";
-                buttons = [
+                setIcon("folder-search");
+                titleEl.textContent = "没有找到可导入的影片";
+                descEl.textContent = "检查所选目录，或换一个目录再试";
+                renderActions([
                     { key: "sources", label: "前往片源与网盘", primary: true, href: sourcesUrl },
-                    { key: "discover", label: "先去发现页逛逛", primary: false, href: discoverUrl },
-                ];
-            }
-
-            statusBox.classList.toggle("is-warning", isWarning);
-            setIcon(icon);
-            titleEl.textContent = title;
-            descEl.textContent = desc;
-            renderButtons(buttons);
-
-            if (phaseKey === "A" && progressRatio !== null) {
-                progressWrap.hidden = false;
-                progressBar.style.transform = `scaleX(${Math.max(0.03, progressRatio)})`;
-            } else {
-                progressWrap.hidden = true;
-            }
-
-            if (phaseKey !== lastPhaseKey) {
-                lastPhaseKey = phaseKey;
-                if (liveEl) liveEl.textContent = title;
+                    { key: "discover", label: "去发现页逛逛", primary: false, href: discoverUrl },
+                ]);
             }
         }
 
-        window.addEventListener("tasks:update", (event) => applyTaskState(event.detail));
-
-        // 首屏补读 sessionStorage 缓存；若无则主动拉取一次避免长时间停留“正在读取建库状态”
+        window.addEventListener("tasks:update", (e) => applyState(e.detail));
+        window.addEventListener("tasks:toggle", () => window.setTimeout(tryAutoReload, 50));
+        document.addEventListener("visibilitychange", () => { if (!document.hidden) tryAutoReload(); });
         try {
             const cached = JSON.parse(sessionStorage.getItem("tasks-state") || "null");
-            if (cached && typeof cached === "object") applyTaskState(cached);
+            if (cached && typeof cached === "object") applyState(cached);
         } catch {}
-        window.setTimeout(() => {
-            if (receivedTasks) return;
-            fetch(tasksUrl, { headers: { Accept: "application/json" } })
-                .then((res) => (res.ok ? res.json() : null))
-                .then((data) => { if (!receivedTasks && data) applyTaskState(data); })
-                .catch(() => { if (!receivedTasks) applyTaskState({}); });
-        }, 450);
+        fetch(tasksUrl, { headers: { Accept: "application/json" } })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => { if (d) applyState(d); })
+            .catch(() => {});
     }
 
     const hero = document.querySelector("[data-home-hero]");

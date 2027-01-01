@@ -274,7 +274,7 @@ def _has_landscape(path):
 
 
 def home():
-    from app import app, _library_ready, _empty_state_kind
+    from app import app, _library_ready, _empty_state_kind, _should_show_guide
     from models.database import get_db
     from queries.home import query_home
     from viewmodels.home import build_home_viewmodel
@@ -286,7 +286,11 @@ def home():
             raw = query_home(db, portrait=True)
             raw["featured"] = [row for row in raw["featured"] if _has_landscape(row["backdrop_path"])]
             is_empty = not raw["recent_added"] and not raw["recent_watch"] and not raw["collections"]
-            page = build_home_viewmodel(raw, empty_state_kind=_empty_state_kind() if is_empty else "")
+            page = build_home_viewmodel(
+                raw,
+                empty_state_kind=_empty_state_kind() if is_empty else "",
+                show_guide=_should_show_guide(is_empty),
+            )
         else:
             page = {"setup": True}
         theme = app.jinja_env.globals.get("android_theme", "system")
@@ -295,6 +299,15 @@ def home():
         page["theme"] = theme
         page["light"] = theme == "light"
         return json.dumps(page, ensure_ascii=False)
+
+
+def complete_guide():
+    from app import app
+    from models import local_store
+
+    with app.test_request_context("/"):
+        local_store.set_state(app.config["DATABASE"], "guide_state", "done")
+    return home()
 
 
 def play(target):
