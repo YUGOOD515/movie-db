@@ -110,7 +110,8 @@ def build_featured(rows: list[dict]) -> list[dict]:
     return items
 
 
-def build_home_viewmodel(raw: dict) -> dict:
+def build_home_viewmodel(raw: dict, *, empty_state_kind: str = "no_drive") -> dict:
+    empty_library = not raw["recent_added"] and not raw["recent_watch"] and not raw["collections"]
     return {
         "featured": build_featured(raw.get("featured", [])),
         "recent_watch": build_recent_watch(raw["recent_watch"]),
@@ -123,6 +124,7 @@ def build_home_viewmodel(raw: dict) -> dict:
             build_poster_card(row, show_rating=True)
             for row in raw["top_movies"]
         ],
-        # 新装还没有任何作品：首页只放一张引导卡，不铺满七个“暂无”
-        "empty_library": not raw["recent_added"] and not raw["recent_watch"] and not raw["collections"],
+        # 新装还没有任何作品：首页展示建库进度与新手导览台，不铺满七个“暂无”
+        "empty_library": empty_library,
+        "empty_state_kind": empty_state_kind if empty_library else "",
     }

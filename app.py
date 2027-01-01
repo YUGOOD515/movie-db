@@ -738,11 +738,25 @@ def image_tone(path: str | None) -> dict | None:
     return tones.get(path)
 
 
+def _empty_state_kind() -> str:
+    if app.config["READ_ONLY"]:
+        return "empty_scan"
+    try:
+        if not _drives.listing():
+            return "no_drive"
+        if not _local_store.list_roots(app.config["DATABASE"]):
+            return "no_root"
+        return "empty_scan"
+    except Exception:
+        return "no_drive"
+
+
 @app.get("/")
 def index():
     db = get_db()
     raw = query_home(db)
-    page = build_home_viewmodel(raw)
+    is_empty = not raw["recent_added"] and not raw["recent_watch"] and not raw["collections"]
+    page = build_home_viewmodel(raw, empty_state_kind=_empty_state_kind() if is_empty else "")
     return render_template("index.html", page=page)
 
 

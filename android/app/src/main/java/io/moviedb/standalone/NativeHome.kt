@@ -113,39 +113,6 @@ internal fun Landscape(modifier: Modifier) {
 }
 
 @Composable
-internal fun EmptyLibrary(short: Boolean, start: () -> Unit) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val background = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(Brush.radialGradient(listOf(Color(0xff819acc).copy(.20f), Color.Transparent),
-                Offset(size.width * .5f, size.height * .37f), size.minDimension * .76f))
-        }
-        MenuButton(Modifier.align(Alignment.TopEnd).topSafePadding().padding(12.dp))
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = LocalListBottom.current)
-            .padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!short) {
-                Landscape(Modifier.widthIn(max = 360.dp).fillMaxWidth(.84f).aspectRatio(1.62f)
-                    .clip(RoundedCornerShape(26.dp)))
-                Spacer(Modifier.height(32.dp))
-            }
-            Text("媒体库还是空的", fontSize = 30.sp, lineHeight = 36.sp,
-                letterSpacing = (-0.4).sp, fontWeight = FontWeight.Bold, color = ink)
-            Spacer(Modifier.height(10.dp))
-            Text("匹配明确的作品会自动入库。可前往片源与网盘选择目录或核对其他作品。",
-                color = ink.copy(.72f), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(28.dp))
-            Button(start, Modifier.height(52.dp).widthIn(min = 184.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = background)) {
-                Text("前往片源与网盘", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(10.dp))
-                Glyph("next", background, Modifier.size(17.dp))
-            }
-        }
-    }
-}
-
-@Composable
 internal fun LibraryHome(
     home: JSONObject, scroll: ScrollState, width: Dp, height: Dp, bottom: Dp, autoPlay: () -> Boolean,
     service: LocalService, open: (String) -> Unit, play: (String) -> Unit, toast: (String) -> Unit,

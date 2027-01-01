@@ -21,7 +21,7 @@ activity arrow-down-wide-narrow arrow-left arrow-left-right arrow-right ban
 bookmark chart-column check chevron-down chevron-left chevron-right chevron-up
 circle-alert circle-check circle-help circle-play circle-x clapperboard clock
 cloud-check cloud-off cloud-upload compass database download drama ellipsis
-external-link eye eye-off file file-code file-video files film fingerprint folder
+external-link eye eye-off file file-code file-video files film fingerprint folder folder-search
 gauge hard-drive heart history hourglass image images inbox info key laugh layout-grid
 library lightbulb link list-todo loader-circle maximize-2 menu message-square-quote monitor
 moon music network palette pencil play plug plus radar refresh-cw rocket
@@ -32,10 +32,10 @@ user-round-check users volume wand-sparkles x zap
 
 ANDROID_ICONS = frozenset("""
 activity audio-lines bookmark captions chart-column check chevron-down chevron-left chevron-right
-chevron-up circle-alert circle-play clock cloud-upload compass database download ellipsis external-link eye-off file-video-camera film folder hard-drive
+chevron-up circle-alert circle-check circle-play clock cloud-upload compass database download ellipsis external-link eye-off file-video-camera film folder folder-search hard-drive
 hourglass image layout-grid library link list list-todo maximize-2 minimize-2 moon network palette pause pencil plus
 picture-in-picture-2 play plug refresh-cw rotate-ccw rotate-cw rotate-cw-square
-search settings sparkles star trash-2 tv user-round x
+search settings sparkles star trash-2 triangle-alert tv user-round x
 """.split())
 DRAWABLE = ROOT / "android/app/src/main/res/drawable"
 

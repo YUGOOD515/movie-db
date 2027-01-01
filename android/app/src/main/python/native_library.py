@@ -274,7 +274,7 @@ def _has_landscape(path):
 
 
 def home():
-    from app import app, _library_ready
+    from app import app, _library_ready, _empty_state_kind
     from models.database import get_db
     from queries.home import query_home
     from viewmodels.home import build_home_viewmodel
@@ -285,7 +285,8 @@ def home():
             db = get_db()
             raw = query_home(db, portrait=True)
             raw["featured"] = [row for row in raw["featured"] if _has_landscape(row["backdrop_path"])]
-            page = build_home_viewmodel(raw)
+            is_empty = not raw["recent_added"] and not raw["recent_watch"] and not raw["collections"]
+            page = build_home_viewmodel(raw, empty_state_kind=_empty_state_kind() if is_empty else "")
         else:
             page = {"setup": True}
         theme = app.jinja_env.globals.get("android_theme", "system")

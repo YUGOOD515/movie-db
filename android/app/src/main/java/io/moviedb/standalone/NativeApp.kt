@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +89,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
     val focus = LocalFocusManager.current
     var lastPayload by remember { mutableStateOf("") }
     var home by remember { mutableStateOf<JSONObject?>(null) }
+    var guideOpen by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     var refreshing by remember { mutableIntStateOf(0) }
     var cloudRevision by remember { mutableIntStateOf(0) }
@@ -170,6 +172,9 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 themeLoaded = true
             }
             if (data.optBoolean("setup") && path == HOME) pages.open(SETUP)
+            if (!data.optBoolean("setup") && data.optBoolean("empty_library")) {
+                guideOpen = true
+            }
             home = data
             lastPayload = payload
             error = false
@@ -216,7 +221,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
 
     MovieTheme(light) {
         val background = MaterialTheme.colorScheme.background
-        val imageHeader = path.startsWith("/title/") || (path == HOME && (home?.optJSONArray("featured")?.length() ?: 0) > 0)
+        val imageHeader = path.startsWith("/title/") || (path == HOME && !guideOpen && (home?.optJSONArray("featured")?.length() ?: 0) > 0)
 
         LaunchedEffect(light, imageHeader, showcaseOpen) {
             val window = host.window
@@ -308,7 +313,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                 }.background(background)) {
                     // Retain the measured home, including pager, rail positions and decoded artwork.
                     val library = home
-                    if (ready && library != null && !library.optBoolean("empty_library") && !error) {
+                    if (ready && library != null && !library.optBoolean("empty_library") && !guideOpen && !error) {
                         val homeInput = if (path == HOME) Modifier else Modifier.clearAndSetSemantics {}
                         Box(homeInput.tabLayer {
                             pages.current == HOME || (pages.previous == HOME && (back.value > 0f || title?.moving == true))
@@ -350,9 +355,17 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                         when {
                             error -> Button({ refreshing++ }, Modifier.align(Alignment.Center)) { Text("读取失败，重试") }
                             home == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                            ready && home!!.optBoolean("empty_library") -> EmptyLibrary(short) {
-                                open("/settings/sources")
-                            }
+                            ready && (home!!.optBoolean("empty_library") || guideOpen) -> EmptyGuide(
+                                home = home!!,
+                                island = island,
+                                onEnterLibrary = {
+                                    guideOpen = false
+                                    refreshing++
+                                },
+                                onOpenSources = { open("/settings/sources") },
+                                onOpenDiscover = { open(DISCOVER) },
+                                onOpenIsland = { island.openPanel() }
+                            )
                             else -> Unit
                         }
                     } else if (title != null) {

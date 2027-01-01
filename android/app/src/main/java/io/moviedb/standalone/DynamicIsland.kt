@@ -214,6 +214,7 @@ internal class TaskIslandController(
     var services by mutableStateOf<List<JSONObject>>(emptyList())
     var pipeline by mutableStateOf<JSONObject?>(null)
     var active by mutableStateOf(false)
+    var synced by mutableStateOf(false)
     var stale by mutableStateOf(false)
     var pendingIssues by mutableStateOf(0)
     var moment by mutableStateOf<LiveMoment?>(null)
@@ -428,6 +429,7 @@ internal class TaskIslandController(
             }
             services = result.rows("services")
             active = result.optBoolean("active")
+            synced = true
             observe()
             if (expanded && expandedTaskId.isNotEmpty()) {
                 loadDetail(expandedTaskId)
@@ -438,6 +440,7 @@ internal class TaskIslandController(
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
+            synced = true
             if (initialized) stale = true
         }
     }

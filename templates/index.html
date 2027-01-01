@@ -5,7 +5,7 @@
 
 {% block title %} - 主页{% endblock %}
 
-{% block main_class %}home-grid {% if page.featured %}home-main pb-5{% else %}pt-5 mt-3 pb-5{% endif %}{% endblock %}
+{% block main_class %}{% if page.empty_library and not read_only %}empty-guide-main{% else %}home-grid {% if page.featured %}home-main pb-5{% else %}pt-5 mt-3 pb-5{% endif %}{% endif %}{% endblock %}
 
 {% macro section_header(title, href=none, heading_id=none, label='查看全部', rail=false) %}
     <header class="container-xl d-flex align-items-end justify-content-between gap-3 mb-3">
@@ -109,9 +109,114 @@
     </section>
 {% endmacro %}
 {% block main %}
-    {% if page.empty_library %}
+    {% if page.empty_library and read_only %}
     <section class="library-section library-section--first" aria-label="开始使用" data-empty-library>
-        <div class="container-xl">{{ empty_card('媒体库还是空的', icon='clapperboard', hint='自动导入的作品会陆续出现在这里。可前往“设置 → 片源与网盘”添加目录或核对扫描结果。', href=url_for('settings_page') ~ '#sources', label='前往片源与网盘', primary=true) }}</div>
+        <div class="container-xl">{{ empty_card('媒体库还是空的', icon='clapperboard', hint='当前快照中暂无影视作品。') }}</div>
+    </section>
+    {% elif page.empty_library %}
+    {% set guide_tips = [
+        {
+            'id': 'sidebar',
+            'title': '侧边栏',
+            'body': '点左上角打开侧边栏，切换页面，也能切换深浅主题。',
+            'src': url_for('static', filename='guide/desktop_sidebar.webp'),
+            'alt': '展开的侧边栏，标出底部深浅主题切换按钮',
+        },
+        {
+            'id': 'assistant',
+            'title': 'AI 导入助手',
+            'body': '点左上角圆钮查看进度、更新网盘，认错的影片也在这里改。',
+            'src': url_for('static', filename='guide/desktop_assistant.webp'),
+            'alt': '展开的 AI 导入助手面板，展示导入进度与待确认项',
+        },
+        {
+            'id': 'artwork',
+            'title': '个性化',
+            'body': '更换海报和背景图，在首页还能打开全屏海报墙。',
+            'src': url_for('static', filename='guide/desktop_artwork.webp'),
+            'alt': '个性化页面，标出作品的海报与背景更换操作区',
+        },
+    ] %}
+    <section
+        class="empty-guide-wrap container-xl"
+        aria-label="建库进度与新手导览"
+        data-empty-library
+        data-empty-guide
+        data-empty-kind="{{ page.empty_state_kind }}"
+        data-sources-url="{{ url_for('settings_page') }}#sources"
+        data-discover-url="{{ url_for('discover_page') }}"
+        data-tasks-url="{{ url_for('background_tasks') }}"
+    >
+        <div class="empty-guide-card squircle-card">
+            <div class="empty-guide-status" data-guide-status>
+                <div class="empty-guide-status-row">
+                    <span class="empty-guide-status-icon" data-guide-icon aria-hidden="true">
+                        <span class="empty-guide-spinner"></span>
+                    </span>
+                    <div class="empty-guide-status-copy min-w-0">
+                        <div class="empty-guide-status-title" data-guide-title>正在读取建库状态</div>
+                        <div class="empty-guide-status-desc" data-guide-desc>稍等片刻即可看到当前进度</div>
+                    </div>
+                    <div class="empty-guide-status-actions" data-guide-actions></div>
+                </div>
+                <div class="empty-guide-progress" data-guide-progress hidden>
+                    <span class="empty-guide-progress-bar" data-guide-progress-bar></span>
+                </div>
+                <span class="visually-hidden" role="status" aria-live="polite" data-guide-live></span>
+            </div>
+
+            <div class="empty-guide-stage-wrap">
+                <div
+                    class="empty-guide-stage"
+                    id="empty-guide-panel"
+                    role="tabpanel"
+                    aria-labelledby="guide-tab-0"
+                    tabindex="0"
+                    data-guide-stage
+                >
+                    {% for tip in guide_tips %}
+                    <figure class="empty-guide-slide{% if loop.first %} is-active{% endif %}" data-guide-slide="{{ loop.index0 }}">
+                        <img
+                            class="empty-guide-img"
+                            {% if loop.first %}src="{{ tip.src }}" fetchpriority="high"{% else %}data-src="{{ tip.src }}"{% endif %}
+                            alt="{{ tip.alt }}"
+                            width="1664"
+                            height="936"
+                            decoding="async"
+                            draggable="false"
+                        >
+                    </figure>
+                    {% endfor %}
+                    <div class="empty-guide-focus-layer" data-guide-focus aria-hidden="true"></div>
+                    <span class="empty-guide-stage-border" aria-hidden="true"></span>
+                </div>
+                <button class="empty-guide-nav empty-guide-nav--prev" type="button" aria-label="上一条提示" data-guide-prev hidden>
+                    {{ ui_icon('chevron-left', '') }}
+                </button>
+                <button class="empty-guide-nav empty-guide-nav--next" type="button" aria-label="下一条提示" data-guide-next>
+                    {{ ui_icon('chevron-right', '') }}
+                </button>
+            </div>
+
+            <div class="empty-guide-tips" role="tablist" aria-label="功能导览" data-guide-tablist>
+                {% for tip in guide_tips %}
+                <button
+                    class="empty-guide-tip{% if loop.first %} is-selected{% endif %}"
+                    id="guide-tab-{{ loop.index0 }}"
+                    type="button"
+                    role="tab"
+                    aria-selected="{{ 'true' if loop.first else 'false' }}"
+                    aria-controls="empty-guide-panel"
+                    tabindex="{{ '0' if loop.first else '-1' }}"
+                    data-guide-tab="{{ loop.index0 }}"
+                >
+                    <span class="empty-guide-tip-title">{{ tip.title }}</span>
+                    <span class="empty-guide-tip-body">{{ tip.body }}</span>
+                </button>
+                {% endfor %}
+            </div>
+            <p class="empty-guide-mobile-body" data-guide-mobile-body>{{ guide_tips[0].body }}</p>
+        </div>
     </section>
     {% else %}
     {% if page.featured %}{{ featured_hero(page.featured) }}{% endif %}
