@@ -9,34 +9,37 @@
     const posterGuide = document.querySelector("[data-poster-guide-root]");
     if (posterGuide) {
         const SVG_NS = "http://www.w3.org/2000/svg";
-        const RATIO = 16 / 9;
+        const DESKTOP_RATIO = 16 / 9;
+        const NARROW_RATIO = 4 / 5;
+        const NARROW_CROP_X = NARROW_RATIO / DESKTOP_RATIO; // 0.45：窄屏裁取左侧 4:5
         const SLIDES = [
             {
                 title: "侧边栏",
                 body: "点左上角打开，切换页面和深浅主题。",
                 focuses: [
-                    { x: 0.1773, y: 0.9042, w: 0.0281, h: 0.05, shape: "circle", label: "深浅主题", tagPos: "right" },
+                    { x: 0.0156, y: 0.0278, w: 0.2, h: 0.9444, shape: "rect", rx: 24 },
+                    { x: 0.1773, y: 0.9042, w: 0.0281, h: 0.05, shape: "circle", label: "深浅主题", tagPos: "right", clearPrimaryRight: true },
                 ],
             },
             {
                 title: "AI 导入助手",
                 body: "点左上角圆钮查看进度，认错的影片也在这里改。",
                 focuses: [
-                    { x: 0.0516, y: 0.0944, w: 0.30, h: 0.488, shape: "rect", rx: 20, label: "AI 导入助手", tagPos: "right-top" },
+                    { x: 0.0516, y: 0.0944, w: 0.30, h: 0.488, shape: "rect", rx: 20 },
                 ],
             },
             {
                 title: "个性化",
                 body: "给喜欢的作品更换海报和背景图。",
                 focuses: [
-                    { x: 0.0641, y: 0.3178, w: 0.2781, h: 0.1977, shape: "rect", rx: 14, label: "更换海报与背景", tagPos: "bottom" },
-                    { x: 0.2744, y: 0.2467, w: 0.0678, h: 0.0411, shape: "rect", rx: 10, label: "更多图片", tagPos: "right" },
+                    { x: 0.0600, y: 0.2340, w: 0.2860, h: 0.2850, shape: "rect", rx: 16 },
                 ],
             },
         ];
 
         const stage = posterGuide.querySelector("[data-pg-stage]");
-        const dimLayer = posterGuide.querySelector("[data-pg-dim]");
+        const scrimEl = posterGuide.querySelector("[data-pg-scrim]");
+        const spotLayer = posterGuide.querySelector("[data-pg-spot]");
         const focusLayer = posterGuide.querySelector("[data-pg-focus]");
         const ambientImgs = [...posterGuide.querySelectorAll("[data-pg-ambient]")];
         const sharpImgs = [...posterGuide.querySelectorAll("[data-pg-img]")];
@@ -52,6 +55,7 @@
         let lockUntil = 0;
         let finishing = false;
         let timers = [];
+        let isNarrowCrop = false;
 
         function clearTimers() {
             timers.forEach((id) => window.clearTimeout(id));
@@ -70,57 +74,96 @@
             return node;
         }
 
+        function buildAmbientScrim(sh, shortWide) {
+            if (!scrimEl) return;
+            if (shortWide) {
+                scrimEl.style.background =
+                    "linear-gradient(to right, rgba(16,17,20,0.36) 0%, rgba(16,17,20,0.424) 48%, rgba(16,17,20,0.584) 60%, rgba(16,17,20,0.776) 74%, rgba(16,17,20,0.936) 88%, #101114 100%)";
+                return;
+            }
+            // 从截图高度 70% 处开始，到截图底边下方 160px 以 S 曲线（0/.10/.35/.65/.90/1）归于 #101114
+            const ambH = sh + 160;
+            const y0 = sh * 0.7;
+            const span = ambH - y0;
+            const stops = [
+                [0, 0.36],
+                [y0, 0.36],
+                [y0 + span * 0.2, 0.424],
+                [y0 + span * 0.4, 0.584],
+                [y0 + span * 0.6, 0.776],
+                [y0 + span * 0.8, 0.936],
+                [ambH, 1],
+            ];
+            const parts = stops.map(([y, a]) => `rgba(16,17,20,${a}) ${((y / ambH) * 100).toFixed(2)}%`);
+            scrimEl.style.background = `linear-gradient(to bottom, ${parts.join(", ")})`;
+        }
+
         function layoutStage() {
             if (!stage) return;
             const vw = window.innerWidth;
             const vh = window.innerHeight;
             const shortWide = vh < 560 && vw >= 768;
+            isNarrowCrop = vw < 768;
+            const ratio = isNarrowCrop ? NARROW_RATIO : DESKTOP_RATIO;
+
             let sw, sh;
             if (shortWide) {
                 const availW = vw * 0.6;
-                sh = Math.min(vh, availW / RATIO);
-                sw = sh * RATIO;
+                sh = Math.min(vh, availW / DESKTOP_RATIO);
+                sw = sh * DESKTOP_RATIO;
+            } else if (isNarrowCrop) {
+                const panelH = 238;
+                const maxH = Math.max(240, vh - panelH);
+                sh = Math.min(vw / ratio, maxH);
+                sw = sh * ratio;
             } else {
-                const panelH = vw < 768 ? 256 : 224;
-                const maxH = Math.max(200, vh - panelH);
-                sh = Math.min(vw / RATIO, maxH, 1664 / RATIO);
-                sw = sh * RATIO;
+                const panelH = 224;
+                const maxH = Math.max(240, vh - panelH);
+                sh = Math.min(vw / ratio, maxH, 1664 / ratio);
+                sw = sh * ratio;
             }
             sw = Math.round(sw);
             sh = Math.round(sh);
             stage.style.width = `${sw}px`;
             stage.style.height = `${sh}px`;
             stage.classList.toggle("is-full-width", !shortWide && sw >= vw - 2);
+            buildAmbientScrim(sh, shortWide);
             renderFocus(index, { instant: true });
         }
 
         function renderFocus(idx, { instant = false } = {}) {
-            if (!stage || !dimLayer || !focusLayer) return;
+            if (!stage || !spotLayer || !focusLayer) return;
             const w = stage.clientWidth;
             const h = stage.clientHeight;
             if (!w || !h) return;
 
             const items = SLIDES[idx]?.focuses || [];
-            dimLayer.innerHTML = "";
+            spotLayer.innerHTML = "";
             focusLayer.innerHTML = "";
 
-            // 1. 清晰图内部压暗层（36% 压黑，焦点处镂空；翻页时通过 base 层淡出实现“由暗变亮”）
-            const maskId = `pg-mask-${idx}-${Date.now()}`;
-            const svg = svgEl("svg", { class: "poster-guide-dim-svg", viewBox: `0 0 ${w} ${h}` });
+            const sharpImg = sharpImgs[idx];
+            const imgSrc = sharpImg?.currentSrc || sharpImg?.getAttribute("src") || sharpImg?.dataset?.src || "";
+            const imgW = isNarrowCrop ? h * DESKTOP_RATIO : w;
+            const xScale = isNarrowCrop ? (1 / NARROW_CROP_X) : 1;
+            const refScale = imgW / 1280;
+
+            // 未压暗、未羽化的焦点原图裁切层：保护贴边焦点不被边缘羽化冲淡
+            const clipId = `pg-clip-${idx}-${Date.now()}`;
+            const svg = svgEl("svg", { class: "poster-guide-spot-svg", viewBox: `0 0 ${w} ${h}` });
             const defs = svgEl("defs");
-            const mask = svgEl("mask", { id: maskId });
-            mask.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "#ffffff" }));
+            const clipPath = svgEl("clipPath", { id: clipId });
 
             const ringNodes = [];
             const pulseNodes = [];
             const tagNodes = [];
             const pad = 6; // 屏幕像素固定外扩 6px
+            let primaryRightEdge = 0;
 
             items.forEach((item, i) => {
                 const primary = i === 0;
-                const bx = item.x * w;
+                const bx = item.x * w * xScale;
                 const by = item.y * h;
-                const bw = item.w * w;
+                const bw = item.w * w * xScale;
                 const bh = item.h * h;
 
                 let rx, ry, rw, rh, radius;
@@ -128,7 +171,7 @@
                     const cx = bx + bw / 2;
                     const cy = by + bh / 2;
                     const r = Math.max(bw, bh) / 2;
-                    mask.append(svgEl("circle", { cx, cy, r, fill: "#000000" }));
+                    clipPath.append(svgEl("circle", { cx, cy, r }));
                     const rr = r + pad;
                     rx = cx - rr;
                     ry = cy - rr;
@@ -136,14 +179,16 @@
                     rh = rr * 2;
                     radius = "50%";
                 } else {
-                    const cr = Math.max(6, (item.rx || 14) * (w / 1280));
-                    mask.append(svgEl("rect", { x: bx, y: by, width: bw, height: bh, rx: cr, ry: cr, fill: "#000000" }));
+                    const cr = Math.max(6, (item.rx || 14) * refScale);
+                    clipPath.append(svgEl("rect", { x: bx, y: by, width: bw, height: bh, rx: cr, ry: cr }));
                     rx = bx - pad;
                     ry = by - pad;
                     rw = bw + pad * 2;
                     rh = bh + pad * 2;
                     radius = `${Math.round(cr + pad)}px`;
                 }
+
+                if (primary) primaryRightEdge = rx + rw;
 
                 const ring = document.createElement("span");
                 ring.className = primary ? "poster-guide-ring" : "poster-guide-ring poster-guide-ring--secondary";
@@ -178,6 +223,9 @@
                     const th = 24;
                     let tx = rx + rw + 8;
                     let ty = ry + rh / 2 - th / 2;
+                    if (item.clearPrimaryRight && primaryRightEdge > 0) {
+                        tx = Math.max(tx, primaryRightEdge + 8);
+                    }
                     if (item.tagPos === "right-top") {
                         tx = rx + rw + 8;
                         ty = ry + 6;
@@ -200,19 +248,23 @@
                 }
             });
 
-            defs.append(mask);
-            svg.append(defs);
-            svg.append(svgEl("rect", { x: 0, y: 0, width: w, height: h, fill: "rgba(0,0,0,0.36)", mask: `url(#${maskId})` }));
-            const baseDim = svgEl("rect", {
-                x: 0, y: 0, width: w, height: h,
-                fill: "rgba(0,0,0,0.36)",
-                class: "poster-guide-dim-base",
-            });
-            svg.append(baseDim);
-            dimLayer.append(svg);
+            if (items.length && imgSrc) {
+                defs.append(clipPath);
+                svg.append(defs);
+                svg.append(svgEl("image", {
+                    href: imgSrc,
+                    x: 0,
+                    y: 0,
+                    width: imgW,
+                    height: h,
+                    preserveAspectRatio: "none",
+                    "clip-path": `url(#${clipId})`,
+                }));
+                spotLayer.append(svg);
+            }
 
             if (instant || reduceMotion.matches) {
-                baseDim.classList.add("is-revealed");
+                svg.classList.add("is-revealed");
                 ringNodes.forEach((n) => n.classList.add("is-visible"));
                 tagNodes.forEach((n) => n.classList.add("is-visible"));
                 return;
@@ -220,7 +272,7 @@
 
             // 按定案时序：200ms 焦点变亮(180ms) + 白环缩入(260ms) -> 280ms 标签淡入(160ms) -> 460ms 单次脉冲(600ms)
             after(200, () => {
-                baseDim.classList.add("is-revealed");
+                svg.classList.add("is-revealed");
                 ringNodes.forEach((n) => n.classList.add("is-visible"));
             });
             after(280, () => {

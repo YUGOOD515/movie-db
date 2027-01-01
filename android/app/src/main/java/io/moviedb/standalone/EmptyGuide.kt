@@ -2,6 +2,10 @@ package io.moviedb.standalone
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Shader
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -34,27 +38,34 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -62,15 +73,43 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.Random
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 private val posterEaseOut = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val posterBg = Color(0xff101114)
+private val sCurveT = floatArrayOf(0f, 0.2f, 0.4f, 0.6f, 0.8f, 1f)
+private val sCurveV = floatArrayOf(0f, 0.10f, 0.35f, 0.65f, 0.90f, 1f)
+
+// 屏幕分辨率静态颗粒噪点（2% 不透明度），消除深紫氛围渐变的 8-bit 色带。
+private val ambientNoisePaint: AndroidPaint by lazy {
+    val size = 128
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val pixels = IntArray(size * size)
+    val rng = Random(20270101L)
+    for (i in pixels.indices) {
+        val v = rng.nextInt(256)
+        pixels[i] = AndroidColor.argb(255, v, v, v)
+    }
+    bmp.setPixels(pixels, 0, size, 0, 0, size, size)
+    AndroidPaint().apply {
+        shader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        alpha = 5 // ~2% opacity
+        isFilterBitmap = false
+    }
+}
+
+private fun sCurveMaskStops(transparentToOpaque: Boolean): Array<Pair<Float, Color>> =
+    Array(sCurveT.size) { i ->
+        val a = if (transparentToOpaque) sCurveV[i] else (1f - sCurveV[i])
+        sCurveT[i] to Color.Black.copy(alpha = a)
+    }
 
 private enum class FocusShape { Circle, Pill, Rect }
 private enum class TagSide { Top, Bottom, Left, Right }
+private enum class ZoneAxis { Vertical, Horizontal }
 
 private data class PosterFocus(
     val x: Float,
@@ -83,13 +122,14 @@ private data class PosterFocus(
     val cornerDp: Float = 16f
 )
 
-private data class PosterZone(val x: Float, val y: Float, val label: String)
+private data class PosterZone(val x: Float, val y: Float, val label: String, val axis: ZoneAxis)
 
 private data class PosterSlide(
     val assetPath: String,
     val title: String,
     val body: String,
     val alt: String,
+    val dimAlpha: Float = 0.36f,
     val focuses: List<PosterFocus> = emptyList(),
     val zones: List<PosterZone> = emptyList()
 )
@@ -103,7 +143,7 @@ private val tabletPosterSlides = listOf(
         body = "用底部导航切换页面，点右下角搜索媒体库。",
         alt = "平板首页界面，标出底部导航胶囊与右下角全局搜索按钮",
         focuses = listOf(
-            PosterFocus(0.3238f, 0.9169f, 0.3676f, 0.0462f, FocusShape.Pill, "底部导航", TagSide.Top),
+            PosterFocus(0.3055f, 0.9050f, 0.3886f, 0.0694f, FocusShape.Pill, "", TagSide.Top),
             PosterFocus(0.9406f, 0.9050f, 0.0437f, 0.0700f, FocusShape.Circle, "全局搜索", TagSide.Left),
         ),
     ),
@@ -113,7 +153,7 @@ private val tabletPosterSlides = listOf(
         body = "点左上角灵动岛查看进度，认错的影片也在这里改。",
         alt = "平板展开的灵动岛面板，可更新网盘与纠正误识别作品",
         focuses = listOf(
-            PosterFocus(0.0180f, 0.0640f, 0.3000f, 0.7560f, FocusShape.Rect, "灵动岛面板", TagSide.Right, cornerDp = 22f),
+            PosterFocus(0.0156f, 0.0125f, 0.3028f, 0.7988f, FocusShape.Rect, "", TagSide.Right, cornerDp = 22f),
         ),
     ),
     PosterSlide(
@@ -122,7 +162,7 @@ private val tabletPosterSlides = listOf(
         body = "播放时可开画中画，海报和背景图在「个性化」里换。",
         alt = "平板播放器控制层，标出右上角画中画按钮",
         focuses = listOf(
-            PosterFocus(0.8891f, 0.0175f, 0.0406f, 0.0650f, FocusShape.Circle, "画中画", TagSide.Left),
+            PosterFocus(0.8891f, 0.0225f, 0.0422f, 0.0675f, FocusShape.Circle, "画中画", TagSide.Left),
         ),
     ),
 )
@@ -131,11 +171,11 @@ private val phonePosterSlides = listOf(
     PosterSlide(
         assetPath = "guide/phone_nav.webp",
         title = "导航与搜索",
-        body = "用底部导航切换页面，点右上角搜索媒体库。",
+        body = "底部导航切换页面，右上角搜索媒体库。",
         alt = "手机首页界面，标出底部导航胶囊与右上角全局搜索按钮",
         focuses = listOf(
-            PosterFocus(0.0580f, 0.8320f, 0.8840f, 0.1220f, FocusShape.Pill, "底部导航", TagSide.Top),
-            PosterFocus(0.6979f, 0.0750f, 0.1250f, 0.1000f, FocusShape.Circle, "全局搜索", TagSide.Bottom),
+            PosterFocus(0.0521f, 0.8292f, 0.8941f, 0.1277f, FocusShape.Pill, "", TagSide.Top),
+            PosterFocus(0.6979f, 0.0167f, 0.1250f, 0.1000f, FocusShape.Circle, "全局搜索", TagSide.Bottom),
         ),
     ),
     PosterSlide(
@@ -144,30 +184,124 @@ private val phonePosterSlides = listOf(
         body = "点左上角灵动岛查看进度，认错的影片也在这里改。",
         alt = "手机展开的灵动岛面板，可更新网盘与纠正误识别作品",
         focuses = listOf(
-            PosterFocus(0.0450f, 0.0780f, 0.9100f, 0.7360f, FocusShape.Rect, "灵动岛面板", TagSide.Bottom, cornerDp = 22f),
+            PosterFocus(0.0417f, 0.0208f, 0.9149f, 0.7848f, FocusShape.Rect, "", TagSide.Bottom, cornerDp = 22f),
         ),
     ),
     PosterSlide(
         assetPath = "guide/phone_gestures.webp",
         title = "播放手势",
-        body = "左侧上下滑调亮度，右侧调音量；横滑快进或后退。",
+        body = "左侧调亮度，右侧调音量，横滑调进度。",
         alt = "手机播放器控制层，标出亮度、进度与音量三个手势区域",
+        dimAlpha = 0.20f,
         zones = listOf(
-            PosterZone(0.17f, 0.50f, "亮度"),
-            PosterZone(0.50f, 0.50f, "进度"),
-            PosterZone(0.83f, 0.50f, "音量"),
+            PosterZone(0.17f, 0.40f, "亮度", ZoneAxis.Vertical),
+            PosterZone(0.50f, 0.40f, "进度", ZoneAxis.Horizontal),
+            PosterZone(0.83f, 0.40f, "音量", ZoneAxis.Vertical),
         ),
     ),
 )
+
+// 逐级减半到 128px 宽 -> 压高光增饱和 -> 3 遍半径 8px 可分离盒式模糊（clamp 边缘）。
+// 最低支持 API 28，不依赖 API 31+ Modifier.blur，各机型观感一致。
+private fun buildAmbientBitmap(raw: Bitmap): Bitmap {
+    var cur = raw
+    while (cur.width / 2 >= 128) {
+        val nw = (cur.width / 2).coerceAtLeast(1)
+        val nh = (cur.height / 2).coerceAtLeast(1)
+        val next = Bitmap.createScaledBitmap(cur, nw, nh, true)
+        if (cur !== raw) cur.recycle()
+        cur = next
+    }
+    val w = 128
+    val h = max(64, (cur.height.toFloat() / max(1, cur.width) * w).roundToInt())
+    val scaled = if (cur.width == w && cur.height == h) cur else Bitmap.createScaledBitmap(cur, w, h, true).also {
+        if (cur !== raw) cur.recycle()
+    }
+    val work = if (scaled !== raw && scaled.isMutable && scaled.config == Bitmap.Config.ARGB_8888) {
+        scaled
+    } else {
+        scaled.copy(Bitmap.Config.ARGB_8888, true).also { if (scaled !== raw) scaled.recycle() }
+    }
+
+    val pixels = IntArray(w * h)
+    work.getPixels(pixels, 0, w, 0, 0, w, h)
+
+    // 先压高光再模糊，避免白色按钮糊成灰块；饱和度乘 1.15 保持深色氛围质感。
+    for (i in pixels.indices) {
+        val c = pixels[i]
+        val r = ((c ushr 16) and 0xff).toFloat()
+        val g = ((c ushr 8) and 0xff).toFloat()
+        val b = (c and 0xff).toFloat()
+        val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
+        val gain = 1f - luma / (luma + 128f)
+        val rr = r * gain
+        val gg = g * gain
+        val bb = b * gain
+        val l2 = luma * gain
+        val r2 = (l2 + (rr - l2) * 1.15f).coerceIn(0f, 255f).roundToInt()
+        val g2 = (l2 + (gg - l2) * 1.15f).coerceIn(0f, 255f).roundToInt()
+        val b2 = (l2 + (bb - l2) * 1.15f).coerceIn(0f, 255f).roundToInt()
+        pixels[i] = (0xff shl 24) or (r2 shl 16) or (g2 shl 8) or b2
+    }
+
+    // 3 遍半径 8px 可分离盒式模糊（等效高斯 sigma ≈ 6.6% 画面宽度），边缘 clamp。
+    val radius = 8
+    val span = radius * 2 + 1
+    val tmp = IntArray(w * h)
+    repeat(3) {
+        // 水平方向
+        for (y in 0 until h) {
+            val row = y * w
+            var sr = 0
+            var sg = 0
+            var sb = 0
+            for (k in -radius..radius) {
+                val c = pixels[row + k.coerceIn(0, w - 1)]
+                sr += (c ushr 16) and 0xff
+                sg += (c ushr 8) and 0xff
+                sb += c and 0xff
+            }
+            for (x in 0 until w) {
+                tmp[row + x] = (0xff shl 24) or ((sr / span) shl 16) or ((sg / span) shl 8) or (sb / span)
+                val outC = pixels[row + (x - radius).coerceIn(0, w - 1)]
+                val inC = pixels[row + (x + radius + 1).coerceIn(0, w - 1)]
+                sr += ((inC ushr 16) and 0xff) - ((outC ushr 16) and 0xff)
+                sg += ((inC ushr 8) and 0xff) - ((outC ushr 8) and 0xff)
+                sb += (inC and 0xff) - (outC and 0xff)
+            }
+        }
+        // 垂直方向
+        for (x in 0 until w) {
+            var sr = 0
+            var sg = 0
+            var sb = 0
+            for (k in -radius..radius) {
+                val c = tmp[k.coerceIn(0, h - 1) * w + x]
+                sr += (c ushr 16) and 0xff
+                sg += (c ushr 8) and 0xff
+                sb += c and 0xff
+            }
+            for (y in 0 until h) {
+                pixels[y * w + x] = (0xff shl 24) or ((sr / span) shl 16) or ((sg / span) shl 8) or (sb / span)
+                val outC = tmp[(y - radius).coerceIn(0, h - 1) * w + x]
+                val inC = tmp[(y + radius + 1).coerceIn(0, h - 1) * w + x]
+                sr += ((inC ushr 16) and 0xff) - ((outC ushr 16) and 0xff)
+                sg += ((inC ushr 8) and 0xff) - ((outC ushr 8) and 0xff)
+                sb += (inC and 0xff) - (outC and 0xff)
+            }
+        }
+    }
+
+    work.setPixels(pixels, 0, w, 0, 0, w, h)
+    return work
+}
 
 private suspend fun decodeAssetSlide(context: android.content.Context, path: String): DecodedSlide? =
     withContext(Dispatchers.IO) {
         runCatching {
             val raw = context.assets.open(path).use { BitmapFactory.decodeStream(it) } ?: return@runCatching null
-            val aw = 32
-            val ah = max(20, (raw.height.toFloat() / raw.width * aw).roundToInt())
-            val tiny = Bitmap.createScaledBitmap(raw, aw, ah, true)
-            DecodedSlide(raw.asImageBitmap(), tiny.asImageBitmap())
+            val ambient = buildAmbientBitmap(raw)
+            DecodedSlide(raw.asImageBitmap(), ambient.asImageBitmap())
         }.getOrNull()
     }
 
@@ -273,7 +407,7 @@ internal fun PosterGuideOverlay(
         val tabletPortrait = isTablet && winH > winW
 
         if (phoneLandscape) {
-            // 手机横屏：4:5 截图贴左高度撑满，文字组在右侧剩余区域居中（最宽 360dp）
+            // 手机横屏：4:5 截图贴左高度撑满，右边羽化 18%（底边不羽化），文字组在右侧居中
             val stageH = winH
             val stageW = min(winW.value * 0.56f, stageH.value * ratio).dp
             val realH = (stageW.value / ratio).dp
@@ -282,7 +416,7 @@ internal fun PosterGuideOverlay(
                     slides = slides,
                     decoded = decoded,
                     currentIndex = currentIndex,
-                    height = winH,
+                    stageHeight = realH,
                     motion = motion,
                     horizontalFade = true,
                     modifier = Modifier.fillMaxWidth().height(winH)
@@ -295,6 +429,7 @@ internal fun PosterGuideOverlay(
                         width = stageW,
                         height = realH,
                         fullWidth = false,
+                        landscapeSide = true,
                         motion = motion
                     )
                     Box(
@@ -329,20 +464,20 @@ internal fun PosterGuideOverlay(
             val fullWidth = stageW >= winW - 2.dp
 
             Box(Modifier.fillMaxSize()) {
-                // 第 1 层：氛围层（从 y=0 延伸到清晰截图底边以下 96dp）
+                // 第 1 层：氛围层（从 y=0 延伸到清晰截图底边以下 160dp，从 70% 截图高起以 S 曲线淡出）
                 PosterAmbientBackdrop(
                     slides = slides,
                     decoded = decoded,
                     currentIndex = currentIndex,
-                    height = stageH + 96.dp,
+                    stageHeight = stageH,
                     motion = motion,
-                    modifier = Modifier.fillMaxWidth().height(stageH + 96.dp)
+                    modifier = Modifier.fillMaxWidth().height(stageH + 160.dp)
                 )
                 Column(
                     Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // 第 2 层 + 第 3 层：贴顶居中清晰截图 + 焦点层
+                    // 第 2 层 + 第 3 层：贴顶居中清晰截图（压暗+长羽化） + 未羽化焦点原图 + 白环标签
                     PosterVisualFrame(
                         slides = slides,
                         decoded = decoded,
@@ -350,6 +485,7 @@ internal fun PosterGuideOverlay(
                         width = stageW,
                         height = stageH,
                         fullWidth = fullWidth,
+                        landscapeSide = false,
                         motion = motion
                     )
 
@@ -420,51 +556,78 @@ private fun PosterAmbientBackdrop(
     slides: List<PosterSlide>,
     decoded: Map<Int, DecodedSlide>,
     currentIndex: Int,
-    height: Dp,
+    stageHeight: Dp,
     motion: Boolean,
     horizontalFade: Boolean = false,
     modifier: Modifier
 ) {
-    Box(modifier) {
+    val alphas = slides.indices.map { i ->
+        animateFloatAsState(
+            targetValue = if (i == currentIndex) 1f else 0f,
+            animationSpec = tween(if (motion) 320 else 0, easing = posterEaseOut),
+            label = "ambient-$i"
+        ).value
+    }
+    val density = LocalDensity.current
+    Canvas(modifier) {
+        val dstW = size.width.roundToInt().coerceAtLeast(1)
+        val dstH = size.height.roundToInt().coerceAtLeast(1)
         slides.indices.forEach { i ->
             val bmp = decoded[i]?.ambient ?: return@forEach
-            val alpha by animateFloatAsState(
-                targetValue = if (i == currentIndex) 1f else 0f,
-                animationSpec = tween(if (motion) 320 else 0, easing = posterEaseOut),
-                label = "ambient-$i"
-            )
-            if (alpha > 0.005f) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().alpha(alpha)
+            val a = alphas[i]
+            if (a > 0.005f) {
+                // ContentScale.Crop 中心裁切 + FilterQuality.High 高质量双三次/三线性放大
+                val srcRatio = bmp.width.toFloat() / max(1, bmp.height)
+                val dstRatio = size.width / max(1f, size.height)
+                val srcOffset: IntOffset
+                val srcSize: IntSize
+                if (srcRatio > dstRatio) {
+                    val cropW = (bmp.height * dstRatio).roundToInt().coerceIn(1, bmp.width)
+                    srcOffset = IntOffset((bmp.width - cropW) / 2, 0)
+                    srcSize = IntSize(cropW, bmp.height)
+                } else {
+                    val cropH = (bmp.width / dstRatio).roundToInt().coerceIn(1, bmp.height)
+                    srcOffset = IntOffset(0, (bmp.height - cropH) / 2)
+                    srcSize = IntSize(bmp.width, cropH)
+                }
+                drawImage(
+                    image = bmp,
+                    srcOffset = srcOffset,
+                    srcSize = srcSize,
+                    dstSize = IntSize(dstW, dstH),
+                    alpha = a,
+                    filterQuality = FilterQuality.High
                 )
             }
         }
-        // 压黑 36%，最下面 96dp 渐隐至 #101114（横屏左图右文时右侧横向渐隐至 #101114）
-        val density = LocalDensity.current
-        Canvas(Modifier.fillMaxSize()) {
-            if (horizontalFade) {
-                drawRect(
-                    Brush.horizontalGradient(
-                        0f to posterBg.copy(alpha = 0.36f),
-                        0.45f to posterBg.copy(alpha = 0.65f),
-                        0.72f to posterBg,
-                        1f to posterBg
-                    )
-                )
-            } else {
-                val fadeH = min(size.height, with(density) { 96.dp.toPx() })
-                val stop = ((size.height - fadeH) / max(1f, size.height)).coerceIn(0f, 1f)
-                drawRect(
-                    Brush.verticalGradient(
-                        0f to posterBg.copy(alpha = 0.36f),
-                        stop to posterBg.copy(alpha = 0.36f),
-                        1f to posterBg
-                    )
-                )
+
+        // S 曲线渐隐遮罩：竖向从截图高度 70% 处开始，到截图底边下方 160dp 归于 #101114
+        if (horizontalFade) {
+            val x0 = 0.42f
+            val x1 = 0.74f
+            val stops = mutableListOf(0f to posterBg.copy(alpha = 0.36f))
+            for (k in sCurveT.indices) {
+                val pos = x0 + (x1 - x0) * sCurveT[k]
+                val a = 0.36f + 0.64f * sCurveV[k]
+                stops += pos to posterBg.copy(alpha = a)
             }
+            stops += 1f to posterBg
+            drawRect(Brush.horizontalGradient(colorStops = stops.toTypedArray()))
+        } else {
+            val stagePx = with(density) { stageHeight.toPx() }
+            val startStop = ((stagePx * 0.70f) / max(1f, size.height)).coerceIn(0f, 0.95f)
+            val stops = mutableListOf(0f to posterBg.copy(alpha = 0.36f))
+            for (k in sCurveT.indices) {
+                val pos = startStop + (1f - startStop) * sCurveT[k]
+                val a = 0.36f + 0.64f * sCurveV[k]
+                stops += pos to posterBg.copy(alpha = a)
+            }
+            drawRect(Brush.verticalGradient(colorStops = stops.toTypedArray()))
+        }
+
+        // 叠一层屏幕分辨率静态噪点（~2% 不透明度），消除深紫氛围渐变的 8-bit 色带
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, ambientNoisePaint)
         }
     }
 }
@@ -477,12 +640,13 @@ private fun PosterVisualFrame(
     width: Dp,
     height: Dp,
     fullWidth: Boolean,
+    landscapeSide: Boolean,
     motion: Boolean
 ) {
     val slide = slides[currentIndex]
 
-    // 焦点动效时序：200ms 焦点变亮(180ms) + 白环 1.08->1(260ms) -> 280ms 标签淡入(160ms) -> 460ms 单次脉冲(600ms)
-    val baseDimAlpha = remember(currentIndex) { Animatable(if (motion) 1f else 0f) }
+    // 焦点动效时序：200ms 焦点原图淡入(180ms) + 白环 1.08->1(260ms) -> 280ms 标签淡入(160ms) -> 460ms 单次脉冲(600ms)
+    val spotAlpha = remember(currentIndex) { Animatable(if (motion) 0f else 1f) }
     val ringScale = remember(currentIndex) { Animatable(if (motion) 1.08f else 1f) }
     val ringAlpha = remember(currentIndex) { Animatable(if (motion) 0f else 1f) }
     val tagAlpha = remember(currentIndex) { Animatable(if (motion) 0f else 1f) }
@@ -490,7 +654,7 @@ private fun PosterVisualFrame(
 
     LaunchedEffect(currentIndex, motion) {
         if (!motion) {
-            baseDimAlpha.snapTo(0f)
+            spotAlpha.snapTo(1f)
             ringScale.snapTo(1f)
             ringAlpha.snapTo(1f)
             tagAlpha.snapTo(1f)
@@ -498,7 +662,7 @@ private fun PosterVisualFrame(
             return@LaunchedEffect
         }
         delay(200)
-        launch { baseDimAlpha.animateTo(0f, tween(180, easing = posterEaseOut)) }
+        launch { spotAlpha.animateTo(1f, tween(180, easing = posterEaseOut)) }
         launch { ringScale.animateTo(1f, tween(260, easing = posterEaseOut)) }
         launch { ringAlpha.animateTo(1f, tween(260, easing = posterEaseOut)) }
         delay(80)
@@ -507,53 +671,67 @@ private fun PosterVisualFrame(
         pulseProgress.animateTo(1f, tween(600, easing = posterEaseOut))
     }
 
+    val featherLeftStops = remember { sCurveMaskStops(transparentToOpaque = true) }
+    val featherFadeOutStops = remember { sCurveMaskStops(transparentToOpaque = false) }
+
     // 外层不裁切，让靠近顶部的画中画脉冲环完整显示
     Box(Modifier.width(width).height(height)) {
-        // 第 2 层：清晰截图 + 36% 压暗层一起做 6dp 羽化（顶边不羽化，满宽时左右不羽化）
+        // 第 2a 层：底图整体压暗并做 S 曲线长羽化（左右 8%，底边 22%；手机横屏仅右边 18%）
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
-                    val feather = 6.dp.toPx()
-                    // 底边 6dp 羽化
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0f to Color.Black,
-                            1f to Color.Transparent,
-                            startY = size.height - feather,
-                            endY = size.height
-                        ),
-                        topLeft = Offset(0f, size.height - feather),
-                        size = Size(size.width, feather),
-                        blendMode = BlendMode.DstIn
-                    )
-                    if (!fullWidth) {
-                        // 左边 6dp 羽化
+                    if (landscapeSide) {
+                        val fR = size.width * 0.18f
                         drawRect(
                             brush = Brush.horizontalGradient(
-                                0f to Color.Transparent,
-                                1f to Color.Black,
-                                startX = 0f,
-                                endX = feather
-                            ),
-                            topLeft = Offset.Zero,
-                            size = Size(feather, size.height),
-                            blendMode = BlendMode.DstIn
-                        )
-                        // 右边 6dp 羽化
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                0f to Color.Black,
-                                1f to Color.Transparent,
-                                startX = size.width - feather,
+                                colorStops = featherFadeOutStops,
+                                startX = size.width - fR,
                                 endX = size.width
                             ),
-                            topLeft = Offset(size.width - feather, 0f),
-                            size = Size(feather, size.height),
+                            topLeft = Offset(size.width - fR, 0f),
+                            size = Size(fR, size.height),
                             blendMode = BlendMode.DstIn
                         )
+                    } else {
+                        // 底边 22% S 曲线羽化
+                        val fB = size.height * 0.22f
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = featherFadeOutStops,
+                                startY = size.height - fB,
+                                endY = size.height
+                            ),
+                            topLeft = Offset(0f, size.height - fB),
+                            size = Size(size.width, fB),
+                            blendMode = BlendMode.DstIn
+                        )
+                        if (!fullWidth) {
+                            // 左右各 8% S 曲线羽化（满宽时不做）
+                            val fLR = size.width * 0.08f
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colorStops = featherLeftStops,
+                                    startX = 0f,
+                                    endX = fLR
+                                ),
+                                topLeft = Offset.Zero,
+                                size = Size(fLR, size.height),
+                                blendMode = BlendMode.DstIn
+                            )
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colorStops = featherFadeOutStops,
+                                    startX = size.width - fLR,
+                                    endX = size.width
+                                ),
+                                topLeft = Offset(size.width - fLR, 0f),
+                                size = Size(fLR, size.height),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
                     }
                 }
         ) {
@@ -569,70 +747,52 @@ private fun PosterVisualFrame(
                         bitmap = bmp,
                         contentDescription = if (i == currentIndex) slides[i].alt else null,
                         contentScale = ContentScale.FillBounds,
+                        filterQuality = FilterQuality.High,
                         modifier = Modifier.fillMaxSize().alpha(alpha)
                     )
                 }
             }
-
-            // 压暗层统一 36%，放进清晰截图内部一起羽化
+            // 底图整体压暗（常规页 36%，手机手势页 20%）
             Canvas(Modifier.fillMaxSize()) {
-                if (slide.focuses.isNotEmpty()) {
-                    val path = Path().apply {
-                        fillType = PathFillType.EvenOdd
-                        addRect(Rect(0f, 0f, size.width, size.height))
-                        slide.focuses.forEach { f ->
-                            val rect = Rect(
-                                f.x * size.width,
-                                f.y * size.height,
-                                (f.x + f.w) * size.width,
-                                (f.y + f.h) * size.height
-                            )
-                            when (f.shape) {
-                                FocusShape.Circle -> {
-                                    val r = max(rect.width, rect.height) / 2f
-                                    addOval(Rect(rect.center.x - r, rect.center.y - r, rect.center.x + r, rect.center.y + r))
-                                }
-                                FocusShape.Pill -> {
-                                    val r = rect.height / 2f
-                                    addRoundRect(RoundRect(rect, CornerRadius(r, r)))
-                                }
-                                FocusShape.Rect -> {
-                                    val r = f.cornerDp.dp.toPx()
-                                    addRoundRect(RoundRect(rect, CornerRadius(r, r)))
-                                }
+                drawRect(Color.Black.copy(alpha = slide.dimAlpha))
+            }
+        }
+
+        // 第 2b 层：未压暗、未羽化的焦点原图裁切层，保护贴边焦点（底栏/搜索等）不被羽化冲淡
+        val activeBmp = decoded[currentIndex]?.sharp
+        if (activeBmp != null && slide.focuses.isNotEmpty() && spotAlpha.value > 0.005f) {
+            Canvas(Modifier.fillMaxSize()) {
+                val clip = Path().apply {
+                    slide.focuses.forEach { f ->
+                        val rect = Rect(
+                            f.x * size.width,
+                            f.y * size.height,
+                            (f.x + f.w) * size.width,
+                            (f.y + f.h) * size.height
+                        )
+                        when (f.shape) {
+                            FocusShape.Circle -> {
+                                val r = max(rect.width, rect.height) / 2f
+                                addOval(Rect(rect.center.x - r, rect.center.y - r, rect.center.x + r, rect.center.y + r))
+                            }
+                            FocusShape.Pill -> {
+                                val r = rect.height / 2f
+                                addRoundRect(RoundRect(rect, CornerRadius(r, r)))
+                            }
+                            FocusShape.Rect -> {
+                                val r = f.cornerDp.dp.toPx()
+                                addRoundRect(RoundRect(rect, CornerRadius(r, r)))
                             }
                         }
                     }
-                    drawPath(path, Color.Black.copy(alpha = 0.36f))
-                    // 仅在焦点洞内做由暗变亮，避免全屏闪烁
-                    if (baseDimAlpha.value > 0.005f) {
-                        slide.focuses.forEach { f ->
-                            val rect = Rect(
-                                f.x * size.width,
-                                f.y * size.height,
-                                (f.x + f.w) * size.width,
-                                (f.y + f.h) * size.height
-                            )
-                            val c = Color.Black.copy(alpha = 0.36f * baseDimAlpha.value)
-                            when (f.shape) {
-                                FocusShape.Circle -> {
-                                    val r = max(rect.width, rect.height) / 2f
-                                    drawCircle(c, radius = r, center = rect.center)
-                                }
-                                FocusShape.Pill -> {
-                                    val r = rect.height / 2f
-                                    drawRoundRect(c, topLeft = rect.topLeft, size = rect.size, cornerRadius = CornerRadius(r, r))
-                                }
-                                FocusShape.Rect -> {
-                                    val r = f.cornerDp.dp.toPx()
-                                    drawRoundRect(c, topLeft = rect.topLeft, size = rect.size, cornerRadius = CornerRadius(r, r))
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    // 手机手势页压暗统一为 36%
-                    drawRect(Color.Black.copy(alpha = 0.36f))
+                }
+                clipPath(clip) {
+                    drawImage(
+                        image = activeBmp,
+                        dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+                        alpha = spotAlpha.value,
+                        filterQuality = FilterQuality.High
+                    )
                 }
             }
         }
@@ -697,43 +857,54 @@ private fun PosterVisualFrame(
                 }
             }
 
-            slide.focuses.forEach { f ->
+            slide.focuses.filter { it.label.isNotEmpty() }.forEach { f ->
                 val padPx = with(density) { 6.dp.toPx() }
                 val gapPx = with(density) { 8.dp.toPx() }
-                val tagH = with(density) { 24.dp.toPx() }
-                val estW = with(density) { (f.label.length * 13 + 18).dp.toPx() }
                 val rx = f.x * wPx - padPx
                 val ry = f.y * hPx - padPx
                 val rw = f.w * wPx + padPx * 2f
                 val rh = f.h * hPx + padPx * 2f
 
-                val (tx, ty) = when (f.tagSide) {
-                    TagSide.Top -> (rx + rw / 2f - estW / 2f) to (ry - gapPx - tagH)
-                    TagSide.Bottom -> (rx + rw / 2f - estW / 2f) to (ry + rh + gapPx)
-                    TagSide.Left -> (rx - gapPx - estW) to (ry + rh / 2f - tagH / 2f)
-                    TagSide.Right -> (rx + rw + gapPx) to (ry + gapPx)
-                }
-                val safeX = tx.coerceIn(gapPx, (wPx - estW - gapPx).coerceAtLeast(gapPx))
-                val safeY = ty.coerceIn(gapPx, (hPx - tagH - gapPx).coerceAtLeast(gapPx))
-
                 PosterTag(
                     label = f.label,
                     modifier = Modifier
-                        .offset { IntOffset(safeX.roundToInt(), safeY.roundToInt()) }
                         .alpha(tagAlpha.value)
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                            val tw = placeable.width.toFloat()
+                            val th = placeable.height.toFloat()
+                            val (tx, ty) = when (f.tagSide) {
+                                TagSide.Top -> (rx + rw / 2f - tw / 2f) to (ry - gapPx - th)
+                                TagSide.Bottom -> (rx + rw / 2f - tw / 2f) to (ry + rh + gapPx)
+                                TagSide.Left -> (rx - gapPx - tw) to (ry + rh / 2f - th / 2f)
+                                TagSide.Right -> (rx + rw + gapPx) to (ry + gapPx)
+                            }
+                            val safeX = tx.coerceIn(gapPx, (wPx - tw - gapPx).coerceAtLeast(gapPx))
+                            val safeY = ty.coerceIn(gapPx, (hPx - th - gapPx).coerceAtLeast(gapPx))
+                            layout(placeable.width, placeable.height) {
+                                placeable.placeRelative(safeX.roundToInt(), safeY.roundToInt())
+                            }
+                        }
                 )
             }
         } else if (slide.zones.isNotEmpty()) {
+            val gapPx = with(density) { 8.dp.toPx() }
             slide.zones.forEach { z ->
-                val tagH = with(density) { 24.dp.toPx() }
-                val estW = with(density) { (z.label.length * 13 + 18).dp.toPx() }
-                val px = (z.x * wPx - estW / 2f).coerceIn(8f, (wPx - estW - 8f).coerceAtLeast(8f))
-                val py = (z.y * hPx - tagH / 2f).coerceIn(8f, (hPx - tagH - 8f).coerceAtLeast(8f))
                 PosterTag(
                     label = z.label,
+                    axis = z.axis,
                     modifier = Modifier
-                        .offset { IntOffset(px.roundToInt(), py.roundToInt()) }
                         .alpha(tagAlpha.value)
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                            val tw = placeable.width.toFloat()
+                            val th = placeable.height.toFloat()
+                            val safeX = (z.x * wPx - tw / 2f).coerceIn(gapPx, (wPx - tw - gapPx).coerceAtLeast(gapPx))
+                            val safeY = (z.y * hPx - th / 2f).coerceIn(gapPx, (hPx - th - gapPx).coerceAtLeast(gapPx))
+                            layout(placeable.width, placeable.height) {
+                                placeable.placeRelative(safeX.roundToInt(), safeY.roundToInt())
+                            }
+                        }
                 )
             }
         }
@@ -741,15 +912,55 @@ private fun PosterVisualFrame(
 }
 
 @Composable
-private fun PosterTag(label: String, modifier: Modifier) {
-    Box(
+private fun PosterTag(label: String, axis: ZoneAxis? = null, modifier: Modifier) {
+    Row(
         modifier
             .height(24.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(Color.White)
             .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        if (axis != null) {
+            Canvas(Modifier.size(12.dp)) {
+                val stroke = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val ink = Color(0xff111111)
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val m = size.width * 0.14f
+                val head = size.width * 0.22f
+                if (axis == ZoneAxis.Vertical) {
+                    drawLine(ink, Offset(cx, m), Offset(cx, size.height - m), stroke.width, StrokeCap.Round)
+                    val up = Path().apply {
+                        moveTo(cx - head, m + head)
+                        lineTo(cx, m)
+                        lineTo(cx + head, m + head)
+                    }
+                    val down = Path().apply {
+                        moveTo(cx - head, size.height - m - head)
+                        lineTo(cx, size.height - m)
+                        lineTo(cx + head, size.height - m - head)
+                    }
+                    drawPath(up, ink, style = stroke)
+                    drawPath(down, ink, style = stroke)
+                } else {
+                    drawLine(ink, Offset(m, cy), Offset(size.width - m, cy), stroke.width, StrokeCap.Round)
+                    val left = Path().apply {
+                        moveTo(m + head, cy - head)
+                        lineTo(m, cy)
+                        lineTo(m + head, cy + head)
+                    }
+                    val right = Path().apply {
+                        moveTo(size.width - m - head, cy - head)
+                        lineTo(size.width - m, cy)
+                        lineTo(size.width - m - head, cy + head)
+                    }
+                    drawPath(left, ink, style = stroke)
+                    drawPath(right, ink, style = stroke)
+                }
+            }
+        }
         Text(
             label,
             color = Color(0xff111111),

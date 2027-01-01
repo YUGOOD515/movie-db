@@ -116,7 +116,7 @@
             'title': '侧边栏',
             'body': '点左上角打开，切换页面和深浅主题。',
             'src': url_for('static', filename='guide/desktop_sidebar.webp'),
-            'alt': '展开的侧边栏，标出底部深浅主题切换按钮',
+            'alt': '展开的侧边栏，标出整块侧边栏与底部深浅主题切换按钮',
         },
         {
             'title': 'AI 导入助手',
@@ -142,15 +142,16 @@
                 {% for s in guide_slides %}
                 <img class="poster-guide-ambient-img{% if loop.first %} is-active{% endif %}" {% if loop.first %}src="{{ s.src }}"{% else %}data-src="{{ s.src }}"{% endif %} alt="" decoding="async" data-pg-ambient="{{ loop.index0 }}">
                 {% endfor %}
-                <span class="poster-guide-ambient-scrim"></span>
+                <span class="poster-guide-ambient-scrim" data-pg-scrim></span>
             </div>
             <div class="poster-guide-stage" data-pg-stage>
                 <div class="poster-guide-sharp" data-pg-sharp>
                     {% for s in guide_slides %}
                     <img class="poster-guide-img{% if loop.first %} is-active{% endif %}" {% if loop.first %}src="{{ s.src }}" fetchpriority="high"{% else %}data-src="{{ s.src }}"{% endif %} alt="{{ s.alt }}" width="1664" height="936" decoding="async" draggable="false" data-pg-img="{{ loop.index0 }}">
                     {% endfor %}
-                    <div class="poster-guide-dim-layer" data-pg-dim aria-hidden="true"></div>
+                    <div class="poster-guide-dim-uniform" aria-hidden="true"></div>
                 </div>
+                <div class="poster-guide-spotlight-layer" data-pg-spot aria-hidden="true"></div>
                 <div class="poster-guide-focus-layer" data-pg-focus aria-hidden="true"></div>
             </div>
         </div>

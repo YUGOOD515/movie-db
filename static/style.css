@@ -9027,13 +9027,13 @@ html[data-poster-guide] .task-center {
     flex: 0 0 auto;
 }
 
-/* 第 1 层：氛围层（同图铺满宽度，y=0 向下多延伸 96px，模糊 48px + 36% 压黑 + 底部 96px 渐隐至 #101114） */
+/* 第 1 层：氛围层（同图铺满宽度，y=0 向下多延伸 160px，强模糊 + 压光增饱和 + S 曲线渐隐至 #101114） */
 .poster-guide-ambient {
     position: absolute;
     top: 0;
     left: 0;
     right: 0;
-    height: calc(100% + 96px);
+    height: calc(100% + 160px);
     overflow: hidden;
     pointer-events: none;
     z-index: 0;
@@ -9041,11 +9041,11 @@ html[data-poster-guide] .task-center {
 
 .poster-guide-ambient-img {
     position: absolute;
-    inset: -56px;
-    width: calc(100% + 112px);
-    height: calc(100% + 112px);
+    inset: -180px;
+    width: calc(100% + 360px);
+    height: calc(100% + 360px);
     object-fit: cover;
-    filter: blur(48px);
+    filter: blur(88px) brightness(0.8) saturate(1.15);
     opacity: 0;
     transition: opacity 320ms var(--ease-out);
 }
@@ -9057,11 +9057,19 @@ html[data-poster-guide] .task-center {
 .poster-guide-ambient-scrim {
     position: absolute;
     inset: 0;
-    background:
-        linear-gradient(to bottom, rgba(16, 17, 20, 0.36) 0%, rgba(16, 17, 20, 0.36) calc(100% - 96px), #101114 100%);
+    background: linear-gradient(
+        to bottom,
+        rgba(16, 17, 20, 0.36) 0%,
+        rgba(16, 17, 20, 0.36) 54%,
+        rgba(16, 17, 20, 0.424) 63.2%,
+        rgba(16, 17, 20, 0.584) 72.4%,
+        rgba(16, 17, 20, 0.776) 81.6%,
+        rgba(16, 17, 20, 0.936) 90.8%,
+        #101114 100%
+    );
 }
 
-/* 第 2 层 + 第 3 层定位壳：精确等于清晰截图尺寸，焦点层放外面不裁切不羽化 */
+/* 第 2 层 + 第 3 层定位壳：精确等于清晰截图尺寸，未羽化焦点与白环标签放外层不裁切 */
 .poster-guide-stage {
     position: relative;
     z-index: 2;
@@ -9076,22 +9084,86 @@ html[data-poster-guide] .task-center {
     width: 100%;
     height: 100%;
     overflow: hidden;
-    /* 默认左右下各羽化 6px，顶边不羽化 */
+    /* 左右各羽化 8%、底边羽化 22%，使用 S 曲线色标（0 / .10 / .35 / .65 / .90 / 1）避免亮缝 */
     -webkit-mask-image:
-        linear-gradient(to bottom, #000 0, #000 calc(100% - 6px), transparent 100%),
-        linear-gradient(to right, transparent 0, #000 6px, #000 calc(100% - 6px), transparent 100%);
+        linear-gradient(
+            to bottom,
+            #000 0%,
+            #000 78%,
+            rgba(0, 0, 0, 0.90) 82.4%,
+            rgba(0, 0, 0, 0.65) 86.8%,
+            rgba(0, 0, 0, 0.35) 91.2%,
+            rgba(0, 0, 0, 0.10) 95.6%,
+            transparent 100%
+        ),
+        linear-gradient(
+            to right,
+            transparent 0%,
+            rgba(0, 0, 0, 0.10) 1.6%,
+            rgba(0, 0, 0, 0.35) 3.2%,
+            rgba(0, 0, 0, 0.65) 4.8%,
+            rgba(0, 0, 0, 0.90) 6.4%,
+            #000 8%,
+            #000 92%,
+            rgba(0, 0, 0, 0.90) 93.6%,
+            rgba(0, 0, 0, 0.65) 95.2%,
+            rgba(0, 0, 0, 0.35) 96.8%,
+            rgba(0, 0, 0, 0.10) 98.4%,
+            transparent 100%
+        );
     -webkit-mask-composite: source-in;
     mask-image:
-        linear-gradient(to bottom, #000 0, #000 calc(100% - 6px), transparent 100%),
-        linear-gradient(to right, transparent 0, #000 6px, #000 calc(100% - 6px), transparent 100%);
+        linear-gradient(
+            to bottom,
+            #000 0%,
+            #000 78%,
+            rgba(0, 0, 0, 0.90) 82.4%,
+            rgba(0, 0, 0, 0.65) 86.8%,
+            rgba(0, 0, 0, 0.35) 91.2%,
+            rgba(0, 0, 0, 0.10) 95.6%,
+            transparent 100%
+        ),
+        linear-gradient(
+            to right,
+            transparent 0%,
+            rgba(0, 0, 0, 0.10) 1.6%,
+            rgba(0, 0, 0, 0.35) 3.2%,
+            rgba(0, 0, 0, 0.65) 4.8%,
+            rgba(0, 0, 0, 0.90) 6.4%,
+            #000 8%,
+            #000 92%,
+            rgba(0, 0, 0, 0.90) 93.6%,
+            rgba(0, 0, 0, 0.65) 95.2%,
+            rgba(0, 0, 0, 0.35) 96.8%,
+            rgba(0, 0, 0, 0.10) 98.4%,
+            transparent 100%
+        );
     mask-composite: intersect;
 }
 
 .poster-guide-stage.is-full-width .poster-guide-sharp {
-    /* 占满屏宽时，左右不羽化，仅底边羽化 6px */
-    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 6px), transparent 100%);
+    /* 占满屏宽时，左右不羽化，仅底边 S 曲线羽化 22% */
+    -webkit-mask-image: linear-gradient(
+        to bottom,
+        #000 0%,
+        #000 78%,
+        rgba(0, 0, 0, 0.90) 82.4%,
+        rgba(0, 0, 0, 0.65) 86.8%,
+        rgba(0, 0, 0, 0.35) 91.2%,
+        rgba(0, 0, 0, 0.10) 95.6%,
+        transparent 100%
+    );
     -webkit-mask-composite: source-over;
-    mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 6px), transparent 100%);
+    mask-image: linear-gradient(
+        to bottom,
+        #000 0%,
+        #000 78%,
+        rgba(0, 0, 0, 0.90) 82.4%,
+        rgba(0, 0, 0, 0.65) 86.8%,
+        rgba(0, 0, 0, 0.35) 91.2%,
+        rgba(0, 0, 0, 0.10) 95.6%,
+        transparent 100%
+    );
     mask-composite: add;
 }
 
@@ -9101,6 +9173,7 @@ html[data-poster-guide] .task-center {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    object-position: left top;
     opacity: 0;
     transition: opacity 320ms var(--ease-out);
 }
@@ -9109,27 +9182,33 @@ html[data-poster-guide] .task-center {
     opacity: 1;
 }
 
-/* 36% 压暗放进清晰截图内部一起羽化，避免边缘暗框；仅焦点处镂空由暗变亮 */
-.poster-guide-dim-layer {
+/* 底图整体 36% 压暗并随清晰截图一起羽化；焦点原图单独在 spotlight 层按形状裁切叠上，不受边缘羽化影响 */
+.poster-guide-dim-uniform {
     position: absolute;
     inset: 0;
+    background-color: rgba(0, 0, 0, 0.36);
     pointer-events: none;
     z-index: 2;
 }
 
-.poster-guide-dim-svg {
+.poster-guide-spotlight-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 3;
+}
+
+.poster-guide-spot-svg {
     display: block;
     width: 100%;
     height: 100%;
-}
-
-.poster-guide-dim-base {
-    opacity: 1;
+    opacity: 0;
     transition: opacity 180ms var(--ease-out);
 }
 
-.poster-guide-dim-base.is-revealed {
-    opacity: 0;
+.poster-guide-spot-svg.is-revealed {
+    opacity: 1;
 }
 
 /* 第 3 层：白环 + 标签，不羽化不裁切 */
@@ -9361,7 +9440,7 @@ html[data-poster-guide] .task-center {
     .poster-guide,
     .poster-guide-ambient-img,
     .poster-guide-img,
-    .poster-guide-dim-base,
+    .poster-guide-spot-svg,
     .poster-guide-ring,
     .poster-guide-tag,
     .poster-guide-copy,
