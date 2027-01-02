@@ -14,23 +14,27 @@ on:
       - "uv.lock"
       - ".github/workflows/**"
   workflow_call:
+    inputs:
+      platforms:
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: tests-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    # 只取消同一 PR 上的旧测试，发布中的两个测试组互不取消。
+    concurrency:
+      group: tests-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.os }}
+      cancel-in-progress: true
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: ${{ fromJSON(inputs.platforms || '["ubuntu-latest","windows-latest","macos-15"]') }}
     env:
       ALIST_AUTOSTART: "0"
       MOVIEDB_AUTOSCAN_DISABLED: "1"
