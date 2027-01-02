@@ -381,6 +381,33 @@ def get_chart(db_path, source="global", period="day", *, genre=0, country="", pa
             "genre": genre, "country": country}
 
 
+def pick_sources(db_path):
+    """复用热度榜与奖项快照。电影榜不可用时仍可从本地数据开始。"""
+    from models import local_store
+    from connectors import tv_charts
+
+    awards = get_awards_archive()
+    charts = [get_chart(db_path, period=period)["items"] for period in ("day", "week")]
+    for period in ("popular", "rated", "airing"):
+        key = f"tv_discover:v1:{period}:0::1"
+        if period == "airing":
+            key += f":{date.today().isoformat()}"
+        cached, _ = local_store.cache_get_stale(db_path, key)
+        charts.append((cached or {}).get("items") or get_chart(None, period=period, read_only=True)["items"])
+    movies, stale = local_store.cache_get_stale(db_path, "picks:movies:week")
+    if (not movies or stale) and os.environ.get("MOVIEDB_TV_CHARTS_OFFLINE") != "1":
+        try:
+            fresh = tv_charts.fetch_movie_picks()
+            if fresh:
+                local_store.cache_put(db_path, "picks:movies:week", fresh, ttl=DISCOVER_TTL)
+                movies = fresh
+        except Exception as error:
+            logger.info("电影周榜不可用：%s", type(error).__name__)
+    winners = [row for award in awards.get("awards", []) for edition in award.get("editions", [])
+               for row in edition.get("entries", [])]
+    return awards, [movies or [], *charts, winners]
+
+
 def get_charts_bundle(
     db_path: str | Path | None,
     *,
@@ -514,7 +541,7 @@ def get_tv_preview(
             or not item.get("logo_path")
         )
     else:
-        missing = not item.get("overview") or item.get("seasons_count") is None or not item.get("imdb_id")
+        missing = not item.get("overview") or item.get("seasons_count") is None or not item.get("imdb_id") or not item.get("logo_path")
     needs_enrich = bool(target_tmdb and not read_only and db_path is not None and missing)
     if needs_enrich and os.environ.get("MOVIEDB_TV_CHARTS_OFFLINE") != "1":
         from models import local_store
@@ -522,7 +549,7 @@ def get_tv_preview(
         cache_key = (
             f"movie_preview:v1:tmdb:{int(target_tmdb)}"
             if media == "movie"
-            else f"tv_preview:v1:tmdb:{int(target_tmdb)}"
+            else f"tv_preview:v2:tmdb:{int(target_tmdb)}"
         )
         detail = local_store.cache_get(db_path, cache_key)
         if detail is None:

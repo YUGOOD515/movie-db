@@ -37,18 +37,21 @@ window.appIcon = (name, classes = '') => {
     // 下拉选择：原生 <select> 的弹出列表由系统绘制，和站内菜单不一致。带 data-ui-select 的换成
     // Bootstrap 下拉（.media-menu），原生 select 隐藏后继续保存取值、触发 change；
     // 脚本直接改了 value 或选项后调用 syncSelect 刷新显示。
+    // data-ui-select="filter" 是工具栏里的筛选胶囊：选中条件后变为强调色，并在右侧给出清除按钮；选项多时菜单分两列。
     function syncSelect(select) {
         const toggle = select.uiToggle;
         if (!toggle) return;
         toggle.querySelector("span").textContent = select.selectedOptions[0]?.textContent || "";
         toggle.disabled = select.disabled;
         toggle.classList.toggle("is-invalid", select.classList.contains("is-invalid"));
+        if (select.dataset.uiSelect === "filter") toggle.parentElement.classList.toggle("is-filtered", Boolean(select.value));
     }
 
     function enhanceSelect(select) {
         if (select.uiToggle) { syncSelect(select); return; }
         const wrap = document.createElement("div");
-        wrap.className = "dropdown ui-select";
+        const filter = select.dataset.uiSelect === "filter";
+        wrap.className = `dropdown ui-select${filter ? " ui-filter" : ""}`;
         const toggle = document.createElement("button");
         toggle.type = "button";
         toggle.className = "form-select ui-select-toggle";
@@ -56,8 +59,9 @@ window.appIcon = (name, classes = '') => {
         toggle.dataset.bsToggle = "dropdown";
         toggle.setAttribute("aria-expanded", "false");
         toggle.append(document.createElement("span"));
+        if (filter && select.getAttribute("aria-label")) toggle.setAttribute("aria-describedby", `${toggle.id}-label`);
         const menu = document.createElement("ul");
-        menu.className = "dropdown-menu media-menu ui-select-menu";
+        menu.className = `dropdown-menu media-menu ui-select-menu${filter && select.options.length > 9 ? " is-columns" : ""}`;
         // 每次打开时按当前选项重建，选项由脚本动态填充时也不会过期
         toggle.addEventListener("show.bs.dropdown", () => {
             menu.replaceChildren(...[...select.options].map((option) => {
@@ -87,6 +91,23 @@ window.appIcon = (name, classes = '') => {
         select.hidden = true;
         select.tabIndex = -1;
         wrap.append(toggle, menu);
+        if (filter) {
+            const label = document.createElement("span");
+            label.id = `${toggle.id}-label`;
+            label.hidden = true;
+            label.textContent = select.getAttribute("aria-label");
+            const clear = document.createElement("button");
+            clear.type = "button";
+            clear.className = "ui-filter-clear";
+            clear.setAttribute("aria-label", `清除${label.textContent}筛选`);
+            clear.append(window.appIcon("x"));
+            clear.addEventListener("click", () => {
+                select.value = "";
+                select.dispatchEvent(new Event("change", { bubbles: true }));
+                toggle.focus();
+            });
+            wrap.append(clear, label);
+        }
         select.after(wrap);
         select.uiToggle = toggle;
         syncSelect(select);

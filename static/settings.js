@@ -763,158 +763,183 @@
         const overview = sourcesRoot.querySelector("[data-settings-sources-overview]");
         const detail = sourcesRoot.querySelector("[data-settings-drive-detail]");
         const backBtn = sourcesRoot.querySelector("[data-settings-drive-back]");
-        const driveStatus = sourcesRoot.querySelector("[data-sources-drive-status]");
-        const scanStatus = sourcesRoot.querySelector("[data-sources-scan-status]");
+        const status = sourcesRoot.querySelector("[data-sources-status]");
         const scanBtn = sourcesRoot.querySelector("[data-sources-scan]");
-        const addRootBtn = sourcesRoot.querySelector('[data-root-open="/"]');
-        const rootsList = sourcesRoot.querySelector("[data-sources-roots-list]");
-        const ignoredGroup = sourcesRoot.querySelector("[data-sources-ignored-group]");
-        const ignoredStatus = sourcesRoot.querySelector("[data-sources-ignored-status]");
-        const ignoredList = sourcesRoot.querySelector("[data-sources-ignored-list]");
+        const others = sourcesRoot.querySelector("[data-sources-others]");
+        const remote = sourcesRoot.querySelector(".sources-actions [data-drive-add]").disabled;
+        const calm = matchMedia("(prefers-reduced-motion: reduce)");
+        const SPRING = "cubic-bezier(0.32, 0.72, 0, 1)";
         let discoveryRoots = [];
         let discoveryIgnored = [];
         let discoveryData = null;
+        let sourcesKey = "";
+        let sourcesTimer = 0;
+        let shown = null; // 已画出的目录；首次加载不播放入场
 
-        const matchDriveRoot = (path, scope) => {
-            if (scope === "/") return true;
-            if (scope === "*") {
-                const mount = path.replace(/^\/+/, "").split("/")[0];
-                return ![...sourcesRoot.querySelectorAll("[data-drive-list] [data-drive-card]")].some(
-                    node => node.dataset.driveCard === mount && node.dataset.sourceProvider !== "*"
-                );
-            }
-            return path === scope || path.startsWith(`${scope}/`);
-        };
+        const driveCards = () => [...sourcesRoot.querySelectorAll("[data-drive-list] [data-drive-card]")];
+        const within = (path, parent) => path === parent || path.startsWith(`${parent}/`);
+        // 目录归哪张网盘卡片：先按挂载前缀；都对不上时归 AList 透传（*），没有透传就归“其他目录”
+        function ownerOf(path) {
+            const lists = driveCards().map(card => card.querySelector("[data-drive-roots]"));
+            return lists.find(list => list.dataset.driveRoots !== "*" && within(path, list.dataset.driveRoots))
+                || lists.find(list => list.dataset.driveRoots === "*") || others.querySelector("[data-drive-roots]");
+        }
 
-        const renderDriveStatusSummary = () => {
-            const cards = [...sourcesRoot.querySelectorAll("[data-drive-list] [data-drive-card]")];
-            const problems = cards.filter(node => node.classList.contains("has-problem")).length;
-            const enabled = cards.filter(node => !node.classList.contains("is-disabled")).length;
-            if (!cards.length) {
-                driveStatus.dataset.state = "off";
-                driveStatus.querySelector("[data-status-text]").textContent = "未配置 · 添加网盘后即可选择扫描目录";
-            } else if (problems) {
-                driveStatus.dataset.state = "warn";
-                driveStatus.querySelector("[data-status-text]").textContent = `已连接 ${cards.length} 个网盘 · ${problems} 个连接异常`;
-            } else {
-                driveStatus.dataset.state = "ok";
-                driveStatus.querySelector("[data-status-text]").textContent = `正常 · 已连接 ${enabled}/${cards.length} 个网盘`;
-            }
-            if (scanBtn) scanBtn.disabled = !cards.length;
-            if (addRootBtn) addRootBtn.disabled = !cards.length;
-        };
+        function renderStatus() {
+            const cards = driveCards();
+            const problems = cards.filter(card => card.classList.contains("has-problem")).length;
+            const active = cards.filter(card => !card.classList.contains("is-disabled")).length;
+            const phase = discoveryData?.status;
+            const scanning = phase === "running" || phase === "recognizing";
+            const pending = (discoveryData?.records || []).length;
+            const [tone, text] = !cards.length ? ["off", "还没有连接网盘"]
+                : scanning ? ["busy", discoveryData.total ? `正在更新 ${discoveryData.done || 0}/${discoveryData.total}` : "正在更新"]
+                : discoveryData?.error ? ["fail", `更新失败 · ${discoveryData.error}`]
+                : problems ? ["warn", `${problems} 个网盘需要处理`]
+                : ["ok", [`${active} 个网盘`, `${discoveryRoots.length} 个影视目录`, pending ? `${pending} 项待确认` : ""].filter(Boolean).join(" · ")];
+            status.dataset.state = tone;
+            status.querySelector("[data-status-text]").textContent = text;
+            scanBtn.disabled = remote || !cards.length || !discoveryRoots.length || scanning;
+        }
 
-        const buildRootRow = entry => {
-            const row = el("div", "ui-row settings-list-row drive-root-row");
-            const label = el("div", "ui-row-label min-w-0");
-            const name = entry.path.split("/").filter(Boolean).pop() || entry.path;
-            label.append(el("span", "fw-medium d-block text-truncate", name), el("p", "ui-row-hint mb-0 text-truncate", entry.path));
-            const control = el("div", "ui-row-control d-flex align-items-center justify-content-end gap-3");
-            if (entry.auto) {
-                control.append(el("span", "small text-body-secondary", "自动识别"));
-            } else {
-                const toggleWrap = el("label", "d-inline-flex align-items-center gap-2 small text-body-secondary mb-0");
+        async function changeRoots(body) {
+            const res = await request(sourcesRoot.dataset.rootsUrl, body);
+            if (res.error) window.showAppToast?.(res.error, "danger");
+            return !res.error;
+        }
+
+        // 路径写成“剧集 / 悬疑”：网盘名已经在上一级，不再重复
+        function pathLabel(path, base) {
+            const parts = (within(path, base) ? path.slice(base.length) : path).split("/").filter(Boolean);
+            const label = el("span", "source-path text-truncate");
+            if (parts.length > 1) label.append(el("span", "source-parents", `${parts.slice(0, -1).join(" / ")} / `));
+            label.append(el("strong", null, parts.at(-1) || "整个网盘"));
+            label.title = path;
+            return label;
+        }
+
+        function buildRoot(entry, base) {
+            const item = el("li", "source-node");
+            item.dataset.path = entry.path;
+            const row = el("div", "source-row");
+            row.append(window.appIcon("folder"), pathLabel(entry.path, base));
+            if (entry.auto) row.append(el("span", "source-note", "自动识别"));
+            else {
+                const auto = el("label", "source-auto form-switch");
                 const toggle = document.createElement("input");
                 toggle.type = "checkbox";
                 toggle.className = "form-check-input m-0";
-                toggle.role = "switch";
-                toggle.checked = Boolean(entry.auto_import);
+                toggle.setAttribute("role", "switch");
+                toggle.disabled = remote;
+                toggle.checked = (discoveryData?.auto_import_roots || []).includes(entry.path);
                 toggle.addEventListener("change", async () => {
                     toggle.disabled = true;
-                    const res = await request(sourcesRoot.dataset.rootsUrl, { action: "mode", path: entry.path, auto_import: toggle.checked });
+                    const saved = await changeRoots({ action: "mode", path: entry.path, auto_import: toggle.checked });
                     toggle.disabled = false;
-                    if (res.error) {
-                        toggle.checked = !toggle.checked;
-                        window.showAppToast?.(res.error, "danger");
-                        return;
-                    }
+                    if (!saved) { toggle.checked = !toggle.checked; return; }
                     await request(sourcesRoot.dataset.discoveryUrl, {});
-                    window.showAppToast?.(toggle.checked ? "已开启自动导入并开始扫描" : "已改为手动核对");
+                    window.showAppToast?.(toggle.checked ? "已开启自动导入，正在更新" : "已改为手动确认");
                     loadSourcesDiscovery();
                 });
-                const sw = el("span", "form-check form-switch m-0 d-inline-flex align-items-center");
-                sw.append(toggle);
-                toggleWrap.append(sw, el("span", null, "自动导入"));
-                const removeBtn = el("button", "btn btn-sm chip-btn", "移除");
-                removeBtn.type = "button";
-                removeBtn.addEventListener("click", async () => {
-                    removeBtn.disabled = true;
-                    const res = await request(sourcesRoot.dataset.rootsUrl, { action: "remove", path: entry.path });
-                    if (res.error) {
-                        removeBtn.disabled = false;
-                        window.showAppToast?.(res.error, "danger");
-                        return;
-                    }
-                    window.showAppToast?.(`已移除扫描目录 ${name}`);
+                auto.append(el("span", null, "自动导入"), toggle);
+                const remove = el("button", "btn icon-btn source-remove");
+                remove.type = "button";
+                remove.disabled = remote;
+                remove.title = "移除目录";
+                remove.setAttribute("aria-label", `移除目录 ${entry.path}`);
+                remove.append(window.appIcon("x"));
+                remove.addEventListener("click", async () => {
+                    remove.disabled = true;
+                    if (!await changeRoots({ action: "remove", path: entry.path })) { remove.disabled = false; return; }
+                    const automatic = toggle.checked;
+                    window.showAppToast?.(`已移除「${entry.path.split("/").pop()}」`, "success", { label: "撤销", run: async () => {
+                        if (await changeRoots({ action: "add", path: entry.path, auto_import: automatic })) loadSourcesDiscovery();
+                    } });
                     loadSourcesDiscovery();
                 });
-                control.append(toggleWrap, removeBtn);
+                row.append(auto, remove);
             }
-            row.append(label, control);
-            return row;
-        };
+            item.append(row);
+            return item;
+        }
 
-        const renderRootsInto = (container, scope) => {
-            if (!container) return;
-            const list = discoveryRoots.filter(entry => matchDriveRoot(entry.path, scope));
-            container.replaceChildren(...list.map(buildRootRow));
-            const empty = container.parentElement?.querySelector(".drive-roots-empty");
-            if (empty) empty.hidden = list.length > 0;
-        };
+        function buildIgnored(entry, base) {
+            const item = el("li", "source-node is-ignored");
+            item.dataset.path = entry.path;
+            const row = el("div", "source-row");
+            const restore = el("button", "btn btn-sm chip-btn", "恢复");
+            restore.type = "button";
+            restore.disabled = remote;
+            restore.setAttribute("aria-label", `恢复已忽略的目录 ${entry.path}`);
+            restore.addEventListener("click", async () => {
+                restore.disabled = true;
+                const res = await request(sourcesRoot.dataset.ignoreUrl, { path: entry.path, name: entry.name || entry.path, ignored: false });
+                if (res.error) { restore.disabled = false; window.showAppToast?.(res.error, "danger"); return; }
+                window.showAppToast?.(`已恢复「${entry.name || entry.path}」，下次更新时重新识别`);
+                loadSourcesDiscovery();
+            });
+            row.append(window.appIcon("eye-off"), pathLabel(entry.path, base), el("span", "source-note", "已忽略"), restore);
+            item.append(row);
+            return item;
+        }
 
-        const renderSourcesSummary = () => {
-            renderDriveStatusSummary();
-            renderRootsInto(rootsList, "/");
-            const detailRoots = detail.querySelector("[data-source-roots]");
-            if (detailRoots) renderRootsInto(detailRoots, detailRoots.dataset.sourceRoots || "/");
+        // 新目录从连线上长出来，移除的先收起再离开，其余的跟着平移
+        function enter(node) {
+            if (calm.matches) return;
+            node.animate([{ height: "0px", opacity: 0 }, { height: `${node.offsetHeight}px`, opacity: 1 }], { duration: 320, easing: SPRING });
+        }
 
-            if (discoveryData) {
-                const status = discoveryData.status || "idle";
-                const pending = (discoveryData.records || []).length;
-                if (status === "running" || status === "recognizing") {
-                    scanStatus.dataset.state = "busy";
-                    scanStatus.querySelector("[data-status-text]").textContent = `正在扫描 (${discoveryData.done || 0}/${discoveryData.total || 0})…`;
-                } else if (discoveryData.error) {
-                    scanStatus.dataset.state = "fail";
-                    scanStatus.querySelector("[data-status-text]").textContent = `扫描异常 · ${discoveryData.error}`;
-                } else if (!discoveryRoots.length) {
-                    scanStatus.dataset.state = "off";
-                    scanStatus.querySelector("[data-status-text]").textContent = "尚未添加扫描目录";
-                } else {
-                    scanStatus.dataset.state = "ok";
-                    const parts = [`已配置 ${discoveryRoots.length} 个扫描目录`];
-                    if (pending > 0) parts.push(`${pending} 项待 AI 处理`);
-                    scanStatus.querySelector("[data-status-text]").textContent = parts.join(" · ");
+        function renderSources() {
+            renderStatus();
+            const trees = new Map([...sourcesRoot.querySelectorAll("[data-drive-roots]")].map(list => [list, []]));
+            const known = new Set();
+            const roots = [...discoveryRoots].sort((a, b) => a.path.localeCompare(b.path, "zh-CN"));
+            for (const entry of roots) {
+                const list = ownerOf(entry.path), base = list.dataset.driveRoots;
+                const node = buildRoot(entry, base);
+                known.add(entry.path);
+                const skipped = discoveryIgnored.filter(item => within(item.path, entry.path));
+                if (skipped.length) {
+                    const nested = el("ul", "source-tree");
+                    nested.append(...skipped.map(item => { known.add(item.path); return buildIgnored(item, entry.path); }));
+                    node.append(nested);
                 }
+                trees.get(list).push(node);
             }
-
-            ignoredGroup.hidden = !discoveryIgnored.length;
-            if (discoveryIgnored.length) {
-                ignoredStatus.querySelector("[data-status-text]").textContent = `共 ${discoveryIgnored.length} 个已忽略目录，恢复后下次扫描将重新纳入`;
-                ignoredList.replaceChildren(...discoveryIgnored.map(entry => {
-                    const row = el("div", "ui-row settings-list-row");
-                    const label = el("div", "ui-row-label min-w-0");
-                    label.append(el("span", "fw-medium d-block text-truncate", entry.name || entry.path), el("p", "ui-row-hint mb-0 text-truncate", entry.path));
-                    const control = el("div", "ui-row-control d-flex justify-content-end");
-                    const restoreBtn = el("button", "btn btn-sm chip-btn", "恢复");
-                    restoreBtn.type = "button";
-                    restoreBtn.addEventListener("click", async () => {
-                        restoreBtn.disabled = true;
-                        const res = await request(sourcesRoot.dataset.ignoreUrl, { path: entry.path, name: entry.name || entry.path, ignored: false });
-                        if (res.error) {
-                            restoreBtn.disabled = false;
-                            window.showAppToast?.(res.error, "danger");
-                            return;
-                        }
-                        window.showAppToast?.(`已恢复 ${entry.name || entry.path}`);
-                        loadSourcesDiscovery();
-                    });
-                    control.append(restoreBtn);
-                    row.append(label, control);
-                    return row;
-                }));
+            for (const item of discoveryIgnored) {
+                if (known.has(item.path)) continue;
+                const list = ownerOf(item.path);
+                known.add(item.path);
+                trees.get(list).push(buildIgnored(item, list.dataset.driveRoots));
             }
-        };
+            others.hidden = !trees.get(others.querySelector("[data-drive-roots]")).length;
+            for (const [list, nodes] of trees) {
+                const base = list.dataset.driveRoots, card = list.closest("[data-drive-card]");
+                const gone = shown && !calm.matches ? [...list.children].filter(node => node.dataset.path && !known.has(node.dataset.path)) : [];
+                if (card) {
+                    const add = el("li", "source-node is-add");
+                    const button = el("button", "source-add");
+                    button.type = "button";
+                    button.disabled = remote || card.classList.contains("is-disabled");
+                    button.dataset.rootOpen = base === "*" ? "/" : base;
+                    button.append(window.appIcon("plus"), el("span", null, button.disabled && !remote ? "启用后可添加目录" : nodes.length ? "添加目录" : "选择影视目录"));
+                    add.append(button);
+                    nodes.push(add);
+                }
+                // 离场的节点留在原位收起
+                for (const node of gone) {
+                    nodes.splice([...list.children].indexOf(node), 0, node);
+                    node.inert = true;
+                }
+                list.replaceChildren(...nodes);
+                for (const node of gone) {
+                    const done = () => node.remove();
+                    node.animate([{ height: `${node.offsetHeight}px`, opacity: 1 }, { height: "0px", opacity: 0 }], { duration: 240, easing: SPRING, fill: "forwards" }).finished.then(done, done);
+                }
+                if (shown) nodes.filter(node => node.dataset.path && !gone.includes(node) && !shown.has(node.dataset.path)).forEach(enter);
+            }
+            if (discoveryData) shown = known;
+        }
 
         async function loadSourcesDiscovery() {
             try {
@@ -922,21 +947,23 @@
                 if (!res.ok) return;
                 discoveryData = await res.json();
                 discoveryRoots = discoveryData.roots || [];
-                discoveryIgnored = discoveryData.ignored || [];
-                renderSourcesSummary();
-            } catch {}
+                const running = ["running", "recognizing"].includes(discoveryData.status);
+                // 更新途中服务端先清空已忽略列表，完成后才重新给出；这段时间沿用上一次的
+                if (!running || discoveryData.ignored?.length) discoveryIgnored = discoveryData.ignored || [];
+                const key = JSON.stringify([discoveryRoots, discoveryIgnored, discoveryData.auto_import_roots]);
+                if (key !== sourcesKey) renderSources(); else renderStatus();
+                sourcesKey = key;
+                clearTimeout(sourcesTimer);
+                if (running && sourcesRoot.getClientRects().length) sourcesTimer = setTimeout(loadSourcesDiscovery, 2200);
+            } catch { /* 下次打开或操作后再读 */ }
         }
 
         const openRootBrowser = window.createRootBrowser?.(
-            path => discoveryRoots.some(entry => entry.path === path),
-            async (path, automatic) => {
-                const res = await request(sourcesRoot.dataset.rootsUrl, { action: "add", path, auto_import: automatic });
-                if (res.error) {
-                    window.showAppToast?.(res.error, "danger");
-                    return false;
-                }
+            () => discoveryRoots.filter(entry => !entry.auto).map(entry => entry.path),
+            async (paths, automatic) => {
+                if (!await changeRoots({ action: "add", paths, auto_import: automatic })) return false;
                 await request(sourcesRoot.dataset.discoveryUrl, {});
-                window.showAppToast?.("已添加扫描目录并开始扫描");
+                window.showAppToast?.(paths.length > 1 ? `已添加 ${paths.length} 个目录，正在更新` : "已添加目录，正在更新");
                 loadSourcesDiscovery();
                 return true;
             }
@@ -949,12 +976,9 @@
             }
             const rootBtn = event.target.closest("[data-root-open]");
             if (rootBtn && openRootBrowser) {
-                openRootBrowser(rootBtn.dataset.rootOpen || "/");
+                const logo = rootBtn.closest("[data-drive-card]")?.querySelector("[data-source-logo] > *")?.cloneNode(true);
+                openRootBrowser(rootBtn.dataset.rootOpen || "/", { logo });
                 return;
-            }
-            const assocBtn = event.target.closest("[data-drive-details-body] [data-source-path]");
-            if (assocBtn) {
-                location.assign(sourcesRoot.dataset.sourcesUrl);
             }
         });
         window.addEventListener("tasks:action", event => {
@@ -968,28 +992,29 @@
                 discoveryData = res;
                 discoveryRoots = res.roots || discoveryRoots;
                 discoveryIgnored = res.ignored || discoveryIgnored;
-                renderSourcesSummary();
-                window.showAppToast?.("已开始扫描全部目录");
+                window.showAppToast?.("正在更新全部网盘");
             } finally {
-                renderDriveStatusSummary();
+                renderSources();
             }
         });
 
         backBtn?.addEventListener("click", () => document.dispatchEvent(new CustomEvent("drives:close-details")));
 
         document.addEventListener("drives:details", () => {
+            // 目录已经列在网盘卡片里，连接设置只留连接本身
+            detail.querySelector('[aria-labelledby="drive-roots-title"]')?.remove();
             overview.hidden = true;
             detail.hidden = false;
-            renderSourcesSummary();
             form.scrollTo({ top: 0 });
         });
         document.addEventListener("drives:details-closed", () => {
             detail.hidden = true;
             overview.hidden = false;
-            renderSourcesSummary();
+            renderSources();
         });
         document.addEventListener("drives:updated", () => {
-            renderDriveStatusSummary();
+            sourcesKey = "";
+            renderSources();
             loadSourcesDiscovery();
         });
 

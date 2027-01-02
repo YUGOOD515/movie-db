@@ -49,6 +49,7 @@
 
         // Series/episode info toggle in the hero area.
         const seriesToggle = browser.querySelector("[data-series-toggle]");
+        if (seriesToggle) document.body.append(seriesToggle); // 与导航按钮同层，否则会被标题栏的压暗层和拖动区盖住
         const seriesPanel = browser.querySelector("[data-series-hero-panel]");
         let seriesMode = true;
 

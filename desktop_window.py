@@ -30,7 +30,7 @@ logger = logging.getLogger("moviedb.window")
 
 STATE_PATH = paths.DATA_DIR / "window.json"
 DEFAULT_SIZE = (1440, 900)
-MIN_SIZE = (1024, 600)
+MIN_SIZE = (480, 400)
 BACKGROUND = {"dark": "#212529", "light": "#ffffff"}  # 与 Bootstrap 的页面底色一致，避免打开时闪白
 LOCALIZATION = {
     "global.quitConfirmation": "确定要退出吗？",
@@ -190,6 +190,9 @@ class Api:
     def __init__(self, shell: "DesktopWindow"):
         self._shell = shell
 
+    def window_action(self, action):
+        return self._shell.window_action(action)
+
     def set_theme(self, theme):
         self._shell.apply_theme("light" if theme == "light" else "dark")
         return True
@@ -268,6 +271,79 @@ class DesktopWindow:
                 except Exception:  # noqa: BLE001
                     self.last_path = None
             window.destroy()
+
+    def window_action(self, action):
+        window = self.window
+        if not window or not isinstance(action, str):
+            return False
+        if action == "close":
+            window.destroy()  # 与系统关闭按钮共用 _on_closing 和托盘逻辑
+        elif action == "minimize":
+            window.minimize()
+        elif action == "drag" and sys.platform == "darwin":
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(self._frame.drag)
+        elif action == "toggle":
+            if sys.platform == "darwin":
+                from PyObjCTools import AppHelper
+                AppHelper.callAfter(window.native.performZoom_, None)
+            elif self._maximized:
+                window.restore()
+            else:
+                window.maximize()
+        else:
+            return False
+        return True
+
+    def _sync_chrome(self, *_):
+        window = self.window
+        if window is None:
+            return
+        if sys.platform == "darwin":
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(self._layout_mac_chrome)
+        elif os.name == "nt":
+            self._emit_chrome(self._maximized, False)
+
+    def _emit_chrome(self, maximized, fullscreen):
+        window = self.window
+        state = json.dumps({"maximized": bool(maximized), "fullscreen": bool(fullscreen)})
+        if not window or not window.events.loaded.is_set() or state == getattr(self, "_chrome", None):
+            return
+        self._chrome = state
+        try:
+            script = f"dispatchEvent(new CustomEvent('moviedb:window', {{detail:{state}}}))"
+            if sys.platform == "darwin":
+                # 已在 AppKit 主线程，不能用会阻塞等待主线程回调的 run_js。
+                window.native.contentView().evaluateJavaScript_completionHandler_(script, None)
+            else:
+                window.run_js(script)
+        except Exception as error:
+            logger.debug("窗口状态更新失败：%s", error)
+
+    def _layout_mac_chrome(self):
+        import AppKit
+        if not self.window:
+            return
+        native = self.window.native
+        full = bool(native.styleMask() & AppKit.NSWindowStyleMaskFullScreen)
+        if not full:
+            kinds = [AppKit.NSWindowCloseButton, AppKit.NSWindowMiniaturizeButton, AppKit.NSWindowZoomButton]
+            buttons = [native.standardWindowButton_(kind) for kind in kinds]
+            if not all(buttons):
+                self._emit_chrome(native.isZoomed(), full)
+                return
+            bar = buttons[0].superview()
+            container = bar.superview()
+            frame = container.frame()
+            if abs(frame.size.height - 56) > 0.5:
+                frame.origin.y += frame.size.height - 56
+                frame.size.height = 56
+                container.setFrame_(frame)
+            for index, button in enumerate(buttons):
+                y = (bar.bounds().size.height - button.frame().size.height) / 2
+                button.setFrameOrigin_(AppKit.NSMakePoint(20 + 20 * index, y))
+        self._emit_chrome(native.isZoomed(), full)
 
     def apply_theme(self, theme: str) -> None:
         if self.state.get("theme") != theme:
@@ -378,6 +454,7 @@ class DesktopWindow:
         self.window = webview.create_window(
             self.title, self.url + self.start_path, js_api=Api(self), min_size=MIN_SIZE, hidden=not show,
             background_color=BACKGROUND[theme], text_select=True, maximized=self._maximized and show,
+            easy_drag=False, shadow=True,
             localization=LOCALIZATION, **geometry)
         events = self.window.events
         events.closing += self._on_closing
@@ -387,6 +464,8 @@ class DesktopWindow:
         events.maximized += self._on_maximized
         events.minimized += lambda: setattr(self, "_minimized", True)
         events.restored += self._on_restored
+        if sys.platform == "darwin":
+            events.resized += self._sync_chrome
 
         options = {}
         if sys.platform == "darwin":
@@ -402,8 +481,12 @@ class DesktopWindow:
         storage.mkdir(parents=True, exist_ok=True)
         if self.self_test:
             threading.Thread(target=self._self_test, daemon=True).start()
-        webview.start(private_mode=False, storage_path=str(storage), localization=LOCALIZATION, **options)
-        self.window = None
+        try:
+            webview.start(private_mode=False, storage_path=str(storage), localization=LOCALIZATION, **options)
+        finally:
+            if sys.platform == "darwin" and getattr(self, "_frame", None):
+                self._frame.close()
+            self.window = None
 
     # ---- 事件 ----
     def _on_closing(self):
@@ -448,10 +531,17 @@ class DesktopWindow:
 
     def _on_before_show(self):
         """主线程，窗口已创建、尚未显示。macOS 按自动保存名恢复上次的位置与大小。"""
+        if os.name == "nt":
+            from desktop_frame import install_windows_frame
+            self._frame = install_windows_frame(self.window.native)
+            return
         if sys.platform != "darwin":
             return
+        from desktop_frame import MacFrame
+        native = self.window.native
+        self._frame = MacFrame(native)
         try:
-            native = self.window.native
+            self._layout_mac_chrome()
             native.setFrameUsingName_(MAC_AUTOSAVE_NAME)
             native.setFrameAutosaveName_(MAC_AUTOSAVE_NAME)  # 之后移动、缩放都由系统自动保存
         except Exception as error:  # noqa: BLE001
@@ -491,6 +581,8 @@ class DesktopWindow:
             logger.debug("检查窗口位置失败：%s", error)
 
     def _on_loaded(self):
+        self._chrome = None
+        self._sync_chrome()
         if sys.platform == "darwin" and not getattr(self, "_gestures", False):
             try:
                 from PyObjCTools import AppHelper
@@ -504,12 +596,14 @@ class DesktopWindow:
 
     def _on_maximized(self):
         self._maximized, self._minimized = True, False
+        self._sync_chrome()
 
     def _on_restored(self):
         if self._minimized:
             self._minimized = False  # 从最小化还原，保持原来的最大化状态
         else:
             self._maximized = False
+        self._sync_chrome()
 
     def _remember_geometry(self):
         window = self.window
@@ -518,7 +612,8 @@ class DesktopWindow:
         with self._lock:
             try:
                 self.state["maximized"] = self._maximized
-                if not self._maximized and window.width >= MIN_SIZE[0] and window.height >= MIN_SIZE[1]:
+                if (not self._maximized and not self._minimized
+                        and window.width >= MIN_SIZE[0] and window.height >= MIN_SIZE[1]):
                     self.state.update(x=window.x, y=window.y, width=window.width, height=window.height)
             except Exception:  # noqa: BLE001 — 窗口已销毁
                 return
@@ -615,7 +710,8 @@ class DesktopWindow:
             try:
                 bridge = self.window.evaluate_js(
                     "typeof window.pywebview === 'object' && window.pywebview.api"
-                    " && typeof window.pywebview.api.set_theme === 'function'")
+                    " && typeof window.pywebview.api.set_theme === 'function'"
+                    " && typeof window.pywebview.api.window_action === 'function'")
             except Exception:  # noqa: BLE001
                 bridge = None
             if bridge:

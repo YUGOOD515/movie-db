@@ -1,5 +1,5 @@
 {% from "_ui.html" import icon as ui_icon, empty_state %}
-{% from "_tv_recommendations.html" import discover_header, tv_chart_controls, tv_ranked_card, tv_poster_card, tv_preview_modal %}
+{% from "_tv_recommendations.html" import discover_header, tv_chart_controls, tv_ranked_card, tv_poster_card, tv_preview_modal with context %}
 {% extends "layout.html" %}
 
 {% block title %} - 发现 · {{ page.title }}{% endblock %}
@@ -14,7 +14,7 @@
             {{ tv_chart_controls(page) }}
             {% if not page.read_only or not page.discover %}
                 {% for name, label, options in [('genre', '类型', page.genres), ('country', '地区', page.countries)] %}
-                    <select class="form-select form-select-sm rounded-pill border-0 bg-body-tertiary w-auto" aria-label="{{ label }}" data-filter="{{ name }}">
+                    <select class="form-select w-auto" id="discover-{{ name }}" aria-label="{{ label }}" data-filter="{{ name }}" data-ui-select="filter">
                         <option value="">全部{{ label }}</option>
                         {% for option in options %}
                             <option value="{{ option.key }}"{% if page.chart[name]|string == option.key %} selected{% endif %}>{{ option.label }}</option>

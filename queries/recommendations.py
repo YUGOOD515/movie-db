@@ -108,6 +108,7 @@ def get_library_media_index(db: Connection) -> dict:
                title.start_year,
                title.end_year,
                title.runtime_minutes,
+               title.genres,
                title.average_rating,
                title.douban_rating,
                title.overview,

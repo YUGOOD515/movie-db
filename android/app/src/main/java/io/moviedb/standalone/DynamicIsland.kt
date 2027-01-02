@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -63,6 +64,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -984,12 +986,19 @@ internal fun DynamicIslandOverlay(
             val top = safe.calculateTopPadding() + MovieLayout.circleTop
             val bottom = safe.calculateBottomPadding() + MovieLayout.circleTop
             val inset = maxOf(top, bottom)
-            BoxWithConstraints(
-                Modifier
-                    .padding(start = edge, end = edge, top = if (large) inset else top, bottom = if (large) inset else bottom)
-            ) {
-                val panelWidth = if (large) maxWidth else minOf(388.dp, maxWidth)
-                val columns = if (large && panelWidth >= 620.dp && LocalDensity.current.fontScale <= 1.4f) 2 else 1
+            // 最大与正常展开是同一块面板：宽、高、顶边都由一个进度算出，缩小和放大走同一条路。
+            // 内容始终挂着，滚动位置、展开的卡片和输入中的文字都不变；中途再点从当前大小折返。
+            val growth = animateFloatAsState(if (large) 1f else 0f,
+                if (mounted) spring(1f, 340f) else snap(), label = "island-size")
+            BoxWithConstraints(Modifier.padding(start = edge, end = edge)) {
+                val fullWidth = maxWidth
+                val fullHeight = maxHeight - inset * 2
+                val normalWidth = minOf(388.dp, fullWidth)
+                val room = maxHeight - top - bottom
+                val normalHeight = minOf((room * .82f).coerceIn(240.dp, 680.dp), room)
+                // 宽度过半才换列数，卡片由 animateItem 平移到新位置
+                val halfway by remember { derivedStateOf { growth.value > .5f } }
+                val columns = if (halfway && fullWidth >= 620.dp && LocalDensity.current.fontScale <= 1.4f) 2 else 1
                 FrostedSurface(
                     light = light,
                     backdrop = backdrop,
@@ -997,15 +1006,20 @@ internal fun DynamicIslandOverlay(
                     elevation = 16.dp,
                     surfaceAlpha = if (backdrop == null) .96f else if (light) .72f else .78f,
                     modifier = Modifier
-                        .animateContentSize(if (mounted) tween(280) else snap())
-                        .width(panelWidth)
-                        .then(if (large) Modifier.fillMaxHeight() else Modifier.heightIn(max = (maxHeight * .82f).coerceIn(240.dp, 680.dp)))
+                        .layout { measurable, _ ->
+                            val e = growth.value.coerceIn(0f, 1f)
+                            val y = (top + (inset - top) * e).roundToPx()
+                            val panel = measurable.measure(Constraints.fixed(
+                                (normalWidth + (fullWidth - normalWidth) * e).roundToPx().coerceAtLeast(0),
+                                (normalHeight + (fullHeight - normalHeight) * e).roundToPx().coerceAtLeast(0)))
+                            layout(panel.width, y + panel.height) { panel.place(0, y) }
+                        }
                         .graphicsLayer {
                             transformOrigin = TransformOrigin(0f, 0f)
                             val p = progress.value.coerceIn(0f, 1f)
                             shape = IslandOutline(p, pillSize, pillInset.toPx())
                             clip = p < 1f
-                            translationY = if (large) (top - inset).toPx() * (1f - p) else 0f
+                            translationY = (top - inset).toPx() * growth.value.coerceIn(0f, 1f) * (1f - p)
                             scaleX = progress.value.coerceAtLeast(1f)
                             scaleY = scaleX
                             alpha = (p / .31f).coerceIn(0f, 1f)
@@ -1137,13 +1151,15 @@ internal fun DynamicIslandOverlay(
                             }
                             if (activeVisible.isNotEmpty()) {
                                 items(activeVisible, key = { "task:${it.text("id")}" }) { task ->
-                                    TaskIslandCard(
-                                        task = task,
-                                        controller = controller,
-                                        light = light,
-                                        nowSec = nowSec,
-                                        open = navigate
-                                    )
+                                    Box(Modifier.animateItem()) {
+                                        TaskIslandCard(
+                                            task = task,
+                                            controller = controller,
+                                            light = light,
+                                            nowSec = nowSec,
+                                            open = navigate
+                                        )
+                                    }
                                 }
                                 val queuedCount = activeVisible.count {
                                     it.text("kind") == "import" &&
@@ -1166,7 +1182,9 @@ internal fun DynamicIslandOverlay(
 
                             if (aiIssues.isNotEmpty()) {
                                 items(aiIssues, key = { "ai:${it.text("id")}" }) { issue ->
-                                    AiIssueRow(issue = issue, controller = controller, light = light)
+                                    Box(Modifier.animateItem()) {
+                                        AiIssueRow(issue = issue, controller = controller, light = light)
+                                    }
                                 }
                             } else if (controller.aiLoading && aiOverview == null) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {

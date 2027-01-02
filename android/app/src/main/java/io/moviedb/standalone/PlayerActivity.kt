@@ -24,7 +24,11 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -43,6 +47,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -121,6 +126,7 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var dragging by mutableStateOf(false)
     private var dragPositionMs by mutableLongStateOf(0L)
     private var currentSpeed by mutableDoubleStateOf(1.0)
+    private var holdSpeed by mutableStateOf<Double?>(null)
     private var hintText by mutableStateOf("正在加载…")
     private var hintLoading by mutableStateOf(true)
     private var activeSheet by mutableStateOf<PlayerSheet?>(null)
@@ -182,7 +188,7 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
                     activeSheet = null
                     controls(true)
                 } else controls(!controlsShown)
-            }, ::togglePause) {
+            }, ::togglePause, ::holdFast) {
             volume = it.toDouble()
             player?.setPropertyDouble("volume", volume)
         }
@@ -255,6 +261,24 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
         timer.postDelayed(clearHint, 1100)
     }
 
+    // 长按倍速：按住期间临时改 mpv 的速度，不写入 speed；松手、暂停、离开前台都回到原来的速度。
+    private fun holdFast(start: Boolean): Boolean {
+        if (!start) {
+            if (holdSpeed == null) return false
+            holdSpeed = null
+            player?.setPropertyDouble("speed", speed)
+            return true
+        }
+        if (!loaded || paused || inPip || activeSheet != null || holdSpeed != null) return false
+        val fast = if (speed < 2.0) 2.0 else 3.0
+        holdSpeed = fast
+        controls(false)
+        timer.removeCallbacks(clearHint)
+        hintText = ""
+        player?.setPropertyDouble("speed", fast)
+        return true
+    }
+
     private fun togglePause() {
         val mpv = player ?: return
         if (mpv.getPropertyBoolean("eof-reached") == true) {
@@ -267,6 +291,7 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
     }
 
     private fun applyPaused(value: Boolean) {
+        if (value) holdFast(false)
         paused = value
         isPaused = value
         player?.setPropertyBoolean("pause", value)
@@ -436,6 +461,7 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun onPictureInPictureModeChanged(small: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(small, config)
         inPip = small
+        if (small) holdFast(false)
         timer.removeCallbacks(checkPicture)
         fitPicture()
         if (small) {
@@ -519,7 +545,7 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
                         val codec = mpv.getPropertyString("audio-codec-name")
                         val drops = mpv.getPropertyInt("frame-drop-count")
                         val decoderDrops = mpv.getPropertyInt("decoder-frame-drop-count")
-                        Log.i("MovieDB", "mpv $size px, audio=$codec, position=$position ms, drops=$drops, decoder=$decoderDrops, speed=$speed, tracks=$tracks")
+                        Log.i("MovieDB", "mpv $size px, audio=$codec, position=$position ms, drops=$drops, decoder=$decoderDrops, speed=${holdSpeed ?: speed}, tracks=$tracks")
                     }
                 }
             }
@@ -532,6 +558,11 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
             Backend.update(media, position)
             lastSave = position
         }
+    }
+
+    override fun onPause() {
+        holdFast(false)
+        super.onPause()
     }
 
     override fun onStop() {
@@ -557,6 +588,7 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        holdFast(false)
         timer.removeCallbacks(refreshPausedSurface)
         timer.removeCallbacks(tick)
         save()
@@ -816,6 +848,38 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
                                 openTrackSheet("sub")
                             }
                         }
+                    }
+                }
+            }
+
+            // 长按倍速：顶部居中，不挡人脸和字幕；三个箭头依次亮起
+            AnimatedVisibility(
+                visible = holdSpeed != null,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .padding(top = 20.dp),
+                enter = fadeIn(tween(if (animate) 120 else 0)) + slideInVertically(tween(if (animate) 180 else 0)) { -it / 2 },
+                exit = fadeOut(tween(if (animate) 140 else 0)) + slideOutVertically(tween(if (animate) 140 else 0)) { -it / 2 }
+            ) {
+                // 退场时 holdSpeed 已清空，保留最后一次的数字
+                val shown = remember { holdSpeed ?: 2.0 }
+                val phase by rememberInfiniteTransition(label = "hold").animateFloat(
+                    0f, 3f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "hold-phase")
+                Row(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xff212529).copy(.88f))
+                        .border(Dp.Hairline, Color.White.copy(.16f), CircleShape)
+                        .padding(start = 18.dp, end = 12.dp, top = 9.dp, bottom = 9.dp)
+                        .semantics { contentDescription = "正在以 ${shown.toInt()} 倍速播放，松手恢复" },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("${shown.toInt()}×", color = Color.White, fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelLarge.tabular)
+                    Spacer(Modifier.width(6.dp))
+                    repeat(3) { index ->
+                        val lit = if (animate) 1f - ((phase - index + 3f) % 3f) / 3f else 1f
+                        Glyph("next", Color.White, Modifier.size(14.dp).alpha(.25f + .75f * lit))
                     }
                 }
             }

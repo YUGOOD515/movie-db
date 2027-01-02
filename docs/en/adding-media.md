@@ -16,7 +16,7 @@ Add sources and choose scan folders under **Settings → Sources & drives** (设
 
 ## Drives and credentials
 
-Under **Settings → Sources & drives → Drive connections** (网盘连接), choose **Add drive** (添加网盘) or **Import from AList** (从 AList 导入). Open a connection to view its status, run checks or edit it. Saved credentials show only whether they are configured. MovieDB lists folders and reads files for playback. It never uploads, renames or deletes files on your drive. Keep the mount name equal to the first segment of existing media paths.
+Under **Settings → Sources & drives**, choose **Add drive** (添加网盘), or open the **⋯** menu and choose **Import from AList** (从 AList 导入网盘). Use **Connection settings** (连接设置) on a drive card to run checks or edit it. Saved credentials show only whether they are configured. MovieDB lists folders and reads files for playback. It never uploads, renames or deletes files on your drive. Keep the mount name equal to the first segment of existing media paths.
 
 - **Local folder** — enter an absolute path. Hidden files are skipped, and symlinks cannot escape the mount root.
 - **QR login** (Quark, UC, Aliyun Drive, Baidu Netdisk, 115) — enter a mount name, click *Get QR code*, scan it with the drive's mobile app and confirm; the mount is saved once you are signed in, with no parameters to copy.
@@ -36,11 +36,11 @@ Aliyun, Baidu, 123, OneDrive and Google Drive renew through `api.oplist.org` by 
 
 ## Smart discovery
 
-Choose folders during setup or add them later in **Settings → Sources & drives → Scan folders & import** (扫描目录与导入). Automatic import is checked by default for new folders. Existing folders keep their current settings. Changing the switch for a folder starts a new scan. Clear matches are imported as the scan runs. Files shared by overlapping roots and ambiguous matches still need review.
+Choose folders during setup or add them later with **Add folder** (添加目录) under the drive in **Settings → Sources & drives**. Automatic import is checked by default for new folders. Existing folders keep their current settings. Changing the switch for a folder starts a new scan. Clear matches are imported as the scan runs. Files shared by overlapping roots and ambiguous matches still need review.
 
 ![Discovered files ready to link](../images/discovery.webp)
 
-Choose **Scan now** (立即扫描) under **Scan folders & import** to rescan all configured folders. In **Manual linking**, select a source or folder on the left to filter the files on the right. Changing the scope does not rescan files. Bulk confirmation applies only to the current scope. Use the filters at the top to switch between four states:
+Choose **Update drives** (更新网盘) in **Sources & drives** to rescan all configured folders. In **Manual linking**, select a source or folder on the left to filter the files on the right. Changing the scope does not rescan files. Bulk confirmation applies only to the current scope. Use the filters at the top to switch between four states:
 
 - **Ready** (可确认) — confidence ≥ 0.8, and for series every file maps to exactly one TMDB episode. Several sources of the same title within a scan folder are merged into one expandable row. Rows are selected by default; the bottom bar shows how many items and videos are selected, and **Link N items** imports them in one go. Confirm links here for folders with automatic import turned off.
 - **Review** (待核对) — an inline tag explains why (for example “6/12 episodes matched”, “duplicate of a ready item”, “same-name titles exist”, “low confidence”). **Review** opens the [link editor](#link-editor) prefilled with the match.

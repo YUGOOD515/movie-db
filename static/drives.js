@@ -441,7 +441,9 @@
         page.querySelectorAll("[data-drive-details-open]").forEach(node => node.setAttribute("aria-expanded", "false"));
         document.dispatchEvent(new CustomEvent("drives:details-closed"));
     });
-    page?.querySelector("[data-drive-add]")?.addEventListener("click", () => openFromSidebar(() => { moveFormToModal(); resetEditor(); modal?.show(); }));
+    page?.addEventListener("click", event => {
+        if (event.target.closest("[data-drive-add]")) openFromSidebar(() => { moveFormToModal(); resetEditor(); modal?.show(); });
+    });
     cancelButton?.addEventListener("click", event => {
         if (!inlineMode) return;
         event.preventDefault();

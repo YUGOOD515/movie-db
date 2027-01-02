@@ -2,21 +2,24 @@
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content squircle-card">
             <div class="modal-header border-0 pb-2">
-                <h2 class="modal-title fs-5" id="root-browser-heading">扫描目录</h2>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+                <span class="root-browser-logo" data-root-logo aria-hidden="true"></span>
+                <div class="min-w-0">
+                    <h2 class="modal-title fs-5 text-truncate" id="root-browser-heading" data-root-heading>选择影视目录</h2>
+                    <p class="small text-body-secondary mb-0">选择影视目录，扫描时会包含所有子目录</p>
+                </div>
+                <button type="button" class="btn-close align-self-start" data-bs-dismiss="modal" aria-label="关闭"></button>
             </div>
-            <nav class="root-crumbs-bar" aria-label="当前位置"><ol class="root-crumbs d-flex flex-wrap align-items-center gap-1 list-unstyled mb-0 small" data-root-crumbs></ol></nav>
-            <div class="modal-body pt-2">
-                <ul class="root-folders list-unstyled mb-0" data-root-folders></ul>
+            <div class="modal-body pt-1 px-2">
+                <ul class="folder-tree list-unstyled mb-0" data-root-folders></ul>
             </div>
-            <label class="d-flex align-items-start gap-2 px-3 pb-3">
-                <input type="checkbox" class="form-check-input flex-shrink-0" data-root-automatic checked>
-                <span>自动导入识别明确的作品<small class="d-block text-body-secondary">其余作品可在「设置 → 片源与网盘」中核对处理。</small></span>
+            <label class="root-browser-auto form-switch">
+                <span>自动导入<small class="d-block text-body-secondary">识别明确的作品直接入库，其余留给你确认</small></span>
+                <input type="checkbox" class="form-check-input m-0" role="switch" data-root-automatic checked>
             </label>
             <div class="modal-footer root-browser-footer">
-                <span class="root-browser-target small text-body-secondary text-truncate" data-root-target></span>
+                <span class="root-browser-target small text-body-secondary text-truncate" data-root-target aria-live="polite"></span>
                 <button type="button" class="btn btn-sm chip-btn" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-sm media-primary-action px-3" data-root-choose>添加此目录</button>
+                <button type="button" class="btn btn-sm media-primary-action px-3" data-root-choose disabled>添加目录</button>
             </div>
         </div>
     </div>

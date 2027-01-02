@@ -81,13 +81,42 @@
         requestAnimationFrame(update);
     }
 
-    function renderShow(data) {
+    // 片名位置优先显示 logo。补全资料期间先空着这一格，logo 到了直接淡入；
+    // 超过 1.4 秒还没有、或没有这张图时显示文字片名，不让两者来回闪。读屏始终读文字片名。
+    let titleTimer = 0;
+    let titleShown = false; // 文字片名已经露面：等 logo 真正载入后再换，中间不留空
+    function paintTitle(text, url, pending) {
+        const logo = modalEl.querySelector("[data-preview-logo]");
+        clearTimeout(titleTimer);
+        const reveal = () => { titleShown = true; titleEl.classList.remove("visually-hidden"); logo.classList.add("d-none"); logo.classList.remove("is-in"); };
+        titleEl.textContent = text;
+        if (url && logo.dataset.for === url && !logo.classList.contains("d-none")) return;
+        if (pending || url && !titleShown) titleEl.classList.add("visually-hidden");
+        if (pending) titleShown = false;
+        logo.classList.add("d-none");
+        logo.classList.remove("is-in");
+        logo.dataset.for = url || "";
+        logo.alt = "";
+        if (!url && !pending) { logo.removeAttribute("src"); reveal(); return; }
+        titleTimer = setTimeout(reveal, 1400);
+        if (!url) return;
+        logo.onload = () => {
+            if (logo.dataset.for !== url) return;
+            clearTimeout(titleTimer);
+            titleShown = false;
+            titleEl.classList.add("visually-hidden");
+            logo.classList.remove("d-none");
+            requestAnimationFrame(() => requestAnimationFrame(() => logo.classList.add("is-in")));
+        };
+        logo.onerror = () => { if (logo.dataset.for === url) { clearTimeout(titleTimer); reveal(); } };
+        logo.src = url;
+    }
+
+    function renderShow(data, { pending = false } = {}) {
         if (!data) return;
         setMode("show");
         const hero = modalEl.querySelector("[data-preview-hero]");
         const backdrop = modalEl.querySelector("[data-preview-backdrop]");
-        const logo = modalEl.querySelector("[data-preview-logo]");
-        const title = modalEl.querySelector("[data-preview-title]");
         const original = modalEl.querySelector("[data-preview-original]");
         const meta = modalEl.querySelector("[data-preview-meta]");
         const ratings = modalEl.querySelector("[data-preview-ratings]");
@@ -110,21 +139,7 @@
 
         const isMovie = data.media_type === "movie";
         const showTitle = data.title || (isMovie ? "未命名电影" : "未命名剧集");
-        title.textContent = showTitle;
-        if (data.logo_url) {
-            logo.src = data.logo_url;
-            logo.alt = showTitle;
-            logo.classList.remove("d-none");
-            title.classList.add("visually-hidden");
-            logo.onerror = () => {
-                logo.classList.add("d-none");
-                title.classList.remove("visually-hidden");
-            };
-        } else {
-            logo.removeAttribute("src");
-            logo.classList.add("d-none");
-            title.classList.remove("visually-hidden");
-        }
+        paintTitle(showTitle, data.logo_url, pending);
 
         if (data.original_title && data.original_title !== data.title) {
             original.textContent = data.original_title;
@@ -174,7 +189,8 @@
             honors.classList.add("d-none");
         }
 
-        overview.textContent = data.overview || (isMovie ? "暂无影片简介。" : "暂无剧情简介。");
+        overview.textContent = data.overview || (pending ? "" : isMovie ? "暂无影片简介。" : "暂无剧情简介。");
+        overview.classList.toggle("is-pending", pending && !data.overview);
         bindOverview(overview, overviewToggle);
 
         const extLinks = Array.isArray(data.external_links) ? data.external_links : [];
@@ -316,41 +332,39 @@
         const seq = ++activeSeq;
         if (!keepPerson) personHistory = null;
         lastTrigger = trigger || lastTrigger;
-        setLoading(true);
-        renderShow(payload);
         const needsEnrich = Boolean(payload.enrich_url && (
             !payload.overview || !payload.imdb_id || !payload.logo_url
             || (payload.media_type === "movie" ? !payload.runtime_label : !payload.seasons_count)
         ));
-        setLoading(needsEnrich);
+        titleShown = false;
+        // 海报、片名和年份已经有了，先显示；只有简介和 logo 等补全
+        setLoading(false);
+        renderShow(payload, { pending: needsEnrich });
         showModal(trigger);
         if (needsEnrich) {
             try {
                 const res = await fetch(payload.enrich_url, { headers: { Accept: "application/json" } });
-                if (!res.ok) {
-                    setLoading(false);
-                    return;
-                }
+                if (!res.ok) throw new Error();
                 const body = await res.json();
                 if (seq !== activeSeq) return;
-                if (!body?.preview) {
-                    setLoading(false);
-                    return;
-                }
+                if (!body?.preview) throw new Error();
                 renderShow({
                     ...payload,
                     ...body.preview,
+                    logo_url: body.preview.logo_url || payload.logo_url,
+                    backdrop_url: body.preview.backdrop_url || payload.backdrop_url,
+                    overview: body.preview.overview || payload.overview,
+                    genres: body.preview.genres?.length ? body.preview.genres : payload.genres,
                     category: payload.category || body.preview.category || "",
                     note: payload.note || body.preview.note || "",
                 });
-                setLoading(false);
             } catch {
-                setLoading(false);
+                if (seq === activeSeq) renderShow(payload);
             }
-        } else {
-            setLoading(false);
         }
     }
+
+    window.openShowPreview = openShow;
 
     async function openPerson(payload, trigger) {
         if (!payload) return;

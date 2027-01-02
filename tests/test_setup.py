@@ -149,6 +149,24 @@ def test_setup_scan_roots(setup_env):
     assert local_store.root_modes(setup_env["db"]) == {paths[0]: True, paths[1]: False}
 
 
+def test_batch_roots_and_persistent_ignored(setup_env):
+    from models import local_store
+    from services.media_discovery import scan_status
+    db = setup_env["db"]
+    local_store.add_root(db, "/A/电影/经典")
+    local_store.add_root(db, "/A/电影备份")
+    def add(paths):
+        return setup_env["client"].post("/manager/discovery/roots", headers=SAME_ORIGIN,
+                                        json={"paths": paths, "auto_import": True})
+    for bad in [[], ["/A/电影", "/B/../越界"], ["/"]]:
+        assert add(bad).status_code == 400
+    assert "/A/电影/经典" in local_store.list_roots(db)
+    assert add(["/A/电影/经典", "/A/电影", "/B/电影"]).status_code == 200
+    assert local_store.root_modes(db) == {"/A/电影": True, "/B/电影": True, "/A/电影备份": False}
+    local_store.set_ignored(db, "/A/电影/预告", "预告", True)
+    assert scan_status(db, prune=False)["ignored"] == [{"path": "/A/电影/预告", "name": "预告", "count": 0}]
+
+
 def test_root_mode_upgrade_and_explicit_switch(setup_env, monkeypatch):
     from models import local_store
     old_db = setup_env["tmp"] / "legacy.db"

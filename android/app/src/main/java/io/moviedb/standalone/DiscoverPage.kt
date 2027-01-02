@@ -15,7 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private val DISCOVER_TABS = listOf("charts" to "剧集热度", "awards" to "权威获奖")
+private val DISCOVER_TABS = listOf("charts" to "剧集热度", "awards" to "权威获奖", "picks" to "为你推荐")
 
 @Composable
 internal fun DiscoverPage(
@@ -26,7 +26,8 @@ internal fun DiscoverPage(
     toast: (String) -> Unit
 ) {
     val initialTab = remember(path) {
-        if (path.startsWith("/tv/awards") || Uri.parse(path).getQueryParameter("tab")?.trim().equals("awards", true))
+        if (Uri.parse(path).getQueryParameter("tab") == "picks") "picks"
+        else if (path.startsWith("/tv/awards") || Uri.parse(path).getQueryParameter("tab")?.trim().equals("awards", true))
             "awards" else "charts"
     }
     var activeTab by rememberSaveable(path) { mutableStateOf(initialTab) }
@@ -38,7 +39,7 @@ internal fun DiscoverPage(
     // 回到发现页后刷新库内状态。页内切换复用已加载的数据，慢请求不会覆盖另一个标签。
     val loaded = remember(path, revision, LocalPageActive.current) { mutableSetOf<String>() }
     ActivePageEffect(tab, revision, retry) {
-        if (tab in loaded) return@ActivePageEffect
+        if (tab == "picks" || tab in loaded) return@ActivePageEffect
         failed = false
         val route = if (tab == initialTab) path else "/tv/$tab"
         try {
@@ -62,7 +63,7 @@ internal fun DiscoverPage(
                 .fillMaxWidth()
                 .padding(vertical = MovieLayout.headerInset)
         ) {
-            val inlineTabs = maxWidth >= 420.dp && LocalDensity.current.fontScale <= 1.25f
+            val inlineTabs = maxWidth >= 520.dp && LocalDensity.current.fontScale <= 1.25f
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     Modifier
@@ -97,6 +98,7 @@ internal fun DiscoverPage(
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
+                tab == "picks" -> PicksPage(open, toast)
                 failed -> Button({ retry++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
                 data == null -> if (LocalPageActive.current) key(tab) {
                     DelayedSkeleton { DiscoverSkeleton(tab == "awards") }

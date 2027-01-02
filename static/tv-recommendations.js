@@ -98,6 +98,7 @@
             const params = new URLSearchParams(location.search);
             for (const select of board.querySelectorAll("[data-filter]")) {
                 select.value = params.get(select.dataset.filter) || "";
+                window.syncSelect?.(select);
             }
             status.textContent = "";
         });

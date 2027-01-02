@@ -1094,20 +1094,21 @@
 
     async function updateRoot(path, action, automatic = false) {
         try {
-            const data = await json(root.dataset.rootsUrl, { path, action, auto_import: automatic });
+            const selection = Array.isArray(path) ? { paths: path } : { path };
+            const data = await json(root.dataset.rootsUrl, { ...selection, action, auto_import: automatic });
             roots = data.roots.map(path => ({path, auto:false, auto_import:data.auto_import_roots.includes(path)}));
             if (action === "remove" && sourcePath === path) selectSource("/");
             renderRoots();
         } catch (error) { feedback(error.message, "danger"); return false; }
-        if (action === "add") selectSource(path);
+        if (action === "add") selectSource(Array.isArray(path) ? path.at(-1) : path);
         if (!roots.length) { await discover(); return; }
         const data = await discover(true);
         if (data?.rescan) feedback("目录已更新，当前扫描结束后会自动重新扫描。", "info");
     }
 
     const browse = window.createRootBrowser(
-        path => roots.some(item => !item.auto && item.path === path),
-        (path, automatic) => updateRoot(path, "add", automatic)
+        () => roots.filter(item => !item.auto).map(item => item.path),
+        (paths, automatic) => updateRoot(paths, "add", automatic)
     );
 
     // 添加扫描目录：从当前来源的挂载开始浏览；看“全部来源”且只有一个网盘时直接进入那个网盘，省一次点击

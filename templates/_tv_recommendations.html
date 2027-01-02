@@ -13,6 +13,7 @@
             <div class="segmented-control text-nowrap flex-shrink-0" role="tablist" aria-label="发现栏目">
                 <a class="btn btn-sm{% if active_tab == 'charts' %} active{% endif %}" href="{{ url_for('tv_charts_page') }}"{% if active_tab == 'charts' %} aria-current="page"{% endif %}>剧集热度</a>
                 <a class="btn btn-sm{% if active_tab == 'awards' %} active{% endif %}" href="{{ url_for('tv_awards_page') }}"{% if active_tab == 'awards' %} aria-current="page"{% endif %}>权威获奖</a>
+                {% if not read_only %}<a class="btn btn-sm{% if active_tab == 'picks' %} active{% endif %}" href="{{ url_for('discover_page', tab='picks') }}"{% if active_tab == 'picks' %} aria-current="page"{% endif %}>为你推荐</a>{% endif %}
             </div>
         </div>
         {% if caller %}<div class="d-flex flex-wrap align-items-center gap-2 ms-md-auto">{{ caller() }}</div>{% endif %}

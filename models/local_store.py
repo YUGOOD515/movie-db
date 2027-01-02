@@ -214,6 +214,22 @@ def add_roots(library_database, paths: list[str], *, auto_import_roots=()):
                                [(path, time.time(), path in enabled) for path in paths])])
 
 
+def merge_roots(library_database, paths, automatic):
+    """在同一事务中合并子目录，已有父目录的自动导入设置保持不变。"""
+    with _lock, closing(_connect(library_database)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = {row["path"] for row in db.execute("SELECT path FROM scan_root")}
+        for path in sorted(set(paths), key=len):
+            if any(path == root or path.startswith(root + "/") for root in existing):
+                continue
+            children = {child for child in existing if child.startswith(path + "/")}
+            db.executemany("DELETE FROM scan_root WHERE path = ?", [(child,) for child in children])
+            db.execute("INSERT INTO scan_root (path, added_at, auto_import) VALUES (?, ?, ?)",
+                       (path, time.time(), automatic))
+            existing.difference_update(children)
+            existing.add(path)
+
+
 def set_root_mode(library_database, path, enabled):
     with closing(_connect(library_database)) as db, db:
         if not db.execute("UPDATE scan_root SET auto_import = ? WHERE path = ?", (enabled, path)).rowcount:

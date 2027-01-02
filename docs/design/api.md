@@ -53,7 +53,8 @@ Android 独立进程额外提供 `GET /android/portrait/<title_id>`，只接受�
 | GET | `/` | HTML | 首页：精选轮播、全屏沉浸式海报墙入口与个人片库 |
 | GET | `/api/showcase` | JSON | 全屏沉浸式海报墙片单：全库所有带横版背景图的电影与剧集及其 Logo、五星级与多平台评分（只读快照可用） |
 | GET | `/static/images/…` · `/static/thumbnails/images/…` | 图片字节 | 从数据目录读取。缩略图因权限不可读时尝试对应原图，原图不可读时返回 404。 |
-| GET | `/discover` | HTML | 发现页（合并入口）：`tab=charts\|awards`，默认展示剧集热度并在页头切换权威获奖 |
+| GET | `/discover` | HTML | 发现页（合并入口）：`tab=charts\|awards`，默认展示剧集热度，可切换权威获奖。本机另有 `tab=picks`，只读快照隐藏此入口 |
+| GET | `/api/discover/picks` | JSON | 本机开启推荐后读取候选 `items`，包含电影、剧集及预览所需字段。响应禁止缓存，只读快照不提供 |
 | GET | `/tv/charts` | HTML | 发现 · 剧集热度。`period=day\|week\|popular\|rated\|airing`，可组合 `genre`（TMDB 剧集类型 ID）和 `country`（制片地区两位代码）。各榜均用 `page` 分页，默认第 1 页、每页 20 部。日周榜先过滤完整百强再分页，并保留全球排名；后续页的 `next_url` 带 `rev`，同一次浏览保持打开第一页时的榜单和筛选。只读快照的日周榜仍输出完整百强供本地筛选 |
 | GET | `/tv/awards` | HTML | 发现 · 权威获奖剧集殿堂（单奖暗房画报）：`award=emmy\|golden_globe\|bafta\|magnolia\|baeksang`、`edition=2026\|2025\|classic` |
 | GET | `/api/tv/charts` | JSON | 同榜单参数，保留 `source=global`、`period`、`chart`、`all_url`，`next_url` 指向下一页 HTML。无后续页时为空。日周榜的 `chart.total` 是筛选后的全榜总数，不是当前页条数；后续页 `next_url` 带 `rev` 以固定本次浏览的榜单版本。`chart.unavailable` 区分请求失败与确实无结果。只读模式忽略 `refresh=1`，日周榜返回完整百强 |
@@ -82,7 +83,7 @@ Android 独立进程额外提供 `GET /android/portrait/<title_id>`，只接受�
 | 方法 | 路径 | 返回 | 说明 |
 |---|---|---|---|
 | GET/POST | `/manager/discovery` | JSON | 扫描状态 / 开始扫描（`refresh=1` 全量，`action=cancel` 停止）。Android 扫描完成后自动提交匹配明确的文件，`pending_paths` 列出排队或处理中尚未入库的路径 |
-| POST | `/manager/discovery/roots` | JSON | `action` 为 `add`、`remove` 或 `mode`。添加时 `auto_import` 默认为 false，切换模式时必填布尔值。返回 `roots` 和 `auto_import_roots` |
+| POST | `/manager/discovery/roots` | JSON | `action` 为 `add`、`remove` 或 `mode`。批量添加传 `paths` 数组，事务内合并被上级覆盖的已选子目录。单目录仍传 `path`。添加时 `auto_import` 默认为 false，切换模式时必填布尔值。返回 `roots` 和 `auto_import_roots` |
 | GET | `/manager/discovery/browse` | JSON | 浏览网盘目录 |
 | POST | `/manager/discovery/ignore` | JSON | 忽略或恢复某条扫描结果 |
 | POST | `/manager/discovery/recognize` | JSON | 识别单条扫描结果（规则 + AI）。Android 的 `ready` 结果附带 `auto_submitted`，表示是否已自动提交 |
@@ -92,7 +93,7 @@ Android 独立进程额外提供 `GET /android/portrait/<title_id>`，只接受�
 | GET | `/manager/titles/episodes` | JSON | 作品的季集资料（无 IMDb ID 的单集自动补齐 `tmdb-ep-*`） |
 | GET | `/api/ai-import/overview` | JSON | AI 导入助手总览：扫描状态、AI 通道与全部待拍板异常卡片（每项附 3 套可执行方案） |
 | POST | `/api/ai-import/advise` | JSON | 针对单条异常结合用户补充线索重新搜索并生成 3 套方案 |
-| POST | `/api/ai-import/apply` | JSON | 执行所选方案（外站补齐入库、本地兜底入库、开启目录自动导入、重试、忽略或暂缓） |
+| POST | `/api/ai-import/apply` | JSON | 执行所选方案（外站补齐入库、本地兜底入库、开启目录自动导入、重试、忽略或暂缓）。入队后返回 `task_id`，便于原位替换正在提交的任务 |
 | POST | `/api/ai-import/chat` | JSON | 一句话指令入口：解析自然语言触发网盘更新、异常体检或针对当前异常重新给方案 |
 | GET/POST | `/manager/association/jobs` | JSON（POST 返回 202） | 查询 / 提交 / 取消（`cancel`）/ 重试（`retry`）关联任务 |
 | GET | `/manager/association/linked` | JSON | 实际入库文件按作品聚合的映射，保留多个来源和季集，支持 ETag；本机离线的只读快照不提供 |

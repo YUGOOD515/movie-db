@@ -1,0 +1,64 @@
+{# 滑卡推荐。偏好只存在用户浏览器的 localStorage，页面不向服务端提交任何选择（见 static/picks.js）。 #}
+{% from "_ui.html" import icon as ui_icon %}
+{% from "_tv_recommendations.html" import discover_header, tv_preview_modal with context %}
+{% extends "layout.html" %}
+
+{% block title %} - 发现 · 为你推荐{% endblock %}
+
+{% block main %}
+    <section class="container-xl picks" data-picks data-state="idle"
+             data-source-url="{{ url_for('api_discover_picks') }}">
+        <div class="picks-ambient" data-picks-ambient aria-hidden="true"></div>
+        {% call discover_header('picks') %}
+            <div class="dropdown" data-picks-menu hidden>
+                <button class="btn icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="推荐设置">{{ ui_icon('ellipsis', '') }}</button>
+                <ul class="dropdown-menu dropdown-menu-end media-menu">
+                    <li><button class="dropdown-item" type="button" data-picks-restart>重新开始</button></li>
+                    <li><button class="dropdown-item is-danger" type="button" data-picks-off>关闭推荐并清除偏好</button></li>
+                </ul>
+            </div>
+        {% endcall %}
+
+        <div class="picks-intro" data-picks-intro hidden>
+            <div class="picks-intro-copy">
+                <h2>左滑不喜欢，右滑喜欢</h2>
+                <p>开启后，MovieDB 会在本机结合片库、榜单和你的选择推荐作品。</p>
+                <button class="btn media-primary-action" type="button" data-picks-on>开启推荐</button>
+                <p class="picks-private">{{ ui_icon('shield-check', '') }}<span>偏好只保存在这台设备上，可以随时关闭并清除。</span></p>
+            </div>
+            <div class="picks-intro-art" aria-hidden="true">
+                {% for cover in ['03', '07', '12'] %}
+                    <span class="picks-sample" style="--i: {{ loop.revindex0 }}"><img src="{{ url_for('static', filename='welcome/drawable-nodpi/welcome_' ~ cover ~ '.webp') }}" alt=""></span>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="picks-play" data-picks-play hidden>
+            <div class="picks-deck" data-picks-deck></div>
+            <div class="picks-controls" data-picks-controls>
+                <button class="picks-btn" type="button" data-picks-no aria-label="不喜欢" title="不喜欢（←）">{{ ui_icon('x', '') }}</button>
+                <button class="picks-btn is-small" type="button" data-picks-undo aria-label="撤销上一张" title="撤销（⌫）" disabled>{{ ui_icon('undo-2', '') }}</button>
+                <button class="picks-btn" type="button" data-picks-yes aria-label="喜欢" title="喜欢（→）">{{ ui_icon('heart', '') }}</button>
+            </div>
+            <div class="picks-end" data-picks-end hidden>
+                <h2 data-picks-end-title>都看过了</h2>
+                <p data-picks-end-text></p>
+                <button class="btn chip-btn" type="button" data-picks-again>再看一遍不喜欢的</button>
+            </div>
+            <section class="picks-liked" data-picks-liked hidden aria-labelledby="picks-liked-title">
+                <header><h2 id="picks-liked-title">喜欢的</h2><p data-picks-taste></p></header>
+                <div class="picks-shelf" data-picks-shelf></div>
+            </section>
+            <p class="visually-hidden" aria-live="polite" data-picks-live></p>
+        </div>
+    </section>
+{% endblock %}
+
+{% block modals %}
+    {{ tv_preview_modal() }}
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ url_for('static', filename='tv-preview.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='picks.js') }}" defer></script>
+{% endblock %}

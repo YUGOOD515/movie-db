@@ -803,8 +803,11 @@ def api_showcase():
 
 @app.get("/discover")
 def discover_page():
-    if (request.args.get("tab") or "").strip().lower() == "awards":
+    tab = (request.args.get("tab") or "").strip().lower()
+    if tab == "awards":
         return tv_awards_page()
+    if tab == "picks" and not app.config["READ_ONLY"]:
+        return tv_picks_page()
     return tv_charts_page()
 
 
@@ -825,6 +828,20 @@ def tv_charts_view(*, force_refresh=False):
 @app.get("/tv/charts")
 def tv_charts_page():
     return render_template("tv_charts.html", page=tv_charts_view())
+
+
+def tv_picks_page():
+    return render_template("tv_picks.html")
+
+
+@app.get("/api/discover/picks")
+def api_discover_picks():
+    from viewmodels.recommendations import build_picks
+
+    awards, sources = tv_recommendations.pick_sources(app.config["DATABASE"])
+    response = jsonify(items=build_picks(get_library_media_index(get_db()), awards, sources))
+    response.cache_control.no_store = True
+    return response
 
 
 @app.get("/tv/awards")
@@ -1275,12 +1292,24 @@ def _discovery_payload():
 @app.post("/manager/discovery/roots")
 def update_discovery_roots():
     try:
-        payload, path = _discovery_payload()
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            raise ValueError("请求数据必须是 JSON 对象。")
         action = payload.get("action", "add")
+        batch = "paths" in payload
+        if batch:
+            paths = payload["paths"]
+            if action != "add" or not isinstance(paths, list) or not 1 <= len(paths) <= 500:
+                raise ValueError("请选择 1 至 500 个目录。")
+            paths = [discovery_path(value) for value in paths]
+        else:
+            _, path = _discovery_payload()
         automatic = payload.get("auto_import", False)
         if not isinstance(automatic, bool):
             raise ValueError("自动导入选项无效。")
-        if action == "remove":
+        if batch:
+            _local_store.merge_roots(app.config["DATABASE"], paths, automatic)
+        elif action == "remove":
             _local_store.remove_root(app.config["DATABASE"], path)
         elif path == "/":
             raise ValueError("请选择具体的目录。")
@@ -1435,7 +1464,7 @@ def ai_import_apply():
             action=action,
         )
     except ValueError as error:
-        return jsonify(ok=False, error=str(error)), 400
+        return jsonify(ok=False, error=str(error), message=str(error)), 400
     return jsonify(result)
 
 

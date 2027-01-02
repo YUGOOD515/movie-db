@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -445,7 +446,7 @@ private fun ShowPreviewPane(
 ) {
     val service = LocalRecService.current
     var data by remember(initialPreview) { mutableStateOf(initialPreview) }
-    var enriching by remember(initialPreview) { mutableStateOf(false) }
+    var enriching by remember(initialPreview) { mutableStateOf(true) }
     val enrichUrl = remember(initialPreview) {
         initialPreview.text("enrich_url").ifBlank { initialPreview.text("preview_url") }
     }
@@ -461,7 +462,7 @@ private fun ShowPreviewPane(
     }
 
     LaunchedEffect(enrichUrl, service, needsEnrich, showSeq) {
-        if (!needsEnrich || service == null) return@LaunchedEffect
+        if (!needsEnrich || service == null) { enriching = false; return@LaunchedEffect }
         enriching = true
         onLoading(true)
         try {
@@ -492,7 +493,15 @@ private fun ShowPreviewPane(
     val honor = data.rows("honors").firstOrNull()
     val externalLinks = data.rows("external_links")
     val logoUrl = data.text("logo_url")
-    var logoReady by remember(logoUrl) { mutableStateOf(false) }
+    var logoReady by remember(initialPreview, logoUrl) { mutableStateOf(false) }
+    var logoFailed by remember(initialPreview, logoUrl) { mutableStateOf(false) }
+    var expired by remember(initialPreview) { mutableStateOf(false) }
+    LaunchedEffect(initialPreview) {
+        kotlinx.coroutines.delay(1400)
+        expired = true
+    }
+    val logoAlpha by androidx.compose.animation.core.animateFloatAsState(if (logoReady) 1f else 0f, label = "标题")
+
     val metaParts = buildList {
         val year = data.text("year")
         if (year.isNotBlank()) add(year)
@@ -537,25 +546,29 @@ private fun ShowPreviewPane(
                         .align(Alignment.BottomStart)
                         .padding(start = 16.dp, end = 64.dp, bottom = 14.dp)
                 ) {
-                    if (logoUrl.isNotBlank()) {
-                        TvMediaImage(
-                            url = logoUrl,
-                            modifier = Modifier.fillMaxWidth(.72f).height(52.dp),
-                            alignment = Alignment.BottomStart,
-                            logo = true,
-                            lifted = data.optBoolean("logo_lifted"),
-                            onLoaded = { logoReady = it }
-                        )
-                    }
-                    if (logoUrl.isBlank() || !logoReady) {
-                        Text(
-                            title,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Box(Modifier.heightIn(min = 52.dp).semantics(mergeDescendants = true) {
+                        if (logoReady) contentDescription = title
+                    }, contentAlignment = Alignment.BottomStart) {
+                        if (logoUrl.isNotBlank()) {
+                            TvMediaImage(
+                                url = logoUrl,
+                                modifier = Modifier.fillMaxWidth(.72f).height(52.dp).alpha(logoAlpha),
+                                alignment = Alignment.BottomStart,
+                                logo = true,
+                                lifted = data.optBoolean("logo_lifted"),
+                                onLoaded = { logoReady = it; logoFailed = !it }
+                            )
+                        }
+                        if (!logoReady && (expired || logoFailed || (!enriching && logoUrl.isBlank()))) {
+                            Text(
+                                title,
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

@@ -18,7 +18,7 @@ Once the library exists, **Manage → Settings** (管理 → 设置, `/settings`
 | Tab | Contents |
 |---|---|
 | Cloud Service (云服务) | Account & subscription (WeChat/phone sign-in, pairing code, redeem codes, devices and Plus benefits), privacy & diagnostics |
-| Sources & drives (片源与网盘) | Drive connections, scan folders, imports, manual linking and ignored folders |
+| Sources & drives (片源与网盘) | Drive connections, media folders and automatic imports, ignored folders and manual linking |
 | Connection (连接) | Player, ffprobe, cloud read-only snapshot, local port |
 | Data providers (数据提供商) | TMDB, MDBList, IMDb data |
 | AI | Provider, model, endpoint, concurrency and more |

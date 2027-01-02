@@ -2,13 +2,14 @@
 
 import argparse
 import os
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
 with patch.dict(os.environ, {"ALIST_AUTOSTART": "0", "MOVIEDB_AUTOSCAN_DISABLED": "1"}):
     import app as movie_app
 import desktop
+import desktop_frame
 import desktop_window
 
 DESKTOP = {"X-MovieDB-Desktop": "1"}
@@ -53,12 +54,80 @@ def test_show_window_endpoint_without_window(client):
     assert client.post("/desktop/show", headers=DESKTOP).status_code in (404, 503)
 
 
+def test_window_actions_and_state_bridge(monkeypatch):
+    shell = desktop_window.DesktopWindow("http://127.0.0.1:5055")
+    window = shell.window = Mock()
+    api = desktop_window.Api(shell)
+    monkeypatch.setattr(desktop_window.sys, "platform", "win32")
+    shell._maximized = False
+    assert api.window_action("toggle")
+    window.maximize.assert_called_once()
+    shell._maximized = True
+    assert api.window_action("toggle")
+    window.restore.assert_called_once()
+    assert api.window_action("minimize")
+    window.minimize.assert_called_once()
+    assert not api.window_action("quit")
+    assert api.window_action("close")
+    window.destroy.assert_called_once()
+    shell._emit_chrome(True, False)
+    shell._emit_chrome(True, False)
+    window.run_js.assert_called_once()
+    monkeypatch.setattr(desktop_window.sys, "platform", "darwin")
+    shell._emit_chrome(True, True)
+    window.native.contentView().evaluateJavaScript_completionHandler_.assert_called_once()
+    window.run_js.assert_called_once()
+
+
+def test_caption_buttons_leave_the_frame_and_blank_area_alone():
+    hit = desktop_frame.caption_button
+    assert hit(0, 0) == hit(1, -1) == hit(1, 56) == hit(135, 20) == 0
+    assert hit(1, 0) == hit(50, 55) == desktop_frame.HTCLOSE
+    assert hit(50.5, 24) == hit(92, 24) == desktop_frame.HTMAXBUTTON
+    assert hit(93, 24) == hit(134, 24) == desktop_frame.HTMINBUTTON
+
+
+def test_mac_drag_uses_the_original_event_once_and_keeps_system_buttons():
+    kit, foundation, native = Mock(), Mock(), Mock()
+    kit.NSWindowStyleMaskFullSizeContentView = 4
+    kit.NSWindowStyleMaskFullScreen = 8
+    native.styleMask.return_value = 3
+    with patch.dict("sys.modules", {"AppKit": kit, "Foundation": foundation}):
+        frame = desktop_frame.MacFrame(native)
+        native.setStyleMask_.assert_called_once_with(7)
+        monitor = kit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_
+        remember = monitor.call_args.args[1]
+        event = Mock()
+        kit.NSEvent.pressedMouseButtons.return_value = 1
+        event.clickCount.return_value = 1
+        remember(event)
+        frame.drag()
+        native.performWindowDragWithEvent_.assert_not_called()
+        event.window.return_value = native
+        assert remember(event) is event
+        frame.drag()
+        frame.drag()
+        native.performWindowDragWithEvent_.assert_called_once_with(event)
+        event.clickCount.return_value = 2
+        prefs = foundation.NSUserDefaults.standardUserDefaults()
+        for action in ("Minimize", "Maximize", "None"):
+            prefs.stringForKey_.return_value = action
+            remember(event)
+            frame.drag()
+        native.performMiniaturize_.assert_called_once_with(None)
+        native.performZoom_.assert_called_once_with(None)
+        frame.close()
+        kit.NSEvent.removeMonitor_.assert_called_once_with(monitor.return_value)
+
+
 def test_initial_geometry_uses_saved_size_or_default():
     default = {"width": 1440, "height": 900, "x": None, "y": None}
-    assert desktop_window.MIN_SIZE[0] >= 992
     assert desktop_window.initial_geometry({}) == default
-    assert desktop_window.initial_geometry({"width": 500, "height": 400, "x": 1, "y": 2}) == default
-    assert desktop_window.initial_geometry({"width": 960, "height": 600, "x": 1, "y": 2}) == default
+    for width, height in [(479, 400), (480, 399)]:
+        assert desktop_window.initial_geometry({"width": width, "height": height}, "win32") == default
+    for width, height in [(480, 400), (768, 720), (960, 600)]:
+        saved = {"width": width, "height": height, "x": 1, "y": 2}
+        assert desktop_window.initial_geometry(saved, "win32") == saved
     assert desktop_window.initial_geometry({"width": True, "height": 900}) == default
     saved = {"width": 1200.0, "height": 800, "x": -20, "y": 40}
     assert desktop_window.initial_geometry(saved, "win32") == {"width": 1200, "height": 800, "x": -20, "y": 40}

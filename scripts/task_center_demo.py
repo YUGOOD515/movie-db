@@ -26,6 +26,7 @@ SCENARIOS = {
     "mixed": "关联 + 扫描 + 评分",
     "failed": "失败与需处理",
     "waiting": "等待接口恢复",
+    "decide": "待处理三选一",
 }
 FALLBACK_NAMES = ["流浪地球2", "长津湖", "八佰", "赛博朋克：边缘行者", "人生切割术", "杀戮人机", "同乐者", "群星"]
 
@@ -72,6 +73,8 @@ class Demo:
         self.start = time.time() - at
         self.overrides = {}
         self.extra = []
+        self.resolved = set()
+        self.fail_next = False
 
     def job(self, index, offset, duration, files, outcome="complete", series=True):
         name, poster, title_id = self.titles[index % len(self.titles)]
@@ -88,6 +91,7 @@ class Demo:
             "mixed": [self.job(3, 0, 600, 40)],
             "failed": [self.job(0, -30, 5, 1, "failed", series=False), self.job(4, -30, 5, 9, "partial"), self.job(5, 0, 600, 8)],
             "waiting": [self.job(2, 0, 600, 1, "waiting", series=False)],
+            "decide": [],
         }[self.name] + self.extra
         return [self.overrides.get(job["id"], job) for job in jobs_by_id(plans)]
 
@@ -100,6 +104,39 @@ class Demo:
             self.extra.append(job)
             added.append(job)
         return added
+
+    def issues(self):
+        """待处理三选一，字段与 services/ai_import_advisor.py 的卡片一致。"""
+        cards = []
+        for number, index in enumerate((1, 4, 2, 5)):
+            name, poster, title_id = self.titles[index % len(self.titles)]
+            if number in self.resolved:
+                continue
+            action = {"kind": "import_tmdb", "title_id": title_id, "title_name": name, "index": index, "items": [{}] * (1 if number % 2 else 8)}
+            cards.append({
+                "id": f"demo:{number}", "category": "ambiguous", "display_title": name, "name": f"{name}.2160p", "poster": poster,
+                "short_status": ["有两个版本，要保留哪一个？", "缺第 7 集，要先入库吗？", "文件名和片名对不上", "和库里的同名作品重复"][number],
+                "diagnosis": "识别结果不唯一，需要你决定怎么处理。选择后会立即开始，不影响正在进行的任务。",
+                "file_count": len(action["items"]), "sample_files": [f"{name}.S01E0{i}.mkv" for i in range(1, 4)],
+                "options": [
+                    {"id": "import", "label": f"按《{name}》导入", "recommended": True, "action": action},
+                    {"id": "ignore", "label": "不是影视内容，忽略", "action": {"kind": "ignore_folder", "path": f"/演示/{name}", "name": name}},
+                    {"id": "defer", "label": "先放着，下次再说", "action": {"kind": "defer"}},
+                ],
+            })
+        return cards
+
+    def apply(self, payload):
+        time.sleep(2.5)  # 真实提交要写库、建任务，这里放慢，看清卡片不等结果就离场
+        if self.fail_next:
+            self.fail_next = False
+            return {"ok": False, "error": "网盘暂时没有响应，请再试一次。"}, 400
+        self.resolved.add(int(str(payload.get("issue_id")).split(":")[-1]))
+        action = payload.get("action") or {}
+        if action.get("kind") == "import_tmdb":
+            task = self.submit([int(action["index"])])[0]
+            return {"ok": True, "kind": action["kind"], "task_id": task["id"]}, 200
+        return {"ok": True, "kind": action.get("kind"), "jobs": []}, 200
 
     def retry(self, task_id):
         for job in self.jobs():
@@ -206,7 +243,7 @@ def snapshot(demo, now):
     for task in tasks:
         for service, wait in task.get("waits", {}).items():
             services.append({"service": service, "name": "TMDB", **wait})
-    return {"tasks": tasks, "services": services,
+    return {"tasks": tasks, "services": services, "pending_issues": len(demo.issues()) if demo.name == "decide" else 0,
             "active": any(task["state"] in ("running", "queued", "waiting") for task in tasks)}
 
 
@@ -249,6 +286,7 @@ PAGE = """<!DOCTYPE html>
         <div class="d-flex flex-wrap gap-2 mb-4">
             <button class="btn btn-sm media-primary-action" type="button" data-demo-submit>确认关联选中的海报（飞入）</button>
             <button class="btn btn-sm chip-btn" type="button" data-demo-done>本页操作完成（实时活动胶囊）</button>
+            {% if scenario == "decide" %}<button class="btn btn-sm chip-btn" type="button" data-demo-fail>让下一次提交失败</button>{% endif %}
             <button class="btn btn-sm chip-btn" type="button" data-demo-theme>切换明暗</button>
         </div>
 
@@ -299,6 +337,10 @@ PAGE = """<!DOCTYPE html>
         }
         document.querySelector("[data-demo-submit]").addEventListener("click", submit);
         document.querySelector("[data-demo-done]").addEventListener("click", done);
+        document.querySelector("[data-demo-fail]")?.addEventListener("click", async () => {
+            await fetch("/demo/fail-next", { method: "POST" });
+            window.showAppToast("下一次选择会提交失败，用来看卡片怎样回来", "info");
+        });
         document.querySelector("[data-demo-theme]").addEventListener("click", () => {
             const root = document.documentElement;
             root.dataset.bsTheme = root.dataset.bsTheme === "dark" ? "light" : "dark";
@@ -325,6 +367,29 @@ def create_app():
     # _ui.html 里其他宏用到的过滤器；演示页不用，给个空实现让模板能加载。
     app.jinja_env.filters["image_tone"] = lambda path: None
     demo = Demo()
+
+    @app.get("/demo/overview")
+    def ai_import_overview():
+        issues = demo.issues() if demo.name == "decide" else []
+        return jsonify(ok=True, issues=issues, issue_count=len(issues), scan={})
+
+    @app.post("/demo/apply")
+    def ai_import_apply():
+        body, status = demo.apply(request.get_json(silent=True) or {})
+        return jsonify(body), status
+
+    @app.get("/demo/poster")
+    def import_title_poster():
+        return "", 404
+
+    for name in ("advise", "chat"):
+        app.add_url_rule("/demo/" + name, "ai_import_" + name,
+                         lambda: jsonify(ok=True, reply="演示模式，不会提交真实任务。"), methods=["POST"])
+
+    @app.post("/demo/fail-next")
+    def fail_next():
+        demo.fail_next = True
+        return jsonify(ok=True)
 
     @app.get("/")
     def page():

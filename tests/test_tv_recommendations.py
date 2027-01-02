@@ -181,6 +181,38 @@ class TvRecommendationsTest(unittest.TestCase):
             self.assertNotIn('source=douban', html)
             self.assertNotIn('href="/top"', html)
 
+    def test_picks_start_off_and_never_post(self):
+        html = self.client.get("/discover?tab=picks").get_data(as_text=True)
+        self.assertIn("data-picks-on", html)
+        self.assertIn('data-picks-play hidden', html)
+        script = (movie_app.BASE_DIR / "static/picks.js").read_text(encoding="utf-8")
+        self.assertNotIn("POST", script)
+
+    def test_picks_combine_sources_only_after_activation(self):
+        with patch.object(movie_app, "get_library_media_index", side_effect=AssertionError):
+            self.assertEqual(self.client.get("/discover?tab=picks").status_code, 200)
+        with patch.dict(os.environ, {"MOVIEDB_TV_CHARTS_OFFLINE": "1"}):
+            response = self.client.get("/api/discover/picks")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.cache_control.no_store)
+        cards = response.json["items"]
+        self.assertEqual(len(cards), len({row["title_id"] for row in cards}))
+        self.assertEqual({row["media_type"] for row in cards}, {"movie", "tv"})
+        self.assertTrue(all(row["backdrop_url"] and isinstance(row["genres"], list) for row in cards))
+        self.assertTrue(any(not row["in_library"] and row["enrich_url"] for row in cards))
+
+    def test_picks_use_the_same_public_movie_chart_and_cache_it(self):
+        rows = [{"id": 23, "title": "测试电影", "release_date": "2025-08-01",
+                 "genre_ids": [28], "backdrop_path": "/sample.jpg"}]
+        with patch.dict(os.environ, {"MOVIEDB_TV_CHARTS_OFFLINE": "0"}), patch.object(
+                tv_charts, "_tmdb_get_with_fallback", return_value={"results": rows}) as fetch:
+            for _ in range(2):
+                cards = self.client.get("/api/discover/picks").json["items"]
+                card = next(item for item in cards if item["title_id"] == "tmdb-movie-23")
+                self.assertEqual(card["genres"], ["动作"])
+                self.assertEqual(card["media_type"], "movie")
+            fetch.assert_called_once_with("/trending/movie/week", {"language": tmdb.LANGUAGE, "page": 1})
+
     def test_ranked_logos_prefer_chinese_and_do_not_block_charts(self):
         rows = [{"tmdb_id": i} for i in range(1, 5)]
         other = [{"tmdb_id": 1}]

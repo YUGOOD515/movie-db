@@ -10,6 +10,7 @@
        it is used, so span N = N columns + (N - 1) gaps of that container. */
     --grid-gap: 1rem;
     --management-sidebar: 17rem;
+    --titlebar-height: 3.5rem;
     --management-gap: 1.5rem;
     --grid-col: calc((100cqi - 11 * var(--grid-gap)) / 12);
 
@@ -487,6 +488,86 @@ html[data-theme-switching] *::after {
     white-space: nowrap;
 }
 
+/* 工具栏里的筛选胶囊：与旁边的 segmented-control 同高同底色；选中条件后反白，右侧出现清除 */
+.ui-filter {
+    position: relative;
+}
+
+.ui-filter > .ui-select-toggle {
+    width: auto;
+    min-height: 0;
+    padding: calc(0.25rem + 3px) 2rem calc(0.25rem + 3px) 0.95rem;
+    border: 0;
+    border-radius: var(--radius-pill);
+    corner-shape: round;
+    background-color: var(--bs-tertiary-bg);
+    background-position: right 0.75rem center;
+    background-size: 0.75rem;
+    font-size: 0.8125rem;
+    transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.ui-filter > .ui-select-toggle:is(:hover, .show) {
+    background-color: var(--bs-secondary-bg);
+}
+
+.ui-filter > .ui-select-toggle:focus-visible {
+    box-shadow: 0 0 0 2px var(--bs-body-bg), 0 0 0 4px var(--media-accent);
+}
+
+.ui-filter-clear {
+    position: absolute;
+    top: 0;
+    right: 0.25rem;
+    bottom: 0;
+    display: none;
+    place-items: center;
+    width: 1.625rem;
+    border: 0;
+    background: none;
+    color: var(--media-accent-contrast);
+    opacity: 0.65;
+}
+
+.ui-filter-clear:is(:hover, :focus-visible) {
+    opacity: 1;
+}
+
+.ui-filter-clear .app-icon {
+    width: 0.8125rem;
+    height: 0.8125rem;
+}
+
+.ui-filter.is-filtered > .ui-select-toggle {
+    background-color: var(--media-accent);
+    background-image: none;
+    color: var(--media-accent-contrast);
+    font-weight: 600;
+}
+
+.ui-filter.is-filtered > .ui-filter-clear {
+    display: grid;
+}
+
+.ui-filter > .ui-select-menu {
+    min-width: 9rem;
+    max-height: min(26rem, 60vh);
+}
+
+.ui-filter > .ui-select-menu .dropdown-item {
+    font-size: 0.8125rem;
+}
+
+.ui-select-menu.is-columns.show {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(7rem, 1fr));
+    gap: 2px;
+}
+
+.ui-select-menu.is-columns > li:first-child {
+    grid-column: 1 / -1;
+}
+
 .ui-select-menu {
     min-width: 100%;
     max-height: 18rem;
@@ -766,7 +847,7 @@ html[data-theme-switching] *::after {
 .site-menu-toggle,
 .detail-info-toggle {
     position: fixed;
-    top: 1.25rem;
+    top: calc((var(--titlebar-height) - 2.5rem) / 2);
     z-index: 1040;
     width: 2.5rem;
     height: 2.5rem;
@@ -779,19 +860,17 @@ html[data-theme-switching] *::after {
     color: var(--bs-body-color);
     background: transparent;
     border: 0;
-    opacity: 0.35;
+    opacity: 0.8;
     cursor: pointer;
     transition: transform 0.2s var(--ease-out), opacity 0.2s ease;
 }
 
 .site-menu-toggle {
-    left: 1.25rem;
+    left: calc(var(--window-lead, 0px) + 0.75rem);
 }
 
 .detail-info-toggle {
-    right: 1.25rem;
-    width: 2.25rem;
-    height: 2.25rem;
+    right: 0.75rem;
     font-size: 1.375rem;
 }
 
@@ -828,15 +907,259 @@ html[data-theme-switching] *::after {
         transform: translateX(calc(-100% - 1.5rem));
     }
 
-    .site-menu-toggle {
-        top: 0.75rem;
-        left: 0.75rem;
-    }
+}
 
-    .detail-info-toggle {
-        top: 0.75rem;
-        right: 0.75rem;
-    }
+/* ==========================================================================
+   应用标题栏（templates/layout.html、static/titlebar.js）
+   浮在内容之上、不占版面。停在海报上时没有底色，只有一层沿画面色调、左低右高的斜向压暗；
+   离开海报或页面开始滚动后换成磨砂，下缘同样斜着淡出，不出现一条横线。
+   ========================================================================== */
+
+.app-titlebar {
+    --bar-p: 0;
+    --bar-tone: 12 14 18;
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 1038;
+    height: var(--titlebar-height);
+    color: var(--bs-body-color);
+    pointer-events: none;
+    user-select: none;
+}
+
+.titlebar-veil,
+.titlebar-glass {
+    position: absolute;
+    inset: 0 0 auto;
+    pointer-events: none;
+}
+
+.titlebar-veil {
+    display: none;
+    height: clamp(9rem, 22vh, 13rem);
+    /* 斜向主压层照顾左侧按钮，右上角再补一小块给窗口按钮；多个色标近似 S 曲线，避免看出边界 */
+    background:
+        radial-gradient(ellipse 15rem 6rem at 100% 0, rgb(var(--bar-tone) / 0.5), rgb(var(--bar-tone) / 0.2) 48%, transparent),
+        linear-gradient(174deg, rgb(var(--bar-tone) / 0.66), rgb(var(--bar-tone) / 0.5) 17%, rgb(var(--bar-tone) / 0.27) 35%, rgb(var(--bar-tone) / 0.09) 54%, transparent 72%);
+    opacity: calc(1 - var(--bar-p));
+}
+
+html:has(:is(.home-hero, .detail-hero)) .titlebar-veil {
+    display: block;
+}
+
+.titlebar-glass {
+    height: calc(var(--titlebar-height) + 1.75rem);
+    background-color: rgba(var(--bs-body-bg-rgb), 0.74);
+    -webkit-backdrop-filter: blur(20px) saturate(1.5);
+    backdrop-filter: blur(20px) saturate(1.5);
+    -webkit-mask-image: linear-gradient(178.6deg, #000 46%, rgba(0, 0, 0, 0.55) 68%, transparent 92%);
+    mask-image: linear-gradient(178.6deg, #000 46%, rgba(0, 0, 0, 0.55) 68%, transparent 92%);
+    opacity: var(--bar-p);
+}
+
+html[data-window-chrome="win"] .titlebar-drag,
+html[data-window-chrome="win"][data-native-caption] .window-controls {
+    -webkit-app-region: drag;
+    app-region: drag;
+}
+
+html[data-window-chrome="win"] :is(.titlebar-brand, .window-controls, .site-menu-toggle, .task-orb, .detail-info-toggle, .island-panel, .offcanvas, .modal, .modal-backdrop, .offcanvas-backdrop) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+}
+
+.titlebar-drag {
+    display: none;
+    position: absolute;
+    inset: 0;
+    pointer-events: auto;
+}
+
+html[data-window-chrome] .titlebar-drag {
+    display: block;
+}
+
+.titlebar-brand {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    padding: 0.375rem 0.75rem;
+    border-radius: var(--radius-item);
+    corner-shape: squircle;
+    color: inherit;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+    text-decoration: none;
+    pointer-events: auto;
+    transform: translate(-50%, -50%);
+    transition: opacity 0.2s ease;
+}
+
+.titlebar-brand b {
+    font-weight: 750;
+}
+
+.titlebar-brand:focus-visible,
+.window-controls button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+/* 按钮视觉 36px，点击区铺满到窗口右上角 */
+.window-controls {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: flex;
+    height: 100%;
+    padding-right: 0.5rem;
+    pointer-events: auto;
+}
+
+.window-controls[hidden] {
+    display: none;
+}
+
+.window-controls button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 2.625rem;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+}
+
+.window-controls button:last-child::after {
+    content: "";
+    position: absolute;
+    inset: 0 -0.5rem 0 0;
+}
+
+.window-controls button::before {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 2.25rem;
+    height: 2.25rem;
+    margin: -1.125rem 0 0 -1.125rem;
+    border-radius: var(--radius-item);
+    corner-shape: squircle;
+    background: currentColor;
+    opacity: 0;
+    transform: scale(0.86);
+    transition: opacity 0.14s ease, transform 0.24s var(--ease-out), background-color 0.14s ease;
+}
+
+.window-controls svg {
+    position: relative;
+    width: 0.75rem;
+    height: 0.75rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    overflow: visible;
+}
+
+[data-caption-hover="minimize"] [data-window-action="minimize"]::before,
+[data-caption-hover="toggle"] [data-window-action="toggle"]::before,
+.window-controls button:hover::before { opacity: 0.12; transform: none; }
+.window-controls button:active::before { opacity: 0.2; transform: scale(0.94); }
+[data-caption-hover="close"] [data-window-action="close"],
+.window-controls [data-window-action="close"]:hover { color: #fff; }
+[data-caption-hover="close"] [data-window-action="close"]::before,
+.window-controls [data-window-action="close"]:hover::before { background: #d13438; opacity: 1; }
+.window-controls [data-window-action="close"]:active::before { background: #b02a2e; opacity: 1; }
+
+/* 最大化 ↔ 还原：前面的方框缩到左下，后面的方框露出来 */
+.window-front { transition: transform 0.26s var(--ease-out); transform-origin: 1.75px 10.25px; }
+.window-back { opacity: 0; transition: opacity 0.18s ease; clip-path: polygon(0 0, 100% 0, 100% 100%, 76% 100%, 76% 24%, 0 24%); }
+[data-maximized] .window-front { transform: scale(0.76); }
+[data-maximized] .window-back { opacity: 1; }
+
+.app-titlebar[data-inactive] :is(.titlebar-brand, .window-controls) {
+    opacity: 0.5;
+}
+
+/* 停在海报上时，标题栏里的文字和图标跟着画面走，不跟主题走 */
+html[data-bar-over-art][data-bar-ink="light"] :is(.app-titlebar, .site-menu-toggle, .detail-info-toggle) { color: #fff; filter: none; }
+html[data-bar-over-art][data-bar-ink="dark"] :is(.app-titlebar, .site-menu-toggle, .detail-info-toggle) { color: #15171a; filter: none; }
+
+/* 首次引导有自己的品牌位置；新手引导全屏时只留窗口按钮 */
+html[data-first-run] :is(.titlebar-brand, .titlebar-glass, .titlebar-veil) {
+    display: none !important;
+}
+
+html[data-first-run] .app-titlebar { color: #fff; }
+html[data-window-chrome="win"] .detail-info-toggle { right: 9.25rem; }
+html[data-window-chrome] .save-toast { top: calc(var(--titlebar-height) + 0.5rem); }
+html[data-window-fullscreen] .window-controls { display: none; }
+
+/* macOS：红黄绿按钮在最左，导航按钮和任务圆钮依次顺延，始终同一行。全屏时系统收起按钮，让位随之归零。 */
+html[data-window-chrome="mac"]:not([data-window-fullscreen]) { --window-lead: 4.75rem; }
+html[data-window-moving] :is(.site-menu-toggle, .task-orb) {
+    transition: left 0.32s var(--ease-out), transform 0.2s var(--ease-out), opacity 0.2s ease;
+}
+/* 胶囊展开到中央 MovieDB 之前为止（窗口最窄 1024px） */
+html[data-window-chrome="mac"] .task-orb.is-live .orb-live { max-width: min(15rem, calc(50vw - 18rem)); }
+
+/* 侧边栏贴近窗口边，第一行留给红黄绿按钮，关闭按钮与它们同高 */
+html[data-window-chrome="mac"]:not([data-window-fullscreen]) .site-sidebar.offcanvas.offcanvas-start {
+    top: 0.5rem;
+    bottom: 0.5rem;
+    left: 0.5rem;
+    height: calc(100dvh - 1rem);
+    max-height: calc(100dvh - 1rem);
+}
+html[data-window-chrome="mac"]:not([data-window-fullscreen]) .site-sidebar .offcanvas-header {
+    height: 2.5rem;
+    margin-bottom: 0.75rem;
+    padding-block: 0;
+}
+html[data-window-chrome="mac"]:not([data-window-fullscreen]) .sidebar-brand { visibility: hidden; }
+
+/* 仅浏览器预览：画出系统按钮的位置 */
+html[data-window-chrome="mac"] .window-controls {
+    position: fixed;
+    top: 0;
+    right: auto;
+    left: 1.25rem;
+    z-index: 1060;
+    gap: 0.5625rem;
+    align-items: center;
+    height: var(--titlebar-height);
+    padding: 0;
+}
+html[data-window-chrome="mac"] .window-controls button {
+    width: 0.875rem;
+    height: 0.875rem;
+    border-radius: 50%;
+    corner-shape: round;
+    background: var(--light);
+    color: rgb(0 0 0 / 0.6);
+    box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.16);
+}
+html[data-window-chrome="mac"] .window-controls button::before,
+html[data-window-chrome="mac"] .window-controls button::after { display: none; }
+html[data-window-chrome="mac"] .window-controls svg { width: 0.5rem; height: 0.5rem; stroke-width: 1.75; opacity: 0; }
+html[data-window-chrome="mac"] .window-controls:is(:hover, :focus-within) svg { opacity: 1; }
+html[data-window-chrome="mac"] [data-window-action="close"] { --light: #ff5f57; order: -1; }
+html[data-window-chrome="mac"] [data-window-action="close"]:hover { color: rgb(0 0 0 / 0.6); }
+html[data-window-chrome="mac"] [data-window-action="minimize"] { --light: #febc2e; }
+html[data-window-chrome="mac"] [data-window-action="toggle"] { --light: #28c840; }
+
+@media (prefers-reduced-motion: reduce) {
+    .window-controls button::before,
+    .window-front,
+    .window-back,
+    html[data-window-moving] :is(.site-menu-toggle, .task-orb) { transition: none; }
 }
 
 /* ==========================================================================
@@ -2726,8 +3049,8 @@ body.has-status-dock {
 
 .task-center {
     --orb-size: 2.5rem;
-    --orb-top: 1.25rem;
-    --orb-left: calc(1.25rem + 2.5rem + 0.375rem);
+    --orb-top: calc((var(--titlebar-height) - var(--orb-size)) / 2);
+    --orb-left: calc(var(--window-lead, 0px) + 0.75rem + 2.5rem + 0.375rem);
 }
 
 .task-orb {
@@ -2983,6 +3306,7 @@ body.has-status-dock {
 
 /* 展开浮层：圆钮正下方，仅保留一层毛玻璃面板，内部无边框留白排版 */
 .island-panel {
+    transform-origin: 1.25rem -1.75rem; /* 从圆钮里长出来 */
     position: fixed;
     top: calc(var(--orb-top) + var(--orb-size) + 0.5rem);
     left: var(--orb-left);
@@ -3240,6 +3564,28 @@ body.has-status-dock {
     flex-direction: column;
     gap: 0.625rem;
     padding: 0.125rem 0.625rem 0.75rem;
+}
+
+.ai-row-error {
+    display: flex;
+    gap: 0.4rem;
+    margin: 0;
+    font-size: var(--text-xs);
+    line-height: 1.45;
+    color: var(--bs-danger-text-emphasis);
+}
+
+.ai-row-error .app-icon {
+    flex: none;
+    width: 0.875rem;
+    height: 0.875rem;
+    margin-top: 0.1rem;
+}
+
+/* 拍板后从待处理卡片飞进上方任务的海报 */
+.island-flyer.ai-decision-flyer {
+    border-radius: var(--radius-thumb);
+    corner-shape: squircle;
 }
 
 .ai-diagnosis {
@@ -3869,11 +4215,6 @@ body.has-status-dock {
 }
 
 @media (max-width: 575.98px) {
-    .task-center {
-        --orb-top: 0.75rem;
-        --orb-left: calc(0.75rem + 2.5rem + 0.25rem);
-    }
-
     /* 手机上浮层铺满屏宽，左边与菜单按钮对齐 */
     .island-panel,
     .task-center > .island-list {
@@ -3943,81 +4284,164 @@ body.has-status-dock {
     }
 }
 
-/* 目录浏览弹窗 */
-.root-crumbs-bar {
-    margin: 0 1rem;
-    padding: 0.4rem 0.75rem;
-    border-radius: var(--radius-control);
-    corner-shape: squircle;
-    background-color: var(--bs-tertiary-bg);
+/* 目录选择弹窗（static/root-browser.js）：与首次引导同一套选中、包含、部分选中的写法 */
+.root-browser-logo {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    margin-right: 0.75rem;
 }
 
-.root-crumb > .app-icon {
-    vertical-align: -0.125em;
+.root-browser-logo > img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.root-browser-logo > .app-icon {
+    width: 1.375rem;
+    height: 1.375rem;
+}
+
+.folder-tree {
+    min-height: 16rem;
+}
+
+.folder-children {
+    position: relative;
+    overflow: hidden;
+}
+
+.folder-tree .folder-row {
+    display: flex;
+    align-items: center;
+    height: 2.625rem;
+    padding-left: calc(var(--depth) * 1.375rem);
+    border-radius: var(--radius-item);
+    corner-shape: squircle;
+    transition: background-color 0.15s ease;
+}
+
+.folder-tree .folder-row:hover {
+    background: var(--ui-fill);
+}
+
+.folder-tree .folder-peek {
+    flex: none;
+    width: 2rem;
+    height: 2rem;
+    color: var(--bs-secondary-color);
+}
+
+.folder-tree .folder-peek .app-icon {
+    width: 0.875rem;
+    height: 0.875rem;
+    transition: transform 0.24s var(--ease-out);
+}
+
+.folder-tree .folder-peek[aria-expanded="true"] .app-icon {
+    transform: rotate(90deg);
+}
+
+.folder-tree .folder-hit {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+    height: 100%;
+    padding: 0 0.75rem 0 0.25rem;
+    border: 0;
+    border-radius: inherit;
+    corner-shape: inherit;
+    background: none;
+    color: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+}
+
+.folder-tree .folder-hit:focus-visible {
+    outline: 2px solid var(--media-accent);
+    outline-offset: -2px;
+}
+
+.folder-tree .folder-box {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 7px;
+    corner-shape: squircle;
+    box-shadow: inset 0 0 0 1.5px var(--bs-tertiary-color);
+    transition: background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.folder-tree .folder-box > * ,
+.folder-tree .folder-box::before {
+    grid-area: 1 / 1;
+}
+
+.folder-tree .folder-box .app-icon {
+    width: 0.875rem;
+    height: 0.875rem;
+    stroke-width: 3;
+    opacity: 0;
+    transform: scale(0.6);
+    transition: opacity 0.16s ease, transform 0.24s var(--ease-out);
+}
+
+.folder-tree [data-pick="on"] .folder-hit { font-weight: 600; }
+.folder-tree [data-pick="in"] .folder-hit { color: var(--bs-secondary-color); cursor: default; }
+.folder-tree [data-pick="on"] .folder-box { box-shadow: none; background: var(--media-accent); color: var(--media-accent-contrast); }
+.folder-tree [data-pick="in"] .folder-box { box-shadow: none; background: var(--ui-fill); }
+.folder-tree :is([data-pick="on"], [data-pick="in"]) .folder-box .app-icon { opacity: 1; transform: none; }
+.folder-tree [data-pick="part"] .folder-box::before { content: ""; width: 0.625rem; height: 2px; border-radius: 1px; background: currentColor; }
+
+.folder-note {
+    flex: none;
+    font-size: var(--text-xs);
+    font-weight: 400;
+    color: var(--bs-secondary-color);
+}
+
+.folder-message {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 2.625rem;
+    padding-left: calc(var(--depth) * 1.375rem + 2.25rem);
+    font-size: var(--text-sm);
+    color: var(--bs-secondary-color);
+}
+
+.root-browser-auto {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.75rem 1.25rem;
+    border-top: 1px solid var(--bs-border-color-translucent);
+    font-size: 0.875rem;
 }
 
 .root-browser-footer {
     flex-wrap: nowrap;
     gap: 0.5rem;
+    padding-inline: 1.25rem;
     border-top: 1px solid var(--bs-border-color-translucent);
 }
 
 .root-browser-footer > * {
+    flex: none;
     margin: 0;
 }
 
 .root-browser-target {
-    flex: 1 1 auto;
+    flex: 1 1 0 !important;
     min-width: 0;
-}
-
-.root-crumb {
-    color: var(--bs-secondary-color);
-    font-size: inherit;
-    text-decoration: none;
-}
-
-.root-crumb[aria-current] {
-    color: var(--bs-body-color);
-    font-weight: 600;
-}
-
-.root-crumb-sep {
-    font-size: var(--text-2xs);
-    opacity: 0.4;
-}
-
-.root-folders {
-    min-height: 12rem;
-}
-
-.root-folder {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    width: 100%;
-    padding: 0.55rem 0.75rem;
-    border: 0;
-    border-radius: var(--radius-item);
-    font-size: 0.875rem;
-}
-
-.root-folder:hover {
-    background-color: var(--bs-tertiary-bg);
-}
-
-.root-folder > [data-icon="folder"] {
-    color: var(--bs-secondary-color);
-}
-
-.root-folders-status {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 3rem 0;
-    color: var(--bs-secondary-color);
-    font-size: 0.875rem;
-    text-align: center;
 }
 
 /* 源文件失效标记 */
@@ -7326,6 +7750,280 @@ html[data-vt-from="poster"]::view-transition-old(media-logo) {
 }
 
 /* ==========================================================================
+   片源与网盘（templates/settings.html、static/settings.js）
+   归属关系用位置和连线表达：网盘是一张卡片，影视目录挂在它下面，已忽略的目录再挂在所属目录下。
+   网盘图标的中线就是第一级连线的位置，逐级缩进同一个距离。
+   ========================================================================== */
+
+.sources {
+    --mark: 2.5rem;
+    --pad: 1.25rem;
+    --step: 2.25rem;
+    --tree-line: color-mix(in srgb, var(--bs-body-color) 20%, transparent);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+.sources-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.5rem;
+}
+
+.sources-title {
+    margin: 0;
+    font-size: 1.375rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+}
+
+.sources-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.sources-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+.source-card {
+    padding: var(--pad);
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
+    background: var(--ui-card-bg, var(--bs-tertiary-bg));
+}
+
+.source-drive {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+}
+
+.source-mark {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: var(--mark);
+    height: var(--mark);
+    border-radius: var(--radius-item);
+    corner-shape: squircle;
+    background: var(--ui-fill);
+}
+
+.source-mark > img {
+    width: 1.625rem;
+    height: 1.625rem;
+    object-fit: contain;
+}
+
+.source-mark > .app-icon {
+    width: 1.25rem;
+    height: 1.25rem;
+}
+
+.source-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.source-name {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.source-meta {
+    margin: 0;
+}
+
+.source-tree {
+    margin: 0;
+    padding: 0 0 0 calc(var(--mark) / 2);
+    list-style: none;
+}
+
+/* 连线分两段画：竖线贯穿到下一个同级，弯角接到本行；最后一项只画到弯角 */
+.source-node {
+    position: relative;
+    padding-left: calc(var(--mark) / 2 + 0.875rem);
+}
+
+.source-node::before,
+.source-node::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    pointer-events: none;
+}
+
+.source-node::before {
+    top: 0;
+    bottom: 0;
+    border-left: 1.5px solid var(--tree-line);
+}
+
+.source-node:last-child::before {
+    display: none;
+}
+
+.source-node::after {
+    top: 0;
+    width: calc(var(--mark) / 2 + 0.25rem);
+    height: 1.5rem;
+    border: solid var(--tree-line);
+    border-width: 0 0 1.5px 1.5px;
+    border-bottom-left-radius: 0.875rem;
+    corner-shape: squircle;
+}
+
+.source-drive + .source-tree > .source-node:first-child {
+    margin-top: 0.25rem;
+}
+
+.source-drive + .source-tree > .source-node:first-child::after,
+.source-drive + .source-tree > .source-node:first-child::before {
+    top: -0.25rem;
+}
+
+.source-drive + .source-tree > .source-node:first-child::after {
+    height: 1.75rem;
+}
+
+.source-row {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 3rem;
+    padding-left: 0.25rem;
+}
+
+.source-row > .app-icon {
+    flex: none;
+    color: var(--bs-secondary-color);
+}
+
+.source-path {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.9375rem;
+}
+
+.source-path strong {
+    font-weight: 550;
+}
+
+.source-parents,
+.source-note {
+    color: var(--bs-secondary-color);
+}
+
+.source-note {
+    flex: none;
+    font-size: var(--text-sm);
+}
+
+.source-auto {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0.625rem;
+    margin: 0;
+    padding: 0.375rem 0;
+    font-size: var(--text-sm);
+    color: var(--bs-secondary-color);
+    cursor: pointer;
+}
+
+.source-remove {
+    flex: none;
+    color: var(--bs-secondary-color);
+}
+
+.source-node.is-ignored > .source-row {
+    min-height: 2.75rem;
+}
+
+.source-node.is-ignored .source-path {
+    font-size: 0.875rem;
+    color: var(--bs-secondary-color);
+}
+
+.source-tree .source-tree {
+    padding-left: 0.75rem;
+}
+
+.source-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-height: 2.5rem;
+    margin: 0.25rem 0 0 -0.375rem;
+    padding: 0 0.875rem 0 0.625rem;
+    border: 0;
+    border-radius: var(--radius-item);
+    corner-shape: squircle;
+    background: none;
+    color: var(--bs-secondary-color);
+    font-size: 0.875rem;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.source-add:not(:disabled):hover {
+    background: var(--ui-fill);
+    color: var(--bs-body-color);
+}
+
+.source-add:focus-visible,
+.sources-empty:focus-visible {
+    outline: 2px solid var(--media-accent);
+    outline-offset: -2px;
+}
+
+.source-card.is-disabled :is(.source-mark, .source-name, .source-path) {
+    opacity: 0.5;
+}
+
+.sources-empty {
+    display: grid;
+    justify-items: center;
+    gap: 0.25rem;
+    padding: 3rem 1.5rem;
+    border: 0;
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
+    background: var(--ui-card-bg, var(--bs-tertiary-bg));
+    color: var(--bs-secondary-color);
+    font-size: 0.875rem;
+}
+
+.sources-empty strong {
+    color: var(--bs-body-color);
+    font-size: 1.125rem;
+}
+
+.sources-empty-logos {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+@media (max-width: 575.98px) {
+    .sources { --pad: 1rem; --mark: 2.25rem; }
+    .source-drive > .btn > span { display: none; }
+    .source-node { padding-left: calc(var(--mark) / 2 + 0.375rem); }
+    .source-node::after { width: calc(var(--mark) / 2 - 0.125rem); }
+    .source-auto > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* ==========================================================================
    TV Recommendations & Authority Awards Hall
    ========================================================================== */
 
@@ -8126,6 +8824,29 @@ html[data-vt-from="poster"]::view-transition-old(media-logo) {
     object-fit: contain;
     object-position: left bottom;
     filter: drop-shadow(0 2px 10px rgb(0 0 0 / 45%));
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.32s ease, transform 0.5s var(--ease-out);
+}
+
+.tv-preview-logo.is-in {
+    opacity: 1;
+    transform: none;
+}
+
+/* 简介还在补全：占住三行，不先写“暂无简介” */
+.tv-preview-overview.is-pending {
+    height: 4.8em;
+    border-radius: var(--radius-thumb);
+    background: linear-gradient(var(--tv-preview-skel) 0 0) 0 0.3em / 100% 0.9em no-repeat,
+                linear-gradient(var(--tv-preview-skel) 0 0) 0 1.9em / 92% 0.9em no-repeat,
+                linear-gradient(var(--tv-preview-skel) 0 0) 0 3.5em / 56% 0.9em no-repeat;
+    animation: ui-status-pulse 0.9s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tv-preview-overview.is-pending { animation: none; }
+    .tv-preview-logo { transform: none; transition: none; }
 }
 
 .tv-preview-hero-title {
@@ -8361,6 +9082,432 @@ html[data-vt-from="poster"]::view-transition-old(media-logo) {
         grid-template-columns: 6.4rem minmax(0, 1fr);
         gap: 0.9rem;
     }
+}
+
+/* ==========================================================================
+   发现：滑卡推荐（templates/tv_picks.html、static/picks.js）
+   拖动进度写在 .picks 的 --pull / --yes / --no（0…1），后面的卡、意图标记和按钮一起跟手。
+   ========================================================================== */
+
+.picks {
+    --pull: 0;
+    --yes: 0;
+    --no: 0;
+    --card: min(100%, 60rem, (100vh - 21rem) * 16 / 9);
+    position: relative;
+}
+
+.picks [hidden] {
+    display: none !important;
+}
+
+.picks-play {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr); /* 喜欢的一排很长，不让它撑宽页面 */
+    justify-items: center;
+}
+
+.picks-ambient {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    opacity: 0.34;
+    pointer-events: none;
+    mask-image: linear-gradient(180deg, #000 30%, transparent 92%);
+}
+
+.picks-ambient img {
+    position: absolute;
+    /* 先在四分之一大小上模糊再放大，效果相同，绘制面积小得多 */
+    top: 0;
+    left: 0;
+    width: 25%;
+    height: 25%;
+    object-fit: cover;
+    filter: blur(18px) saturate(1.25);
+    transform: scale(4.6) translate(-3%, -3%);
+    transform-origin: 0 0;
+    will-change: transform;
+}
+
+[data-bs-theme="light"] .picks-ambient {
+    opacity: 0.26;
+}
+
+.picks-deck {
+    position: relative;
+    width: max(var(--card), min(100%, 20rem));
+    margin-top: 1.5rem;
+    aspect-ratio: 16 / 9;
+}
+
+.picks-card {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
+    background: var(--bs-secondary-bg);
+    box-shadow: 0 1.5rem 3.5rem -1rem rgb(0 0 0 / 45%);
+    color: #fff;
+    cursor: grab;
+    outline-offset: 4px;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+    transform: translateY(calc((var(--depth) - var(--lift)) * -1.5rem)) scale(calc(1 - (var(--depth) - var(--lift)) * 0.055));
+    transition: transform 0.5s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.4s ease;
+    will-change: transform;
+    --depth: 0;
+    --lift: 0;
+}
+
+.picks-card:focus-visible {
+    outline: 2px solid var(--media-accent);
+}
+
+.picks-card[data-depth="1"] { --depth: 1; --lift: var(--pull); }
+.picks-card[data-depth="2"] { --depth: 2; --lift: var(--pull); }
+.picks-card[data-depth="3"] { --depth: 3; opacity: 0; }
+
+/* 跟手时不加过渡 */
+.picks-deck.is-still .picks-card,
+.picks-deck:has(.is-dragging) .picks-card {
+    transition: none;
+}
+
+.picks-card.is-dragging {
+    cursor: grabbing;
+}
+
+.picks-card.is-leaving {
+    z-index: 2;
+    pointer-events: none;
+}
+
+.picks-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #000;
+    opacity: calc((var(--depth) - var(--lift)) * 0.3);
+    transition: opacity 0.4s ease;
+    pointer-events: none;
+}
+
+.picks-backdrop,
+.picks-thumb > img:first-child,
+.picks-sample > img:first-child {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+}
+
+.picks-scrim {
+    position: absolute;
+    inset: 0;
+    background:
+        linear-gradient(0deg, rgb(0 0 0 / 78%), rgb(0 0 0 / 30%) 34%, transparent 62%),
+        linear-gradient(90deg, rgb(0 0 0 / 34%), transparent 55%);
+    pointer-events: none;
+}
+
+.picks-copy {
+    position: absolute;
+    right: clamp(1.25rem, 4%, 2.5rem);
+    bottom: clamp(1.25rem, 4%, 2.25rem);
+    left: clamp(1.25rem, 4%, 2.5rem);
+    display: grid;
+    justify-items: start;
+    gap: 1rem;
+    pointer-events: none;
+}
+
+.picks-logo {
+    max-width: min(46%, 24rem);
+    max-height: clamp(3.5rem, 15vh, 8rem);
+    object-fit: contain;
+    object-position: left bottom;
+    filter: drop-shadow(0 2px 14px rgb(0 0 0 / 45%));
+}
+
+.picks-title {
+    font-size: clamp(1.75rem, 4vw, 3rem);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+}
+
+.picks-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0;
+    font-size: 0.9375rem;
+    color: rgb(255 255 255 / 82%);
+}
+
+.picks-kind {
+    flex: none;
+    font-weight: 650;
+    color: #fff;
+}
+
+.picks-intent {
+    position: absolute;
+    top: 50%;
+    display: grid;
+    place-items: center;
+    width: 5.5rem;
+    height: 5.5rem;
+    margin-top: -2.75rem;
+    border-radius: 50%;
+    corner-shape: round;
+    --on: 0;
+    opacity: var(--on);
+    transform: scale(calc(0.6 + var(--on) * 0.4));
+    pointer-events: none;
+}
+
+.picks-intent .app-icon {
+    width: 2.25rem;
+    height: 2.25rem;
+}
+
+.picks-intent.is-yes { left: 50%; margin-left: -2.75rem; background: #fff; color: #111; }
+.picks-intent.is-no { left: 50%; margin-left: -2.75rem; background: rgb(0 0 0 / 72%); color: #fff; }
+.picks-intent.is-yes .app-icon { fill: currentColor; }
+.picks-card[data-depth="0"]:not(.is-leaving) .is-yes, .is-liked > .is-yes { --on: var(--yes); }
+.picks-card[data-depth="0"]:not(.is-leaving) .is-no, .is-skipped > .is-no { --on: var(--no); }
+.picks-card.is-liked > .is-yes,
+.picks-card.is-skipped > .is-no { --on: 1; transition: opacity 0.14s ease, transform 0.3s var(--ease-out); }
+
+.picks-controls {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    margin-top: 1.75rem;
+}
+
+.picks-btn {
+    --on: 0;
+    display: grid;
+    place-items: center;
+    width: 4rem;
+    height: 4rem;
+    border: 0;
+    border-radius: 50%;
+    corner-shape: round;
+    background: color-mix(in srgb, var(--media-accent) calc(var(--on) * 100%), color-mix(in srgb, var(--bs-body-color) 11%, transparent));
+    color: color-mix(in srgb, var(--media-accent-contrast) calc(var(--on) * 100%), var(--bs-body-color));
+    transform: scale(calc(1 + var(--on) * 0.1));
+    transition: background-color 0.18s ease, color 0.18s ease, transform 0.24s var(--ease-out);
+}
+
+.picks-btn .app-icon {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
+.picks-btn.is-small {
+    width: 2.75rem;
+    height: 2.75rem;
+}
+
+.picks-btn.is-small .app-icon {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+.picks-btn:disabled { opacity: 0.3; }
+.picks-btn:not(:disabled):hover { background: color-mix(in srgb, var(--bs-body-color) 18%, transparent); }
+.picks-btn:not(:disabled):active { transform: scale(0.92); }
+.picks-btn:focus-visible { outline: 2px solid var(--media-accent); outline-offset: 3px; }
+[data-picks-yes] { --on: var(--yes); }
+[data-picks-no] { --on: var(--no); }
+
+.picks-liked {
+    width: 100%;
+    margin-top: 3rem;
+}
+
+.picks-liked > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 1rem;
+    margin-bottom: 0.875rem;
+}
+
+.picks-liked h2 {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 650;
+}
+
+.picks-liked header p {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--bs-secondary-color);
+}
+
+.picks-shelf {
+    display: grid;
+    grid-auto-columns: 13rem;
+    grid-auto-flow: column;
+    gap: 0.875rem;
+    overflow-x: auto;
+    padding-bottom: 0.5rem;
+    scrollbar-width: none;
+}
+
+.picks-thumb,
+.picks-sample {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
+    background: var(--bs-secondary-bg);
+    color: #fff;
+}
+
+.picks-thumb:focus-visible {
+    outline: 2px solid var(--media-accent);
+    outline-offset: -2px;
+}
+
+.picks-thumb-logo {
+    position: absolute;
+    bottom: 0.75rem;
+    left: 0.875rem;
+    max-width: 62%;
+    max-height: 2.25rem;
+    object-fit: contain;
+    object-position: left bottom;
+}
+
+.picks-thumb-title:not(.visually-hidden) {
+    position: absolute;
+    right: 0.875rem;
+    bottom: 0.625rem;
+    left: 0.875rem;
+    font-size: 0.9375rem;
+}
+
+.picks-end {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 0.5rem;
+    min-height: 45vh;
+    text-align: center;
+}
+
+.picks-end h2 { margin: 0; font-size: 1.75rem; font-weight: 650; }
+.picks-end p { margin: 0 0 1rem; color: var(--bs-secondary-color); }
+
+/* 未开启：左边说明，右边三张真实海报叠着，最上面一张慢慢示范左右滑 */
+.picks-intro {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    align-items: center;
+    gap: clamp(2rem, 6vw, 6rem);
+    min-height: min(38rem, calc(100vh - 12rem));
+}
+
+.picks-intro h2 {
+    margin: 0 0 0.875rem;
+    font-size: clamp(2rem, 3.4vw, 3rem);
+    font-weight: 650;
+    line-height: 1.18;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+}
+
+.picks-intro-copy > p:not(.picks-private) {
+    max-width: 26rem;
+    margin: 0 0 2rem;
+    font-size: 1rem;
+    line-height: 1.65;
+    color: var(--bs-secondary-color);
+}
+
+.picks-intro .media-primary-action {
+    min-height: 3rem;
+    padding-inline: 1.75rem;
+    font-weight: 600;
+}
+
+.picks-private {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 1.25rem 0 0;
+    font-size: 0.8125rem;
+    color: var(--bs-secondary-color);
+}
+
+.picks-private .app-icon { flex: none; }
+
+.picks-intro-art {
+    display: grid;
+}
+
+.picks-sample {
+    grid-area: 1 / 1;
+    border-radius: var(--radius-card);
+    box-shadow: 0 1.5rem 3.5rem -1rem rgb(0 0 0 / 45%);
+    transform: translateY(calc(var(--i) * -1.75rem)) scale(calc(1 - var(--i) * 0.07));
+    filter: brightness(calc(1 - var(--i) * 0.28));
+}
+
+.picks-sample::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(0deg, rgb(0 0 0 / 62%), transparent 55%);
+}
+
+.picks-sample-logo {
+    position: absolute;
+    z-index: 1;
+    bottom: 9%;
+    left: 6%;
+    max-width: 42%;
+    max-height: 26%;
+    object-fit: contain;
+    object-position: left bottom;
+}
+
+.picks-sample:last-child {
+    animation: picks-hint 7s 1s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+
+@keyframes picks-hint {
+    0%, 12%, 46%, 54%, 88%, 100% { transform: none; }
+    24%, 34% { transform: translateX(9%) rotate(3.5deg); }
+    66%, 76% { transform: translateX(-9%) rotate(-3.5deg); }
+}
+
+@media (max-width: 767.98px) {
+    .picks { --card: 100%; }
+    .picks-intro { grid-template-columns: minmax(0, 1fr); align-content: center; gap: 2.5rem; }
+    .picks-intro-art { order: -1; margin-top: 3rem; }
+    .picks-deck { aspect-ratio: 4 / 3; }
+    .picks-logo { max-width: 62%; }
+    .picks-intent { scale: 0.8; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .picks-sample:last-child { animation: none; }
+    .picks-card,
+    .picks-btn { transition: none; }
 }
 
 /* ==========================================================================

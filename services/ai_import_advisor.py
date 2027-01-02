@@ -1208,7 +1208,9 @@ def apply_option(database, image_root, *, issue_id: str, option_id: str = "", ac
         indexes = resolved_action.get("indexes") if len(job_ids) == 1 else None
         status = import_store.retry(database, job_ids, indexes=indexes if indexes else None)
         import_jobs.start(database, wake=True)
-        return {"ok": True, "kind": "retry_job", "message": "已重新加入后台导入队列。", "jobs": status.get("jobs", [])}
+        return {"ok": True, "kind": "retry_job", "message": "已重新加入后台导入队列。",
+                "task_id": next((job["task_id"] for job in status["jobs"] if job.get("task_id")), None),
+                "jobs": status["jobs"]}
 
     if kind in ("import_tmdb", "import_custom", "import_enable_auto"):
         title_id = str(resolved_action.get("title_id") or "").strip()
@@ -1235,6 +1237,7 @@ def apply_option(database, image_root, *, issue_id: str, option_id: str = "", ac
             "ok": True,
             "kind": kind,
             "message": f"已开始导入《{name}》（{len(items)} 个视频）。",
+            "task_id": next((job["task_id"] for job in result.get("jobs", []) if job.get("task_id")), None),
             "jobs": result.get("jobs", []),
         }
 

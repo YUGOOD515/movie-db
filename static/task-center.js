@@ -53,6 +53,9 @@
     let expandedIssueId = null;
     let morphSlot = null; // {issueId, optId} — 点击按钮后原地变形为输入框的槽位
     let aiDeferredRefresh = false;
+    // 已拍板的待处理项：点下去就离场，不等服务端。resolving 是提交中的（失败要放回原位），
+    // settled 记成功时刻，晚到的旧列表里再出现同一项时据此剔除，避免卡片闪回。
+    const resolving = new Map(), settled = new Map(), issueErrors = new Map(), exitingIssues = new Set();
     const cardBusy = new Set(), expandedFiles = new Set(), hintDrafts = new Map(), autoAdvised = new Set();
     const rows = new Map(), stackNodes = new Map(), local = new Map(), placeholders = new Map(), leaving = new Map(), leaveAnims = new Map(), stackAnims = new Map(), pending = new Set(), errors = new Map();
     const signatures = new Map();
@@ -115,6 +118,7 @@
             return [written(task) ? '已入库 ·' : `已入库 ${task.core}/${task.files} ·`, label, countLabel(task.done, task.total)].filter(Boolean).join(' ');
         }
         if (task.state === 'waiting') return '等待重试';
+        if (task.submitting) return '正在提交';
         if (task.state === 'queued') {
             if (task.kind !== 'import') return '排队中';
             const count = ahead(task);
@@ -403,14 +407,14 @@
             top.append(name, value);
             text.append(top, meta, track);
             head.append(el('span'), text);
-            head.addEventListener('click', () => toggleTask(task.id));
+            head.addEventListener('click', () => toggleTask(node.dataset.taskId));
             const detail = el('div', 'island-card-detail'); detail.id = detailId; detail.hidden = true;
             // 完成时在百分比的位置换成“打开作品页”（链接不能放进按钮里，所以叠在卡片右上角）
             const link = el('a', 'island-card-link', '打开作品页'); link.hidden = true;
             // 进行中、排队中的任务在卡片右侧直接给“停止”（按钮不能放进卡片头部的按钮里，所以叠在右侧）
             const stop = el('button', 'btn icon-btn island-card-stop'); stop.type = 'button'; stop.hidden = true;
             stop.append(icon('x'));
-            stop.addEventListener('click', () => { const current = all().find(item => item.id === task.id); if (current) action(current, 'cancel'); });
+            stop.addEventListener('click', () => { const current = all().find(item => item.id === node.dataset.taskId); if (current) action(current, 'cancel'); });
             node.append(head, link, stop, detail);
             row = {node, head, name, value, meta, track, link, stop, detail}; rows.set(task.id, row);
         }
@@ -715,16 +719,28 @@
 
     const isTypingInAi = () => Boolean(document.activeElement && aiIssues?.contains(document.activeElement) && document.activeElement.tagName === 'INPUT');
 
+    // 收下一份待处理列表：剔除提交中的、以及在这次请求发出之后才处理完的项
+    function acceptOverview(data, requestedAt) {
+        const issues = data.issues || [];
+        const kept = issues.filter(issue => !resolving.has(issue.id) && !(settled.get(issue.id) > requestedAt));
+        aiState.overview = {...data, issues: kept};
+        setPendingCount(Math.max(kept.length, Number(data.issue_count || 0) - (issues.length - kept.length)));
+    }
+
+    function setPendingCount(count) {
+        if (aiState.overview) aiState.overview.issue_count = count;
+        state.pending_issues = count;
+        lastPendingIssues = count;
+    }
+
     async function loadAiOverview({silent = false} = {}) {
         if (!aiEnabled) return;
-        const seq = ++aiLoadSeq;
+        const seq = ++aiLoadSeq, requestedAt = performance.now();
         if (!silent) { aiState.loading = true; renderAi(); }
         try {
             const data = await aiJson(root.dataset.aiOverviewUrl);
             if (seq !== aiLoadSeq) return;
-            aiState.overview = data;
-            state.pending_issues = Number(data.issue_count || 0);
-            lastPendingIssues = state.pending_issues;
+            acceptOverview(data, requestedAt);
             renderHosts(visible());
         } catch (error) {
             if (seq !== aiLoadSeq) return;
@@ -803,7 +819,10 @@
         expandedIssueId = next;
         if (morphSlot && morphSlot.issueId !== next) morphSlot = null;
         aiDeferredRefresh = false;
+        const heights = new Map([...aiIssues.children].map(row => [row.dataset.issueId, row.offsetHeight]));
         renderAi();
+        for (const row of aiIssues.children) if (heights.has(row.dataset.issueId)) growRow(row, heights.get(row.dataset.issueId));
+        issueRow(issue.id)?.querySelector('.ai-row-head').focus({preventScroll: true});
         if (next && ['obfuscated_movie', 'obfuscated_series', 'unrecognized'].includes(issue.category)
             && !issue.ai_refined && !autoAdvised.has(issue.id)) {
             autoAdvised.add(issue.id);
@@ -811,45 +830,160 @@
         }
     }
 
+    const QUEUES_TASK = ['import_tmdb', 'import_custom', 'import_enable_auto', 'retry_job'];
+    const issueTitle = issue => issue.display_title || issue.title_name || issue.name || '未命名内容';
+    const issueRow = id => aiIssues.querySelector(`[data-issue-id="${CSS.escape(id)}"]`);
+
+    // 拍板后卡片立即离场：海报飞进上方任务，原位收起，下面的卡片跟上；提交在后台进行。
+    // 失败时撤回任务，卡片回到原来的位置并展开，写明原因，三个选项仍可直接再点。
     async function applyAiOption(issue, option, triggerBtn = null) {
-        if (!aiEnabled || cardBusy.has(issue.id)) return;
+        if (!aiEnabled || cardBusy.has(issue.id) || resolving.has(issue.id)) return;
         if (option?.action?.kind === 'focus_hint') {
             openMorphSlot(issue.id, option.id, triggerBtn);
             return;
         }
-        cardBusy.add(issue.id);
+        const index = Math.max(0, (aiState.overview?.issues || []).findIndex(item => item.id === issue.id));
+        const row = issueRow(issue.id);
+        const hadFocus = row?.contains(document.activeElement);
+        const placeholder = QUEUES_TASK.includes(option?.action?.kind) ? `resolve:${issue.id}` : '';
+        resolving.set(issue.id, {issue, index});
+        issueErrors.delete(issue.id);
         aiState.reply = '';
-        renderAi();
+        if (aiState.overview?.issues) aiState.overview.issues = aiState.overview.issues.filter(item => item.id !== issue.id);
+        setPendingCount(Math.max(0, Number(state.pending_issues || 0) - 1));
+        if (expandedIssueId === issue.id) expandedIssueId = null;
+        if (morphSlot?.issueId === issue.id) morphSlot = null;
+        if (placeholder) {
+            posters[placeholder] = issuePosterSrc(issue);
+            placeholders.set(placeholder, {id: placeholder, kind: 'import', name: option.action?.title_name || issueTitle(issue), state: 'queued', phase: 'queued',
+                done: 0, total: 0, core: 0, files: option.action?.items?.length || issue.file_count || 0, placeholder: true, submitting: true, titleId: option.action?.title_id || '', prior: new Set(state.tasks.map(t => t.id))});
+        }
+        render();
+        leaveIssue(issue.id, row, placeholder);
+        if (hadFocus) aiIssues.querySelector(`.ai-row:not([data-issue-id="${CSS.escape(issue.id)}"]) .ai-row-head`)?.focus({preventScroll: true});
         try {
             const result = await aiJson(root.dataset.aiApplyUrl, {
                 issue_id: issue.id,
                 option_id: option.id,
                 action: option.action,
             });
+            resolving.delete(issue.id);
             if (result.kind === 'focus_hint') {
+                restoreIssue(issue, index, placeholder);
                 openMorphSlot(issue.id, option.id);
                 return;
             }
-            if (aiState.overview?.issues) {
-                aiState.overview.issues = aiState.overview.issues.filter(item => item.id !== issue.id);
-                aiState.overview.issue_count = aiState.overview.issues.length;
-                state.pending_issues = aiState.overview.issue_count;
-                lastPendingIssues = state.pending_issues;
+            settled.set(issue.id, performance.now());
+            const submitted = placeholders.get(placeholder);
+            if (submitted) {
+                Object.assign(submitted, {submitting: false, settledAt: performance.now(), taskId: result.task_id || result.jobs?.[0]?.task_id});
+                adoptPlaceholders();
             }
-            if (expandedIssueId === issue.id) expandedIssueId = null;
-            if (morphSlot?.issueId === issue.id) morphSlot = null;
-            aiState.reply = '';
-            aiState.replyTone = '';
             window.dispatchEvent(new CustomEvent('tasks:action', {detail: {kind: 'ai-import', action: result.kind}}));
-            renderHosts(visible());
+            render();
             refresh();
             loadAiOverview({silent: true});
         } catch (error) {
-            aiState.reply = error.message;
-            aiState.replyTone = 'danger';
-        } finally {
-            cardBusy.delete(issue.id);
-            renderAi();
+            resolving.delete(issue.id);
+            issueErrors.set(issue.id, error.message);
+            restoreIssue(issue, index, placeholder);
+            moment(issueTitle(issue), '没有提交成功', 'danger');
+        }
+    }
+
+    function leaveIssue(id, row, placeholder) {
+        const card = placeholder && rows.get(placeholder)?.node;
+        if (!open || reduced() || !row?.isConnected) return renderAi();
+        exitingIssues.add(id);
+        row.inert = true;
+        const thumbFrom = row.querySelector('.ai-poster');
+        if (card) {
+            // 上方任务从零高度展开；海报从待处理卡片飞到任务卡片里的海报位
+            const height = card.offsetHeight;
+            const target = card.querySelector('.island-card-head > span');
+            const from = thumbFrom.getBoundingClientRect(), to = target.getBoundingClientRect();
+            card.animate([{height: '0px', opacity: 0}, {height: `${height}px`, opacity: 1}], {duration: 320, easing: SPRING});
+            const flyer = el('span', 'island-flyer ai-decision-flyer');
+            const image = thumbFrom.querySelector('img');
+            if (image) { const copy = el('img'); copy.alt = ''; copy.src = image.currentSrc || image.src; flyer.append(copy); }
+            else flyer.append(icon('film'));
+            Object.assign(flyer.style, {left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px`});
+            document.body.append(flyer);
+            thumbFrom.style.visibility = 'hidden';
+            target.style.opacity = '0';
+            const dx = to.left + to.width / 2 - from.left - from.width / 2, dy = to.top + to.height / 2 - from.top - from.height / 2;
+            const scale = to.height / from.height;
+            const land = () => { flyer.remove(); target.style.opacity = ''; };
+            flyer.animate([
+                {transform: 'none'},
+                {offset: 0.45, transform: `translate(${dx * 0.3 - 8}px, ${dy * 0.55}px) scale(${(1 + scale) / 2})`},
+                {transform: `translate(${dx}px, ${dy}px) scale(${scale})`},
+            ], {duration: 360, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards'}).finished.then(land, land);
+        }
+        row.style.overflow = 'hidden';
+        const exit = row.animate([
+            {height: `${row.offsetHeight}px`, marginBottom: '0px', opacity: 1},
+            {offset: 0.4, opacity: 0},
+            {height: '0px', marginBottom: '-0.25rem', opacity: 0},
+        ], {duration: 300, easing: SPRING, fill: 'forwards'});
+        const finish = () => { exitingIssues.delete(id); row.remove(); renderAi(); };
+        exit.finished.then(finish, finish);
+    }
+
+    // 待处理卡片的高度过渡；动画期间裁掉溢出的内容
+    function growRow(row, from) {
+        const to = row.offsetHeight;
+        if (reduced() || Math.abs(from - to) < 2) return;
+        row.style.overflow = 'hidden';
+        const clear = () => { row.style.overflow = ''; };
+        row.animate([{height: `${from}px`, opacity: from ? 1 : 0}, {height: `${to}px`, opacity: 1}], {duration: 300, easing: SPRING}).finished.then(clear, clear);
+    }
+
+    function restoreIssue(issue, index, placeholder) {
+        if (placeholder) { placeholders.delete(placeholder); delete posters[placeholder]; }
+        exitingIssues.delete(issue.id);
+        const issues = aiState.overview?.issues;
+        if (issues && !issues.some(item => item.id === issue.id)) {
+            issues.splice(Math.min(index, issues.length), 0, issue);
+            setPendingCount(Number(state.pending_issues || 0) + 1);
+        }
+        expandedIssueId = issue.id;
+        resize(render);
+        renderAi();
+        const row = open && issueRow(issue.id);
+        if (!row) return;
+        growRow(row, 0);
+        row.scrollIntoView({block: 'nearest'});
+    }
+
+    // 服务端的正式任务出现后接替占位卡片：沿用同一张卡片和圆钮海报，不重新入场
+    function adoptPlaceholders() {
+        for (const [id, item] of placeholders) {
+            if (!item.prior) continue;
+            const real = state.tasks.find(task => task.kind === 'import' && (item.taskId
+                ? task.id === item.taskId
+                : !item.prior.has(task.id) && !rows.has(task.id) && (item.titleId ? task.id.startsWith(`import:${item.titleId}:`) : item.name === task.name)));
+            if (!real) {
+                if (performance.now() - item.settledAt > 12000) { placeholders.delete(id); delete posters[id]; }
+                continue;
+            }
+            if (rows.has(real.id)) {
+                placeholders.delete(id);
+                delete posters[id];
+                continue;
+            }
+            for (const map of [rows, stackNodes]) {
+                const node = map.get(id);
+                if (!node) continue;
+                map.delete(id);
+                map.set(real.id, node);
+                if (map === stackNodes) node.dataset.id = real.id;
+                else node.node.dataset.taskId = real.id;
+            }
+            if (posters[id] && !posters[real.id]) posters[real.id] = posters[id];
+            delete posters[id];
+            seen[real.id] = 'queued';
+            placeholders.delete(id);
         }
     }
 
@@ -883,14 +1017,13 @@
         const text = (message || '').trim();
         if (!aiEnabled || !text || aiState.busy) return;
         aiState.busy = true;
+        const requestedAt = performance.now();
         if (directAction) { aiState.reply = ''; aiState.replyTone = ''; }
         renderAiHeader();
         try {
             const result = await aiJson(root.dataset.aiChatUrl, {message: text});
             if (result.overview) {
-                aiState.overview = result.overview;
-                state.pending_issues = Number(result.overview.issue_count || 0);
-                lastPendingIssues = state.pending_issues;
+                acceptOverview(result.overview, requestedAt);
             }
             const quietIntent = directAction || ['scan_all', 'scan_scope'].includes(result.intent);
             aiState.reply = quietIntent ? '' : (result.reply || '');
@@ -976,6 +1109,7 @@
     function renderAi({animateMorph = false} = {}) {
         if (!aiEnabled || !open) return;
         renderAiHeader();
+        if (exitingIssues.size) return; // 离场动画结束后会再画一次
 
         const ov = aiState.overview;
         const scan = ov?.scan || {};
@@ -1015,7 +1149,7 @@
             const head = el('button', 'ai-row-head');
             head.type = 'button';
             head.setAttribute('aria-expanded', String(expanded));
-            const titleText = issue.display_title || issue.title_name || issue.name || '未命名内容';
+            const titleText = issueTitle(issue);
             const statusText = issue.short_status || issue.diagnosis || '';
             const textWrap = el('span', 'ai-row-text');
             const nameNode = el('span', 'ai-row-title', titleText);
@@ -1031,6 +1165,13 @@
 
             if (expanded) {
                 const detail = el('div', 'ai-row-detail');
+                const failure = issueErrors.get(issue.id);
+                if (failure) {
+                    const note = el('p', 'ai-row-error');
+                    note.setAttribute('role', 'alert');
+                    note.append(icon('circle-alert'), el('span', '', `没有提交成功：${failure}`));
+                    detail.append(note);
+                }
                 if (issue.diagnosis) detail.append(el('p', 'ai-diagnosis', issue.diagnosis));
 
                 const actionsBox = el('div', 'ai-actions');
@@ -1237,10 +1378,10 @@
                 const desktop = document.documentElement.classList.contains('is-desktop');
                 const targets = aiEnabled ? [panel] : [...list.children];
                 panelAnimations = targets.map((node, index) => node.animate([
-                    previous.get(node) || {opacity: 0, transform: 'translateY(-0.5rem) scale(0.97)'},
+                    previous.get(node) || {opacity: 0, transform: aiEnabled ? 'scale(0.9)' : 'translateY(-0.5rem) scale(0.97)'},
                     {opacity: 1, transform: 'none'},
-                ], {duration: desktop ? 180 : 240, delay: previous.size ? 0 : Math.min(index, 4) * (desktop ? 12 : 20),
-                    easing: desktop ? 'ease-out' : SPRING, fill: 'backwards'}));
+                ], {duration: aiEnabled ? 280 : desktop ? 180 : 240, delay: previous.size ? 0 : Math.min(index, 4) * (desktop ? 12 : 20),
+                    easing: desktop && !aiEnabled ? 'ease-out' : SPRING, fill: 'backwards'}));
             }
             if (focus) (list.querySelector('.island-card-head') || aiChatInput)?.focus({preventScroll: true});
             refresh();
@@ -1266,7 +1407,7 @@
                     {height: '0px', opacity: 0}], {duration: 160, easing: 'ease-out', fill: 'forwards'})]
                 : nodes.map((node, index) => node.animate([
                     previous.get(node) || {opacity: 1, transform: 'none'},
-                    {opacity: 0, transform: 'translateY(-0.375rem) scale(0.97)'},
+                    {opacity: 0, transform: aiEnabled ? 'scale(0.94)' : 'translateY(-0.375rem) scale(0.97)'},
                 ], {duration: 140, delay: Math.min(nodes.length - 1 - index, 3) * 14, easing: 'ease-out', fill: 'both'}));
         }
         if (panelAnimations.length) Promise.allSettled(panelAnimations.map(animation => animation.finished)).then(done);
@@ -1402,7 +1543,9 @@
                 const prevPending = lastPendingIssues;
                 const prevScan = state.tasks.find(t => t.kind === 'scan')?.state;
                 state = await response.json(); etag = response.headers.get('ETag');
-                lastPendingIssues = Number(state.pending_issues || 0);
+                state.pending_issues = Math.max(0, Number(state.pending_issues || 0) - resolving.size);
+                lastPendingIssues = state.pending_issues;
+                adoptPlaceholders();
                 try { sessionStorage.setItem('tasks-state', JSON.stringify(state)); } catch {}
                 stale = false; ready = true; observe(); render();
                 if (open && expandedId) loadDetail(expandedId);
@@ -1411,7 +1554,7 @@
                     loadAiOverview({silent: true});
                 }
                 window.dispatchEvent(new CustomEvent('tasks:update', {detail: state}));
-            } else if (stale) { stale = false; render(); }
+            } else if (stale || placeholders.size) { stale = false; adoptPlaceholders(); render(); }
         } catch { stale = true; render(); }
         finally { inFlight = false; ready = true; if (!stopped) timer = setTimeout(poll, requested ? 0 : delay()); }
     }
@@ -1460,7 +1603,11 @@
                 }, reduced() ? 0 : 620);
             }
             refresh();
-            setTimeout(() => { if (placeholders.size) { placeholders.clear(); render(); } }, 30000);
+            setTimeout(() => {
+                const before = placeholders.size;
+                for (const id of ids) placeholders.delete(id);
+                if (placeholders.size !== before) render();
+            }, 30000);
         },
         // 成功的结果：圆钮上正显示这项进度时原地变成“完成”再滑出，否则只弹提示；失败或需处理的结果留着，带上重试等操作。
         result(key, spec) {

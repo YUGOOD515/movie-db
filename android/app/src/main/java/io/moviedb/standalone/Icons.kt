@@ -18,6 +18,8 @@ private fun iconResource(name: String) = when (name) {
     "/favorites" -> R.drawable.lucide_bookmark
     "/tv/charts", "activity" -> R.drawable.lucide_activity
     "/tv/awards", "sparkles" -> R.drawable.lucide_sparkles
+    "heart" -> R.drawable.lucide_heart
+    "undo" -> R.drawable.lucide_undo_2
     "clock" -> R.drawable.lucide_clock
     "star" -> R.drawable.lucide_star
     "tv" -> R.drawable.lucide_tv

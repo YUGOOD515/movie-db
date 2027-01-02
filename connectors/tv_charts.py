@@ -122,6 +122,20 @@ def _normalize_tmdb_item(item: dict, rank: int) -> dict:
     }
 
 
+def fetch_movie_picks() -> list[dict]:
+    """所有用户请求同一份周榜，不向 TMDB 传入片库或偏好。"""
+    data = _tmdb_get_with_fallback("/trending/movie/week", {"language": tmdb.LANGUAGE, "page": 1})
+    items = []
+    for row in data.get("results", []):
+        if not row.get("id") or row.get("adult") or not row.get("backdrop_path"):
+            continue
+        item = _normalize_tmdb_item({**row, "name": row.get("title"), "original_name": row.get("original_title"),
+                                     "first_air_date": row.get("release_date")}, len(items) + 1)
+        item.update(media_type="movie", genre_ids=[])
+        items.append(item)
+    return items
+
+
 def fetch_tmdb_trending(period: str = "day", limit: int = 100) -> list[dict]:
     """按上游顺序跨页去重。热度变动时相邻页面可能重叠。"""
     window = "week" if period == "week" else "day"
@@ -203,10 +217,9 @@ def _pick_title_logo(images: dict | None) -> str:
 def fetch_tmdb_preview_detail(tmdb_id: int, media_type: str = "tv") -> dict | None:
     """为库外作品预览弹窗按需补齐资料。电影与剧集编号分开请求。"""
     media = "movie" if media_type == "movie" else "tv"
-    append = "credits,external_ids,images" if media == "movie" else "external_ids"
+    append = "credits,external_ids,images" if media == "movie" else "external_ids,images"
     params = {"language": tmdb.LANGUAGE, "append_to_response": append}
-    if media == "movie":
-        params["include_image_language"] = "zh,en,null"
+    params["include_image_language"] = "zh,en,null"
     try:
         info = _tmdb_get_with_fallback(f"/{media}/{int(tmdb_id)}", params)
     except Exception as error:
@@ -265,6 +278,7 @@ def fetch_tmdb_preview_detail(tmdb_id: int, media_type: str = "tv") -> dict | No
         "poster_path": info.get("poster_path") or "",
         "backdrop_path": info.get("backdrop_path") or "",
         "tmdb_rating": tmdb_rating,
+        "logo_path": _pick_title_logo(info.get("images")),
         "seasons_count": info.get("number_of_seasons"),
         "episodes_count": info.get("number_of_episodes"),
         "network": networks[0] if networks else "",

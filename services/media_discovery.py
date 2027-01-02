@@ -655,6 +655,10 @@ def scan_status(database, *, prune=True, for_import=False):
                  "records": list(state["records"]), "warnings": list(state["warnings"]),
                  "ignored": list(state.get("ignored") or []), "slow_empty": list(state.get("slow_empty") or [])}
     state["rescan"] = bool(state.get("rescan"))
+    # 扫描快照只提供数量。即使扫描被取消，用户设置仍以本机表为准。
+    counts = {item["path"]: item.get("count", 0) for item in state["ignored"]}
+    state["ignored"] = [{"path": path, "name": name, "count": counts.get(path, 0)}
+                        for path, name in store.ignored_paths(database).items()]
     # 目录列表以已保存的配置为准：刚添加 / 移除的目录立即可见，扫描结果在下一轮扫描后更新
     try:
         configured = store.root_modes(database)

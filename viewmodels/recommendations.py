@@ -468,6 +468,58 @@ def _build_tv_card(
     }
 
 
+def build_picks(library, awards, sources):
+    """本地类型分布作为初始偏好。跨来源按媒体类型和 TMDB 编号合并。"""
+    from collections import Counter
+    from itertools import zip_longest
+
+    honors = _build_honors_map(awards)
+    counts = Counter()
+    local = []
+    for row in library["items"]:
+        genres = [g.strip() for g in (row["genres"] or "").split(",") if g.strip()]
+        counts.update(GENRE_LABELS_ZH.get(g, g) for g in genres)
+        local.append(dict(media_type="movie" if row["title_type"] == "movie" else "tv",
+                          imdb_id=row["title_id"], tmdb_id=row["tmdb_id"], genres=genres))
+
+    candidates = {}
+    for group in zip_longest(local, *sources):
+        for row in group:
+            if not row:
+                continue
+            media = _item_media_type(row)
+            match = _match_library(row, library)
+            key = match["title_id"] if match else f"tmdb-{media}-{row['tmdb_id']}" if row.get("tmdb_id") else row.get("imdb_id")
+            if not key:
+                continue
+            # 同一作品常在榜单有类型、在奖项有标志图。
+            item = candidates.setdefault(key, {})
+            for field, value in row.items():
+                if value and not item.get(field):
+                    item[field] = value
+
+    cards = []
+    for key, item in candidates.items():
+        card = _build_tv_card(item, library, *honors)["preview"]
+        if not card["backdrop_url"] or card["is_portrait_backdrop"]:
+            continue
+        card["title_id"] = key
+        cards.append(card)
+
+    def relevance(card):
+        tags = card["genres"]
+        return sum(counts[g] for g in tags) / max(1, len(tags))
+
+    # 按片库口味优先展示库外作品，每四张穿插一张熟悉的作品。
+    new = sorted((c for c in cards if not c["in_library"]), key=relevance, reverse=True)
+    familiar = [c for c in cards if c["in_library"]]
+    deck = []
+    for i in range(max((len(new) + 2) // 3, len(familiar))):
+        deck.extend(new[i * 3:i * 3 + 3])
+        deck.extend(familiar[i:i + 1])
+    return deck
+
+
 def _build_chart_view(
     chart_data: dict,
     library_index: dict,

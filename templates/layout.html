@@ -19,6 +19,17 @@
                         document.documentElement.dataset.bsTheme = localStorage.getItem("media-theme") || "dark";
                     }
                 } catch {}
+                // 首帧前就给 macOS 的红黄绿按钮让位，换页时导航按钮不会先靠左再移开（见 titlebar.js）
+                try {
+                    const asked = new URLSearchParams(location.search).get("window") ?? sessionStorage.getItem("window-preview");
+                    const system = /Mac/i.test(navigator.platform) ? "mac" : "win";
+                    const kind = sessionStorage.getItem("window-shell") || (asked === "1" ? system : asked);
+                    if (kind === "mac" || kind === "win") {
+                        document.documentElement.dataset.windowChrome = kind;
+                        const state = JSON.parse(sessionStorage.getItem("window-state") || "{}");
+                        document.documentElement.toggleAttribute("data-window-fullscreen", Boolean(state.fullscreen));
+                    }
+                } catch {}
                 // 从卡片进入时开启共享元素转场（见 effects.js / style.css 的 data-vt-from）
                 try {
                     const handoff = JSON.parse(sessionStorage.getItem("media-vt") || "null");
@@ -64,6 +75,19 @@
                 ("settings_page", "设置", "settings", ["setup_page", "media_sources"]),
             ])),
         ] %}
+
+        {# 应用标题栏：品牌居中，左侧是导航按钮与任务圆钮，窗口按钮只在桌面窗口里出现（见 titlebar.js） #}
+        <header class="app-titlebar" data-titlebar>
+            <span class="titlebar-veil" aria-hidden="true"></span>
+            <span class="titlebar-glass" aria-hidden="true"></span>
+            <div class="titlebar-drag" data-window-drag></div>
+            <a class="titlebar-brand" href="{{ url_for('index') }}" aria-label="MovieDB 首页">Movie<b>DB</b></a>
+            <div class="window-controls" role="group" aria-label="窗口" data-window-controls hidden>
+                <button type="button" data-window-action="minimize" aria-label="最小化" title="最小化"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8"/></svg></button>
+                <button type="button" data-window-action="toggle" aria-label="最大化" title="最大化"><svg viewBox="0 0 12 12" aria-hidden="true"><rect class="window-back" x="3.75" y="1.75" width="6.5" height="6.5" rx="1.75"/><rect class="window-front" x="1.75" y="1.75" width="8.5" height="8.5" rx="2"/></svg></button>
+                <button type="button" data-window-action="close" aria-label="关闭" title="关闭"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 2.5 7 7m0-7-7 7"/></svg></button>
+            </div>
+        </header>
 
         <button class="site-menu-toggle" type="button" data-bs-toggle="offcanvas" data-bs-target="#site-sidebar" aria-controls="site-sidebar" aria-label="打开导航">
             {{ ui_icon('menu', '') }}
@@ -116,6 +140,7 @@
         {% if not read_only and not first_run %}{% include "_task_island.html" %}{% endif %}
         <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
         <script src="{{ url_for('static', filename='site.js') }}"></script>
+        <script src="{{ url_for('static', filename='titlebar.js') }}"></script>
         <script src="{{ url_for('static', filename='rails.js') }}" defer></script>
         {% if not read_only %}
         <script src="{{ url_for('static', filename='status-bar.js') }}"></script>

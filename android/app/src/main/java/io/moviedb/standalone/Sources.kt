@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.state.ToggleableState
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -137,7 +138,7 @@ private fun sourceFolders(paths: List<String>, rows: List<SourceRecord>, linked:
 @Composable
 private fun DriveCard(drive: JSONObject, roots: List<JSONObject>, actions: Actions,
                       deleted: () -> Unit, edit: () -> Unit, add: () -> Unit,
-                      remove: (String) -> Unit, jump: (String) -> Unit) {
+                      remove: (String) -> Unit, jump: (String) -> Unit, tree: (@Composable () -> Unit)? = null) {
     val route = DRIVES + Uri.encode(drive.text("mount")) + "/"
     val enabled = drive.optBoolean("enabled")
     val delegated = drive.optBoolean("delegated")
@@ -145,6 +146,7 @@ private fun DriveCard(drive: JSONObject, roots: List<JSONObject>, actions: Actio
     var managing by rememberSaveable { mutableStateOf(false) }
     fun update(action: String) = actions.post(route + action)
     val menu = buildList {
+        if (tree != null) add(MenuAction("连接设置", "pencil", run = edit))
         add(MenuAction("检测连接", "refresh") {
             actions.run {
                 try { actions.toast(actions.api.request(route + "test", JSONObject()).text("status")) }
@@ -181,13 +183,14 @@ private fun DriveCard(drive: JSONObject, roots: List<JSONObject>, actions: Actio
                             .filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.bodySmall,
                             color = if (drive.optBoolean("has_problem")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (wide) Controls(Modifier.widthIn(max = 218.dp))
+                    if (wide && tree == null) Controls(Modifier.widthIn(max = 218.dp))
                     MenuButton(actions = menu)
                 }
-                if (!wide) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Controls(Modifier.weight(1f)) }
+                if (!wide && tree == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Controls(Modifier.weight(1f)) }
             }
         }
         drive.strings("status_notes").forEach { Muted(it) }
+        tree?.invoke()
     }
     if (managing) AlertDialog(onDismissRequest = { managing = false }, title = { Text("扫描目录") },
         text = {
@@ -354,7 +357,6 @@ internal fun Sources(page: JSONObject, actions: Actions, split: Boolean, onEdito
                 jumpTarget = target
                 rescan()
             })
-        return
     }
     record?.let { Match(it, actions, close); return }
     val current = scan
@@ -695,46 +697,96 @@ private fun FolderEndSpace(state: LazyListState, path: String) {
     Spacer(Modifier.height(with(LocalDensity.current) { height.toDp() }))
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Browser(initial: String, drives: List<JSONObject>, roots: List<JSONObject>, actions: Actions, back: () -> Unit, added: (String) -> Unit) {
     val boundary = if (initial == "*") "/" else initial
-    var path by rememberSaveable(initial) { mutableStateOf(boundary) }
-    var retry by remember { mutableIntStateOf(0) }
     val form = sourceForm()
-    var data by remember(path, retry) { mutableStateOf<JSONObject?>(null) }
-    var failure by remember(path, retry) { mutableStateOf("") }
-    LaunchedEffect(path, retry) {
-        try { data = actions.api.request("$DISCOVERY/browse?path=" + Uri.encode(path)) }
-        catch (e: Exception) { failure = e.feedback() }
+    val existing = roots.filterNot { it.optBoolean("auto") }.map { it.text("path") }
+    var selected by rememberSaveable(initial) { mutableStateOf(arrayListOf<String>()) }
+    val expanded = remember(initial) { mutableStateMapOf(boundary to true) }
+    val children = remember(initial) { mutableStateMapOf<String, List<JSONObject>>() }
+    val errors = remember(initial) { mutableStateMapOf<String, String>() }
+    var automatic by rememberSaveable { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    fun load(path: String) {
+        errors.remove(path)
+        scope.launch {
+            try {
+                children[path] = actions.api.request("$DISCOVERY/browse?path=" + Uri.encode(path))
+                    .rows("folders").filter { matchesSource(it.text("path"), initial, drives) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { errors[path] = e.feedback() }
+        }
     }
-    key(path) {
-        Pane("选择扫描目录", {
-            if (!form.busy) {
-                form.error = ""
-                if (path == boundary) back() else path = path.substringBeforeLast('/').ifBlank { "/" }
-            }
-        }) {
-            item {
-                Text(path)
-                TextButton(back, enabled = !form.busy) { Text("暂不添加") }
-                Feedback(form)
-            }
-            if (failure.isNotEmpty()) item { Link("重新读取", failure) { retry++ } }
-            else if (data == null) item { LinearProgressIndicator() }
-            else {
-                val target = data!!.text("path")
-                val folders = data!!.rows("folders").filter { matchesSource(it.text("path"), initial, drives) }
-                if (target != "/" && matchesSource(target, initial, drives)) item {
-                    val exists = roots.any { !it.optBoolean("auto") && it.text("path") == target }
-                    Button({ form.run {
-                        actions.api.request("$DISCOVERY/roots", json("path" to target, "action" to "add"))
-                        added(target)
-                    } }, enabled = !exists && !form.busy) { Text(if (exists) "已添加" else "添加此目录并扫描") }
+    LaunchedEffect(boundary) { load(boundary) }
+    val drive = drives.find { it.text("source_path") == initial }
+    val covered = existing.filter { child -> selected.any { child.startsWith("$it/") } }
+    fun LazyListScope.tree(path: String, depth: Int) {
+        val rows = children[path]
+        val error = errors[path]
+        when {
+            error != null -> item { TextButton({ load(path) }) { Text("$error · 重试") } }
+            rows == null -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            rows.isEmpty() -> item { Muted("没有子目录") }
+            else -> for (folder in rows) {
+                val target = folder.text("path")
+                val open = expanded[target] == true
+                item(key = target) {
+                    val included = target in existing || (existing + selected).any { target.startsWith("$it/") }
+                    val state = when {
+                        included || target in selected -> ToggleableState.On
+                        (existing + selected).any { it.startsWith("$target/") } -> ToggleableState.Indeterminate
+                        else -> ToggleableState.Off
+                    }
+                    Row(Modifier.padding(start = (depth.coerceAtMost(6) * 16).dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({
+                            expanded[target] = !open
+                            if (!open && target !in children) load(target)
+                        }, enabled = !form.busy) {
+                            Glyph(if (open) "chevron-down" else "next", LocalContentColor.current)
+                        }
+                        Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = !included && !form.busy) {
+                            selected = ArrayList(if (target in selected) selected - target else
+                                selected.filterNot { it.startsWith("$target/") } + target)
+                        }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TriStateCheckbox(state, onClick = null, enabled = !included)
+                            Text(folder.text("name"), Modifier.weight(1f))
+                            if (included) Muted(if (target in existing) "已添加" else "已包含")
+                        }
+                    }
                 }
-                if (folders.isEmpty()) item { Muted("没有子目录") }
-                items(folders) { folder -> Link(folder.text("name"), leading = { Glyph("folder", LocalContentColor.current) }) {
-                    if (!form.busy) { form.error = ""; path = folder.text("path") }
-                } }
+                if (open) tree(target, depth + 1)
+            }
+        }
+    }
+    ModalBottomSheet(onDismissRequest = { if (!form.busy) back() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (drive != null) DriveLogo(drive)
+                Column {
+                    Text(drive?.text("display_name") ?: "全部网盘", style = MaterialTheme.typography.titleMedium)
+                    Muted("选择影视目录，扫描时会包含所有子目录")
+                }
+            }
+            LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth().padding(vertical = 12.dp)) { tree(boundary, 0) }
+            if (covered.isNotEmpty()) Muted("会合并 " + covered.joinToString("、", limit = 3) { it.substringAfterLast('/') })
+            Feedback(form)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable(enabled = !form.busy) { automatic = !automatic },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(automatic, onCheckedChange = null)
+                    Text("自动导入", Modifier.padding(start = 6.dp))
+                }
+                TextButton(back, enabled = !form.busy) { Text("取消") }
+                Button({ form.run {
+                    actions.api.request("$DISCOVERY/roots", json("paths" to JSONArray(selected), "auto_import" to automatic))
+                    added(selected.first())
+                } }, enabled = selected.isNotEmpty() && !form.busy) {
+                    Text(if (selected.size > 1) "添加 ${selected.size} 个目录" else "添加目录")
+                }
             }
         }
     }
@@ -1290,7 +1342,6 @@ internal fun SourcesSettingsSection(
                 close()
                 rescan()
             })
-        return
     }
 
     val current = scan
@@ -1314,83 +1365,73 @@ internal fun SourcesSettingsSection(
         roots.groupBy { owner(it.text("path"), drives)?.text("source_path") ?: "/" }
     }
 
+    val automatic = remember(current) { current?.strings("auto_import_roots").orEmpty().toSet() }
+    val skipped = remember(ignored, drives) {
+        ignored.groupBy { owner(it.text("path"), drives)?.text("source_path") ?: "/" }
+    }
+    fun mode(path: String, enabled: Boolean) = actions.run {
+        actions.api.request("$DISCOVERY/roots", json("action" to "mode", "path" to path, "auto_import" to enabled))
+        scan = actions.api.request(DISCOVERY, JSONObject())
+    }
+    fun restore(entry: JSONObject) = actions.run {
+        actions.api.request("$DISCOVERY/ignore", json("path" to entry.text("path"), "name" to entry.text("name"), "ignored" to false))
+        scan = actions.api.request(DISCOVERY, JSONObject())
+    }
+
+    // 层级：网盘是一张卡片，影视目录用连线挂在下面，已忽略的目录再挂在所属目录下。
     Pane("片源与网盘", back) {
         item {
-            Block("网盘连接", "hard-drive") {
-                val summary = if (drives.isEmpty()) "尚未添加网盘，添加后即可选择扫描目录。"
-                else "已连接 ${enabled.size}/${drives.size} 个网盘"
-                Muted(summary)
-                Options {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val pending = current?.rows("records")?.size ?: 0
+                Muted(if (drives.isEmpty()) "还没有连接网盘"
+                    else listOf("${enabled.size} 个网盘", "${roots.size} 个影视目录", if (pending > 0) "$pending 项待确认" else "")
+                        .filter(String::isNotBlank).joinToString(" · "))
+                if (current != null) ScanStatus(current, running, pollError, compact = true)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ subpage = "add" }) { Text("添加网盘") }
-                    OutlinedButton({ subpage = "import" }) { Text("从 AList 导入") }
+                    if (enabled.isNotEmpty()) {
+                        if (running) OutlinedButton({
+                            actions.post(DISCOVERY, json("action" to "cancel")) { scan = it }
+                        }) { Text("停止更新") }
+                        else OutlinedButton({ rescan() }, enabled = roots.isNotEmpty()) { Text("更新网盘") }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    MenuButton(actions = listOf(
+                        MenuAction("AI 导入助手", "sparkles") { actions.open("/tasks") },
+                        MenuAction("手动关联文件", "link") { actions.open(SOURCES) },
+                        MenuAction("从 AList 导入网盘", "download") { subpage = "import" }
+                    ))
                 }
             }
         }
         items(drives, key = { it.text("mount") }) { drive ->
             val scopePath = drive.text("source_path")
+            val own = folders[scopePath].orEmpty()
+            val edit = { mount = drive.text("mount"); kind = drive.text("kind") }
+            val add = { browseScope = scopePath; subpage = "browse" }
             DriveCard(
                 drive = drive,
-                roots = folders[scopePath].orEmpty(),
+                roots = own,
                 actions = actions,
                 deleted = { actions.refresh() },
-                edit = { mount = drive.text("mount"); kind = drive.text("kind") },
-                add = { browseScope = scopePath; subpage = "browse" },
+                edit = edit,
+                add = add,
                 remove = { removeRoot = it },
-                jump = { actions.open(SOURCES) }
+                jump = { actions.open(SOURCES) },
+                tree = {
+                    SourceTree(scopePath, own, skipped[scopePath].orEmpty(), automatic, actions.busy,
+                        canAdd = drive.optBoolean("enabled") && !drive.optBoolean("delegated"),
+                        mode = ::mode, remove = { removeRoot = it }, restore = ::restore, add = add)
+                }
             )
         }
-        item {
-            Block("扫描目录与导入", "folder") {
-                val pendingCount = current?.rows("records")?.size ?: 0
-                val rootSummary = when {
-                    roots.isEmpty() -> "尚未选择扫描目录"
-                    pendingCount > 0 -> "已配置 ${roots.size} 个目录 · $pendingCount 项待 AI 处理"
-                    else -> "已配置 ${roots.size} 个目录"
-                }
-                Muted(rootSummary)
-                if (current != null) ScanStatus(current, running, pollError, compact = true)
-                Options {
-                    Button({ actions.open("/tasks") }) { Text("AI 导入助手") }
-                    if (enabled.isNotEmpty()) {
-                        OutlinedButton({ browseScope = "/"; subpage = "browse" }) { Text("添加目录") }
-                        if (running) {
-                            OutlinedButton({
-                                actions.post(DISCOVERY, json("action" to "cancel")) { scan = it }
-                            }) { Text("停止扫描") }
-                        } else {
-                            OutlinedButton({ rescan() }) { Text("立即扫描") }
-                        }
-                    }
-                    OutlinedButton({ actions.open(SOURCES) }) { Text("手动关联") }
-                }
-                roots.forEach { root ->
-                    val target = root.text("path")
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(target.substringAfterLast('/').ifBlank { target }, style = listTitleStyle)
-                            Muted(target)
-                        }
-                        if (root.optBoolean("auto")) Muted("自动识别")
-                        else TextButton({ removeRoot = target }, enabled = !actions.busy) { Text("移除") }
-                    }
-                }
-            }
-        }
-        if (ignored.isNotEmpty()) item {
-            Block("已忽略目录（${ignored.size}）", "eye-off") {
-                ignored.forEach { entry ->
-                    val path = entry.text("path")
-                    Link(entry.text("name"), "恢复并重新扫描 · $path", {
-                        val drive = owner(path, drives)
-                        if (drive == null) Glyph("folder", LocalContentColor.current) else DriveLogo(drive)
-                    }) {
-                        actions.run {
-                            actions.api.request("$DISCOVERY/ignore", json("path" to path,
-                                "name" to entry.text("name"), "ignored" to false))
-                            scan = actions.api.request(DISCOVERY, JSONObject())
-                        }
-                    }
-                }
+        val strayRoots = folders["/"].orEmpty()
+        val strayIgnored = skipped["/"].orEmpty()
+        if (strayRoots.isNotEmpty() || strayIgnored.isNotEmpty()) item {
+            Block("其他目录", "folder") {
+                Muted("没有找到所属的网盘，可能已删除或改名")
+                SourceTree("/", strayRoots, strayIgnored, automatic, actions.busy, canAdd = false,
+                    mode = ::mode, remove = { removeRoot = it }, restore = ::restore, add = null)
             }
         }
     }

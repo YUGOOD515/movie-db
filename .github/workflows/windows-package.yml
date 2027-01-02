@@ -11,6 +11,7 @@ on:
       - data/**
       - desktop.py
       - desktop_window.py
+      - desktop_frame.py
       - app.py
       - services/**
       - connectors/**
