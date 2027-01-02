@@ -254,6 +254,9 @@ def removal_preview(title):
 
 def choose_artwork(title, choices):
     from app import app
+    from services import cloud_account
+    if not cloud_account.can_use_remote_artwork(app.config["DATABASE"]):
+        raise PermissionError(cloud_account.ARTWORK_PLUS_MESSAGE)
     from models.library import set_library_primary_artworks
     set_library_primary_artworks(app.config["DATABASE"], title, list(json.loads(choices).items()))
 
@@ -291,6 +294,12 @@ def home():
                 empty_state_kind=_empty_state_kind() if is_empty else "",
                 show_guide=_should_show_guide(is_empty),
             )
+            # 缺图时允许原生卡片复用设备上的候选小图，不为首页额外发起下载。
+            for rail in ("recent_added", "unwatched"):
+                for card, row in zip(page[rail], raw[rail]):
+                    if not card["poster"]:
+                        card["tmdb_id"] = row.get("tmdb_id")
+                        card["original_title"] = row.get("original_title")
         else:
             page = {"setup": True}
         theme = app.jinja_env.globals.get("android_theme", "system")

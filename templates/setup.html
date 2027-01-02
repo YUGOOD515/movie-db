@@ -4,6 +4,7 @@
 
 {% block html_attrs %} data-first-run{% endblock %}
 {% block title %}: 欢迎{% endblock %}
+{% block styles %}<link href="{{ url_for('static', filename='setup.css') }}" rel="stylesheet">{% endblock %}
 {% block main_class %}onboard-main{% endblock %}
 
 {% macro secret(name, label, autocomplete="new-password") %}
@@ -23,68 +24,53 @@
 
 {% block main %}
 <div class="onboard" data-onboard data-at="welcome">
-    {# 右侧海报墙：与 Android 共用离线海报，热门海报加载后再替换 #}
     <div class="onboard-wall" aria-hidden="true">
         <div class="onboard-wall-tilt">
             {% for col in range(6) %}
                 <div class="onboard-col" style="--col: {{ col }}">
-                    {% for row in range(7) %}
-                        <div class="onboard-tile">
-                            <img alt="" decoding="async" src="{{ url_for('static', filename='welcome/drawable-nodpi/welcome_%02d.webp'|format((col * 5 + row) % 24)) }}">
-                        </div>
-                    {% endfor %}
+                    <div class="onboard-drift">
+                        {% for row in range(7) %}
+                            <div class="onboard-tile">
+                                <img alt="" decoding="async" src="{{ url_for('static', filename='welcome/drawable-nodpi/welcome_%02d.webp'|format(((row % 4) * 6 + (col + (3 if row > 3 else 0)) % 6) * 7 % 24)) }}">
+                            </div>
+                        {% endfor %}
+                    </div>
                 </div>
             {% endfor %}
         </div>
-        <div class="onboard-scrim"></div>
+        <div class="shade cover"></div><div class="shade work"></div><div class="shade end"></div>
     </div>
+    <span class="onboard-brand">MovieDB</span>
+    {% if remote %}
+        <p class="onboard-banner">出于安全考虑，设置只能在运行 MovieDB 的电脑上完成。</p>
+    {% endif %}
 
-    <div class="onboard-stage">
-        <header class="onboard-top">
-            <span class="onboard-brand">MovieDB</span>
-            <ol class="onboard-progress" aria-label="设置进度" data-progress hidden>
-                <li data-progress-step="welcome">账号</li>
-                <li data-progress-step="drive">连接网盘</li>
-                <li data-progress-step="folders">影视目录</li>
-            </ol>
-        </header>
-
-        {% if remote %}
-            <p class="onboard-banner">{{ ui_icon('shield-check', '') }}<span>出于安全考虑，设置只能在运行 MovieDB 的电脑上完成。</span></p>
-        {% endif %}
-
-        <form class="onboard-form" data-onboard-form autocomplete="off" novalidate>
-            <section class="onboard-scene" data-scene="welcome" aria-labelledby="ob-welcome">
-                <h1 class="onboard-title" id="ob-welcome">登录 MovieDB</h1>
-                <p class="onboard-lead">自动获取海报与影视资料，智能整理你的电影和剧集。</p>
-                <p class="small text-body-secondary mb-3" role="status" data-onboard-cloud-badge hidden></p>
-                <div class="onboard-actions">
-                    {{ action('data-onboard-cloud-login', '微信 / 手机号登录', '正在打开…', 'cloud-check') }}
-                    <button class="btn onboard-link" type="button" data-onboard-pair-open>使用配对码登录</button>
-                    <button class="btn onboard-link" type="button" data-go="drive">暂不登录</button>
+    <form data-onboard-form autocomplete="off" novalidate>
+        <section class="onboard-scene" data-scene="welcome" aria-labelledby="ob-welcome">
+            <h1 class="onboard-title" id="ob-welcome">欢迎使用 MovieDB</h1>
+            <p class="onboard-lead">登录后自动补全海报、简介和演员资料。</p>
+            <div class="onboard-login">
+                {{ action('data-onboard-cloud-login', '微信 / 手机号登录', '正在打开…', '') }}
+                <button class="btn onboard-link" type="button" data-onboard-pair-open>输入配对码</button>
+                <div class="onboard-pair" data-onboard-pair hidden>
+                    <label for="ob-pair" class="visually-hidden">账号中心生成的 8 位配对码</label>
+                    <input class="form-control" id="ob-pair" data-pair-code maxlength="12" placeholder="8 位配对码" spellcheck="false">
+                    <span data-pair-message role="status">在账号中心生成，填满自动登录</span>
+                    <button class="btn onboard-link" type="button" data-pair-submit hidden>重新登录</button>
                 </div>
-                <dialog class="onboard-dialog" data-onboard-pair aria-labelledby="ob-pair">
-                    <div class="onboard-dialog-head">
-                        <h2 class="onboard-dialog-title" id="ob-pair">使用配对码登录</h2>
-                        <button class="icon-btn" type="button" data-pair-close aria-label="关闭">{{ ui_icon('x', '') }}</button>
-                    </div>
-                    <div class="onboard-dialog-body">
-                        <label class="onboard-field">
-                            <span>输入账号中心生成的 8 位配对码</span>
-                            <input class="form-control" data-pair-code maxlength="12" spellcheck="false" autofocus>
-                        </label>
-                        <p class="small text-body-secondary mb-0" data-pair-message role="status"></p>
-                    </div>
-                    <div class="onboard-dialog-foot">{{ action('data-pair-submit', '登录', '正在登录…') }}</div>
-                </dialog>
-            </section>
+                <p role="status" data-onboard-cloud-badge hidden></p>
+            </div>
+        </section>
 
-            <section class="onboard-scene" data-scene="drive" aria-labelledby="ob-drive" hidden>
+        <section class="onboard-scene" data-scene="drive" aria-labelledby="ob-drive" hidden>
+            <header>
                 <h2 class="onboard-title" id="ob-drive">连接网盘</h2>
-                <p class="onboard-lead onboard-lead-tight">选择网盘并登录。MovieDB 只读取，不会改动你的文件。</p>
-                {# 网盘横排：常用的在前，左右按钮或滑动翻看；点选后下方换成对应的登录方式 #}
+                <p class="onboard-lead">选择影片所在的位置。MovieDB 不会改动你的文件。</p>
+            </header>
+            <div class="onboard-sources">
                 <div class="drive-picker" data-drive-picker>
                     <div class="drive-picker-track" role="radiogroup" aria-label="网盘类型" data-picker-track>
+                        <span class="drive-glide" aria-hidden="true"></span>
                         {% for brand in drive_brands %}
                             <button class="drive-picker-item" type="button" role="radio" aria-checked="false" aria-label="{{ brand.name }}" title="{{ brand.name }}" data-brand="{{ brand.id }}" data-kinds="{{ brand.kinds|join(' ') }}" data-alt-label="{{ brand.alt }}">
                                 <span class="drive-picker-logo{% if not brand.logo and not brand.icon %} is-mark{% endif %}" aria-hidden="true">
@@ -92,109 +78,125 @@
                                     {%- elif brand.icon %}{{ ui_icon(brand.icon, '') }}
                                     {%- else %}{{ brand.mark }}{% endif -%}
                                 </span>
-                                <span class="drive-picker-name" aria-hidden="true">{{ brand.short }}</span>
+                                <span class="drive-picker-name" aria-hidden="true">{{ brand.short if brand.id == 'alist' else brand.name }}</span>
                             </button>
                         {% endfor %}
                     </div>
-                    <button class="icon-btn rail-nav-btn drive-picker-nav is-prev" type="button" data-picker-step="-1" aria-label="上一组" title="上一组">{{ ui_icon('chevron-left', '') }}</button>
-                    <button class="icon-btn rail-nav-btn drive-picker-nav is-next" type="button" data-picker-step="1" aria-label="下一组" title="下一组">{{ ui_icon('chevron-right', '') }}</button>
+                    <button class="btn onboard-link" type="button" data-drive-use-existing hidden>使用已添加的网盘继续</button>
                 </div>
-                <div class="onboard-fields">
+                <div class="onboard-pane">
+                    <div class="onboard-methods" role="group" aria-label="登录方式" data-methods></div>
                     {{ drive_form('setup-drive', setup=true, action=action) }}
-                </div>
-                {# 已经在用 AList / OpenList：在 AList 一项里改为导入其中的网盘，与网盘页“从 AList 导入”共用 drives.js #}
-                <div class="vstack gap-3" data-drive-import-inline hidden>
-                    <div class="onboard-field">
-                        <label for="setup-import-path">AList 配置文件</label>
-                        <input class="form-control" id="setup-import-path" type="text" value="{{ alist_path }}" placeholder="例如：C:/alist/data/data.db" autocomplete="off" spellcheck="false" data-drive-import-path>
-                        <small>AList 数据目录下的 data.db，或后台“备份”导出的 JSON，原文件不会改动。</small>
+                    <div class="vstack gap-3" data-drive-import-inline hidden>
+                        <div class="onboard-field">
+                            <label for="setup-import-path">AList 配置文件</label>
+                            <input class="form-control" id="setup-import-path" type="text" value="{{ alist_path }}" placeholder="例如：C:/alist/data/data.db" autocomplete="off" spellcheck="false" data-drive-import-path>
+                            <small>AList 数据目录下的 data.db，或后台“备份”导出的 JSON，原文件不会改动。</small>
+                        </div>
+                        <div class="drive-import-list" data-drive-import-list hidden></div>
+                        <div class="onboard-result" data-drive-import-result role="status" aria-live="polite"></div>
+                        <div class="onboard-actions">
+                            <button class="btn onboard-link onboard-btn" type="button" data-drive-import-read>读取</button>
+                            <button class="btn media-primary-action" type="button" data-drive-import-apply hidden><span>导入</span></button>
+                        </div>
                     </div>
-                    <div class="drive-import-list" data-drive-import-list hidden></div>
-                    <div class="onboard-result" data-drive-import-result role="status" aria-live="polite"></div>
-                    <div class="onboard-actions">
-                        <button class="btn onboard-link onboard-btn" type="button" data-drive-import-read>读取</button>
-                        <button class="btn media-primary-action" type="button" data-drive-import-apply hidden><span>导入</span></button>
-                    </div>
-                </div>
-                <div class="onboard-actions">
-                    <button class="btn onboard-link" type="button" data-go="welcome">上一步</button>
                     <span class="small text-body-secondary" role="status" data-probing hidden>正在检测影视资料…</span>
                 </div>
-            </section>
+            </div>
+        </section>
 
-            <section class="onboard-scene" data-scene="tmdb" aria-labelledby="ob-tmdb" hidden>
-                <p class="onboard-eyebrow">海报与资料 · TMDB</p>
-                <h2 class="onboard-title" id="ob-tmdb">获取影视资料</h2>
-                <p class="onboard-lead" data-tmdb-lead></p>
-                <div class="onboard-fields">
-                    <label class="onboard-field">
-                        <span>代理地址（可选）</span>
-                        <input class="form-control" id="ob-TMDB_PROXY" name="TMDB_PROXY" type="url" inputmode="url" placeholder="http://127.0.0.1:7890" spellcheck="false">
-                        <small>只用于访问 TMDB，填写代理软件提供的 HTTP 端口。</small>
-                    </label>
-                    <div class="form-check">
-                        <input class="form-check-input" id="ob-image_proxy" name="image_proxy" type="checkbox">
-                        <label class="form-check-label" for="ob-image_proxy">使用公共图片加速（wsrv.nl）加载海报</label>
-                    </div>
-                    {# 自己的密钥：点按钮打开居中弹窗填写并连接；内置密钥不可用、必须填写时由 setup.js 把这块直接放进表单 #}
-                    <button class="btn onboard-link onboard-token-open" type="button" data-tmdb-token-open>{{ ui_icon('key', '') }}<span>使用自己的 TMDB 密钥</span></button>
-                    <div class="vstack gap-3" data-tmdb-token-slot></div>
-                </div>
-                <div class="onboard-result" data-result="tmdb" role="status" aria-live="polite"></div>
-                <div class="onboard-actions">
-                    {{ action('data-connect="tmdb"', "连接", "正在连接…") }}
-                    <button class="btn onboard-link" type="button" data-go="welcome" data-login-again>登录 MovieDB</button>
-                    <button class="btn onboard-link" type="button" data-go="drive">上一步</button>
-                </div>
-                {# 自己的 TMDB 密钥：居中弹窗里填写并连接，连通后关闭弹窗进入下一步 #}
-                <dialog class="onboard-dialog" aria-labelledby="ob-tmdb-dialog-title" data-tmdb-dialog>
-                    <div class="onboard-dialog-head">
-                        <h2 class="onboard-dialog-title" id="ob-tmdb-dialog-title">使用自己的 TMDB 密钥</h2>
-                        <button type="button" class="btn-close" aria-label="关闭" data-tmdb-dialog-close></button>
-                    </div>
-                    <div class="onboard-dialog-body" data-tmdb-dialog-body>
-                    <div class="vstack gap-3" data-tmdb-token>
-                        <div class="onboard-field">
-                            <label for="ob-TMDB_TOKEN">API 读访问令牌或 API Key</label>
-                            {{ secret("TMDB_TOKEN", "API 读访问令牌或 API Key") }}
+        <section class="onboard-scene" data-scene="tmdb" aria-labelledby="ob-tmdb" hidden>
+            <header>
+                <h2 class="onboard-title" id="ob-tmdb">补全影视资料</h2>
+                <p class="onboard-lead">配置资料来源，导入影片时自动补全信息。</p>
+            </header>
+            <div class="onboard-pane onboard-providers">
+                <section aria-labelledby="tmdb-heading">
+                    <header>
+                        <h3 id="tmdb-heading">TMDB</h3>
+                        <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener" aria-label="申请 TMDB 密钥">申请密钥 {{ ui_icon('external-link') }}</a>
+                    </header>
+                    <p>获取海报、剧情简介和演职员信息。</p>
+                    {{ secret("TMDB_TOKEN", "API 读访问令牌或 API Key") }}
+                    <details>
+                        <summary>{{ ui_icon("chevron-right") }} 网络代理</summary>
+                        <label class="onboard-field">
+                            <span>代理地址（可选）</span>
+                            <input class="form-control" name="TMDB_PROXY" type="url" inputmode="url" placeholder="http://127.0.0.1:7890" spellcheck="false">
+                        </label>
+                        <div class="form-check">
+                            <input class="form-check-input" id="ob-image_proxy" name="image_proxy" type="checkbox">
+                            <label class="form-check-label" for="ob-image_proxy">使用公共图片加速（wsrv.nl）加载海报</label>
                         </div>
-                        <ol class="onboard-howto">
-                            <li>在 <a href="https://www.themoviedb.org/signup" target="_blank" rel="noopener">themoviedb.org</a> 注册并登录。</li>
-                            <li>打开 <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">设置 → API</a>，申请个人用途的 API。</li>
-                            <li>复制“API 读访问令牌”（API Read Access Token）或 32 位的 API Key。</li>
-                        </ol>
-                    </div>
-                    <div class="onboard-result" data-result="tmdb" role="status" aria-live="polite"></div>
-                    </div>
-                    <div class="onboard-dialog-foot">
-                        <button class="btn onboard-link" type="button" data-tmdb-dialog-close>取消</button>
-                        {{ action('data-connect="tmdb"', "连接", "正在连接…") }}
-                    </div>
-                </dialog>
-            </section>
-
-            <section class="onboard-scene" data-scene="folders" aria-labelledby="ob-folders" hidden>
-                <h2 class="onboard-title" id="ob-folders">选择影视目录</h2>
-                <p class="onboard-lead onboard-lead-tight">选中电影或剧集所在的目录，子目录也会一起扫描。每个目录都可以单独设置是否自动导入。</p>
-                <p class="small text-body-secondary" role="status" data-image-warning hidden>影视资料已连接，海报暂时无法加载。稍后可在设置中调整图片线路。</p>
-                <ul class="list-unstyled mb-0" data-setup-folders></ul>
-                <div class="onboard-result" data-result="save" role="status" aria-live="polite"></div>
+                    </details>
+                    <div class="onboard-result" data-result="tmdb" role="status"></div>
+                </section>
+                <section aria-labelledby="mdb-heading">
+                    <header>
+                        <h3 id="mdb-heading">MDBList</h3><span>可选</span>
+                        <a href="https://mdblist.com/preferences/" target="_blank" rel="noopener" aria-label="申请 MDBList 密钥">申请密钥 {{ ui_icon("external-link") }}</a>
+                    </header>
+                    <p>补充烂番茄、Metacritic 等平台的评分。</p>
+                    {{ secret("MDBLIST_APIKEY", "MDBList API Key") }}
+                    <div class="onboard-result" data-result="mdblist" role="status"></div>
+                </section>
                 <div class="onboard-actions">
-                    {{ action('data-start-library hidden', "开始建立媒体库", "正在保存…") }}
-                    <button type="button" class="btn media-primary-action d-inline-flex align-items-center gap-2" data-pick-folder>{{ ui_icon('folder', '') }}<span>选择目录</span></button>
-                    <button type="button" class="btn onboard-link" data-later>稍后选择</button>
-                    <button type="button" class="btn onboard-link" data-go="drive">上一步</button>
+                    {{ action('data-connect="tmdb"', "检测密钥", "正在检测…", "") }}
+                    <button class="btn onboard-link" type="button" data-login-again>登录 MovieDB</button>
                 </div>
-                {% include "_tmdb_credit.html" %}
-            </section>
-        </form>
-    </div>
+            </div>
+        </section>
+
+        <section class="onboard-scene" data-scene="folders" aria-labelledby="ob-folders" hidden>
+            <header>
+                <h2 class="onboard-title" id="ob-folders">选择影视目录</h2>
+                <p class="onboard-lead">点名称选择目录，点箭头查看下级。扫描时会包含所有子目录。</p>
+            </header>
+            <div class="folder-stage" data-folders data-url="{{ url_for('browse_discovery_folders') }}">
+                <div class="folder-picker">
+                    <header>
+                        <span data-mount-icon></span>
+                        <label class="visually-hidden" for="setup-mount">切换网盘</label>
+                        <select id="setup-mount" data-ui-select data-mount disabled></select>
+                        <button class="btn onboard-link" type="button" data-add-drive>添加网盘</button>
+                        <button class="btn onboard-link" type="button" data-providers>影视资料</button>
+                    </header>
+                    <div class="folder-cols" data-cols></div>
+                </div>
+                <aside class="folder-selection">
+                    <div data-suggestions></div>
+                    <div data-picked hidden>
+                        <header><strong data-count></strong><span>自动导入</span></header>
+                        <ul class="list-unstyled" data-tray></ul>
+                    </div>
+                    <p class="small text-body-secondary" role="status" data-image-warning hidden>海报暂时无法加载，稍后可在设置中调整图片线路。</p>
+                </aside>
+            </div>
+            <div class="onboard-result" data-result="save" role="status"></div>
+        </section>
+
+        <section class="onboard-scene" data-scene="done" aria-labelledby="ob-done" hidden>
+            <h2 class="onboard-title" id="ob-done">片库正在成形</h2>
+            <p class="onboard-lead d-flex align-items-center gap-2" role="status"><span class="spinner-border spinner-border-sm" hidden></span><span data-scan></span></p>
+            {% include "_tmdb_credit.html" %}
+        </section>
+
+        <footer class="onboard-dock">
+            <button class="btn onboard-link" type="button" data-back>{{ ui_icon('chevron-left') }} 返回</button>
+            <ol class="onboard-progress" aria-label="设置进度" data-progress>
+                <li data-progress-step="welcome">账号</li>
+                <li data-progress-step="drive">连接网盘</li>
+                <li data-progress-step="tmdb" hidden>影视资料</li>
+                <li data-progress-step="folders">影视目录</li>
+            </ol>
+            {{ action('data-next', '暂不登录', '正在保存…', cls='btn') }}
+        </footer>
+    </form>
 </div>
-{% include "_root_browser.html" %}
 {% endblock %}
 
 {% block scripts %}
     <script src="{{ url_for('static', filename='drives.js') }}"></script>
-    <script src="{{ url_for('static', filename='root-browser.js') }}"></script>
+    <script src="{{ url_for('static', filename='setup-folders.js') }}"></script>
     <script src="{{ url_for('static', filename='setup.js') }}"></script>
 {% endblock %}

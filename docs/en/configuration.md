@@ -17,7 +17,7 @@ Once the library exists, **Manage → Settings** (管理 → 设置, `/settings`
 
 | Tab | Contents |
 |---|---|
-| Cloud Service (云服务) | Account & subscription (WeChat/phone sign-in, pairing code, redeem codes, AI quota), privacy & diagnostics |
+| Cloud Service (云服务) | Account & subscription (WeChat/phone sign-in, pairing code, redeem codes, devices and Plus benefits), privacy & diagnostics |
 | Connection (连接) | Player, ffprobe, cloud read-only snapshot, local port |
 | Data providers (数据提供商) | TMDB, MDBList, IMDb data |
 | AI | Provider, model, endpoint, concurrency and more |
@@ -184,4 +184,4 @@ Free API tiers are limited, so every external request goes through `connectors/t
 
 MDBList usage and cache are persisted in `local.db` in the data directory (`MOVIEDB_LOCAL_DATABASE` overrides it). Accounts are distinguished by credential hashes; keys are not stored. Configure the budget for your plan and leave room for other clients using the same account. Queued requests recheck service cooldowns, streaming responses retain their slots until consumed, and live settings changes preserve in-flight requests and cooldowns.
 
-When the AI quota runs out, recognition falls back to rule results and says so in the scan message. Those results are cached as “AI not used”, so a later scan fills them in once the quota is back; fallback results are never treated as final.
+Cloud AI uses rate limits without a fixed request allowance. When throttled or out of personal API credits, recognition falls back to rule results and says so in the scan message. Those results are cached as “AI not used”, so a later scan fills them in once the quota is back; fallback results are never treated as final.

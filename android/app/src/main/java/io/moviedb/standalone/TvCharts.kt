@@ -352,7 +352,6 @@ internal fun TvChartsPage(
                                 ChartFilter(page.rows("countries"), "全部地区", country) {
                                     load("/tv/charts?period=$period&genre=$genre&country=$it")
                                 }
-                                if (loading) CircularProgressIndicator(Modifier.size(18.dp))
                             }
                         }
                         val meta = buildList {
@@ -364,7 +363,7 @@ internal fun TvChartsPage(
                             if (updated.isNotBlank()) add(if (stale) "$updated（离线缓存）" else updated)
                         }.joinToString(" · ")
                         Text(
-                            meta,
+                            if (loading && pending != nextUrl) "正在更新榜单…" else meta,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall.tabular
                         )
@@ -397,12 +396,7 @@ internal fun TvChartsPage(
                     }
                     if (nextUrl.isNotBlank() && pending == nextUrl) {
                         items(columns + (columns - rail.size % columns) % columns, contentType = { "placeholder" }) {
-                            val tone = MaterialTheme.colorScheme.surfaceContainer
-                            Column(Modifier.padding(top = if (wide) 10.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(tone, MaterialTheme.shapes.small))
-                                Box(Modifier.fillMaxWidth(.8f).height(14.dp).background(tone, MaterialTheme.shapes.small))
-                                Box(Modifier.fillMaxWidth(.5f).height(12.dp).background(tone, MaterialTheme.shapes.small))
-                            }
+                            PosterSkeleton(Modifier.padding(top = if (wide) 10.dp else 0.dp))
                         }
                     } else if (nextUrl.isNotBlank()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {

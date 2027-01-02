@@ -93,7 +93,7 @@ internal fun Management(path: String, service: LocalService, host: MainActivity,
         val page = data
         when {
             failure -> Button({ revision++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
-            page == null -> if (LocalPageActive.current) CircularProgressIndicator(Modifier.align(Alignment.Center))
+            page == null -> if (LocalPageActive.current) ManagementSkeleton(path, back)
             path == "/media" -> ArtworkEditor(page, actions, host)
             path == "/settings" -> Preferences(page, actions, themeMode, onThemeChange, split, onSourceEditor, initialSection, onSectionConsumed)
             path == "/tasks" -> TaskList(page, actions)
@@ -538,7 +538,7 @@ internal fun CloudAccountBlock(cloud: JSONObject?, actions: Actions) {
     }
     Block("账号与订阅", "cloud-check") {
         if (!signedIn || account == null) {
-            Muted("登录后可使用 TMDB 加速通道和内置 AI 识别额度。Plus 另享多平台评分。")
+            Muted("登录后可使用云端影视资料和 AI 识别。Plus 可绑定 10 台设备，云端 AI 和影视资料请求速率上限提升至普通版的 5 倍，还能自动纠错、挑选图片和查看多平台评分。")
             if (tablet) {
                 Button({ scanning = true }, Modifier.fillMaxWidth(), enabled = !actions.busy) {
                     Text("微信扫码登录")
@@ -571,16 +571,13 @@ internal fun CloudAccountBlock(cloud: JSONObject?, actions: Actions) {
         } else {
             val plus = account.optBoolean("active_plus")
             val name = account.text("display_name").ifBlank { account.text("wb_uid").take(8) }
-            val quota = account.optJSONObject("quota")
-            val remaining = quota?.optInt("remaining") ?: 0
-            val used = quota?.optInt("used") ?: 0
-            val limit = quota?.optInt("limit") ?: 0
             Text(
                 "${if (plus) "MovieDB Plus 订阅" else "免费基础版"} · $name",
                 style = listTitleStyle,
                 fontWeight = FontWeight.SemiBold,
             )
-            Muted("内置 AI 额度：剩余 $remaining 次（本周期已用 $used / $limit 次）")
+            Muted(if (plus) "已开启自动纠错、图片挑选与多平台评分，可绑定 10 台设备。谢谢你的支持！" else "普通版可绑定 2 台设备。Plus 可绑定 10 台设备，云端 AI 和影视资料请求速率上限提升至普通版的 5 倍，还能自动纠错、挑选图片和查看多平台评分。")
+            if (!plus) Muted("MovieDB 还在内测。你的捐赠能帮助我们继续开发，也能分担云服务、带宽和大语言模型的费用。")
             Input("兑换内测码 / 订阅码", redeemCode) { redeemCode = it }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({
@@ -593,7 +590,7 @@ internal fun CloudAccountBlock(cloud: JSONObject?, actions: Actions) {
                 TextButton({
                     actions.run {
                         actions.api.request("/cloud/status?refresh=1")
-                        actions.toast("已同步最新订阅与额度")
+                        actions.toast("已同步最新权益")
                         actions.refresh()
                     }
                 }, enabled = !actions.busy) { Text("刷新") }

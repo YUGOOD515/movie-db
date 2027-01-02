@@ -136,6 +136,15 @@ private enum class ArtworkKind(val group: String, val field: String, val label: 
 @Composable
 internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivity, fromDetail: Boolean = false, close: () -> Unit) {
     val selected = media.text("media_id")
+    val allowed by produceState<Boolean?>(null, selected) {
+        value = try {
+            actions.api.request("/cloud/status").optJSONObject("account")?.optBoolean("active_plus") == true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
+        }
+    }
     val choices = remember { mutableStateMapOf<String, Int>() }
     var removal by remember { mutableStateOf<JSONObject?>(null) }
     var remoteCatalog by remember { mutableStateOf<JSONObject?>(null) }
@@ -171,31 +180,38 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
                             }
                         }
                     }
-                    val images = options.getValue(kind)
-                    if (images.isEmpty()) Box(Modifier.height(138.dp), contentAlignment = Alignment.CenterStart) {
-                        Muted("暂无可选${kind.label}")
-                    }
-                    else key(kind) {
-                        LazyRow(Modifier.height(138.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(images) { image ->
-                                val pos = image.optInt("image_position")
-                                val active = pos == (choices[kind.field] ?: 1)
-                                val radius = MaterialTheme.shapes.small
-                                val poster = kind == ArtworkKind.Poster
-                                Box(Modifier.width(if (poster) 92.dp else 158.dp)
-                                    .aspectRatio(if (poster) 2f/3 else 16f/9).clip(radius)
-                                    .background(if (kind == ArtworkKind.Logo) Color(0xff77787a) else Color(0xff343538))
-                                    .semantics { contentDescription = "${kind.label} $pos" }
-                                    .selectable(active, enabled = !actions.busy, role = Role.RadioButton) {
-                                        if (pos == 1) choices.remove(kind.field) else choices[kind.field] = pos
-                                    }) {
-                                    Artwork(image.text("local_path"), Modifier.fillMaxSize()
-                                        .padding(if (kind == ArtworkKind.Logo) 8.dp else 0.dp), kind == ArtworkKind.Logo)
-                                    if (active) {
-                                        Box(Modifier.matchParentSize().border(2.dp, ink, radius))
-                                        Glyph("check", Color.Black, Modifier.align(Alignment.TopEnd).padding(6.dp)
-                                            .background(Color.White, CircleShape).padding(3.dp).size(15.dp))
+                    if (allowed == null) {
+                        Muted("正在读取账号权益…")
+                    } else if (allowed != true) {
+                        Muted("每一张候选图片都需要服务器存储和网络带宽。捐赠支持 MovieDB 并开启 Plus 后，就可以挑选海报、无字海报、背景图和 Logo。")
+                        TextButton({ close(); actions.open("/settings/cloud") }) { Text("了解 Plus") }
+                    } else {
+                        val images = options.getValue(kind)
+                        if (images.isEmpty()) Box(Modifier.height(138.dp), contentAlignment = Alignment.CenterStart) {
+                            Muted("暂无可选${kind.label}")
+                        }
+                        else key(kind) {
+                            LazyRow(Modifier.height(138.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(images) { image ->
+                                    val pos = image.optInt("image_position")
+                                    val active = pos == (choices[kind.field] ?: 1)
+                                    val radius = MaterialTheme.shapes.small
+                                    val poster = kind == ArtworkKind.Poster
+                                    Box(Modifier.width(if (poster) 92.dp else 158.dp)
+                                        .aspectRatio(if (poster) 2f/3 else 16f/9).clip(radius)
+                                        .background(if (kind == ArtworkKind.Logo) Color(0xff77787a) else Color(0xff343538))
+                                        .semantics { contentDescription = "${kind.label} $pos" }
+                                        .selectable(active, enabled = !actions.busy, role = Role.RadioButton) {
+                                            if (pos == 1) choices.remove(kind.field) else choices[kind.field] = pos
+                                        }) {
+                                        Artwork(image.text("local_path"), Modifier.fillMaxSize()
+                                            .padding(if (kind == ArtworkKind.Logo) 8.dp else 0.dp), kind == ArtworkKind.Logo)
+                                        if (active) {
+                                            Box(Modifier.matchParentSize().border(2.dp, ink, radius))
+                                            Glyph("check", Color.Black, Modifier.align(Alignment.TopEnd).padding(6.dp)
+                                                .background(Color.White, CircleShape).padding(3.dp).size(15.dp))
+                                        }
                                     }
                                 }
                             }
@@ -203,7 +219,7 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         if (!fromDetail) TextButton({ close(); actions.open(media.text("detail_url")) }, enabled = !actions.busy) { Text("查看详情") }
-                        TextButton({
+                        if (allowed == true) TextButton({
                             actions.run {
                                 remoteCatalog = actions.api.request("/manager/$selected/artwork/remote")
                             }
@@ -217,7 +233,7 @@ internal fun ArtworkDialog(media: JSONObject, actions: Actions, host: MainActivi
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     TextButton({ host.exportArtwork(current(kind)) }, enabled = current(kind).isNotBlank()) { Text("保存原图") }
-                    Button({ actions.run {
+                    if (allowed == true) Button({ actions.run {
                         nativeCall("choose_artwork", selected, JSONObject(choices).toString())
                         close()
                         actions.refresh()

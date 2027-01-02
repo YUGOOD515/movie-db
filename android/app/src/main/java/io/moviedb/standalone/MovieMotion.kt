@@ -49,6 +49,7 @@ internal fun rememberArtworkClick(item: org.json.JSONObject, open: (String, Artw
 
 internal class TitleMotion(val origin: ArtworkOrigin?) {
     val entered = Animatable(0f)
+    val skeletonOpacity = Animatable(0f)
     val moving by derivedStateOf { entered.value < 1f }
 }
 

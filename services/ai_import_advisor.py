@@ -959,9 +959,9 @@ def build_overview(database) -> dict:
             "unlimited": ai_mode in ("plus", "account", "unlimited_free", "byok"),
             "label": {
                 "byok": "自定义 AI",
-                "plus": "无限量 AI · Plus",
-                "account": "无限量 AI",
-                "unlimited_free": "无限量 AI",
+                "plus": "AI · Plus",
+                "account": "云端 AI",
+                "unlimited_free": "AI 体验",
             }.get(ai_mode, "智能方案引擎"),
         },
         "issue_count": len(issues),
@@ -1242,7 +1242,7 @@ def apply_option(database, image_root, *, issue_id: str, option_id: str = "", ac
 
 
 def _parse_chat_intent(message: str, issue_id: str | None) -> dict:
-    """自然语言意图解析：优先走无限量 AI，不可用时无缝回退精准中文规则解析。"""
+    """自然语言意图解析：优先走AI，不可用时无缝回退精准中文规则解析。"""
     text = (message or "").strip()
     if llm.is_configured():
         try:

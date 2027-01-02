@@ -90,6 +90,9 @@
 {% endmacro %}
 
 {% macro artwork_menu(item, image_type, label, menu_class="dropdown-menu-end") %}
+    {% if not artwork_allowed %}
+    {% if not read_only %}<button class="btn btn-sm artwork-menu-btn text-nowrap" type="button" data-bs-toggle="modal" data-bs-target="#artwork-plus">{{ label }}</button>{% endif %}
+    {% else %}
     {% set candidates = item.image_options[image_type] %}
     <div class="dropdown">
         <button class="btn btn-sm artwork-menu-btn d-inline-flex align-items-center gap-1 text-nowrap" type="button" data-bs-toggle="dropdown" aria-expanded="false"{% if candidates|length < 2 %} disabled{% endif %}>
@@ -131,6 +134,7 @@
             </div>
         {% endif %}
     </div>
+    {% endif %}
 {% endmacro %}
 
 {% macro artwork_download(path, image_type, label) %}
@@ -157,7 +161,7 @@
                 </div>
                 <div class="flex-shrink-0 d-flex align-items-center gap-2">
                     {% if not read_only and item.tmdb_id %}
-                        <button class="btn btn-sm artwork-menu-btn d-inline-flex align-items-center gap-1 text-nowrap" type="button" data-remote-artwork-open data-title-id="{{ item.media_id }}" data-title-name="{{ item.name }}" title="在线检索该作品全部高清海报、无字封面与剧照">
+                        <button class="btn btn-sm artwork-menu-btn d-inline-flex align-items-center gap-1 text-nowrap" type="button" {% if artwork_allowed %}data-remote-artwork-open{% else %}data-bs-toggle="modal" data-bs-target="#artwork-plus"{% endif %} data-title-id="{{ item.media_id }}" data-title-name="{{ item.name }}" title="在线检索该作品全部高清海报、无字封面与剧照">
                             {{ ui_icon('images', '') }}<span>更多图片</span>
                         </button>
                     {% endif %}

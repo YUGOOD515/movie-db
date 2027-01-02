@@ -214,12 +214,10 @@ internal fun TvBackdropBox(
     isPortraitBackdrop: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val ink = MaterialTheme.colorScheme.onSurface
     Box(
         modifier.background(MaterialTheme.colorScheme.surfaceContainer),
         contentAlignment = Alignment.Center
     ) {
-        Glyph("tv", ink.copy(.28f), Modifier.size(28.dp))
         if (backdropUrl.isNotBlank()) {
             if (isPortraitBackdrop) {
                 val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

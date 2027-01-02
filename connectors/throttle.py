@@ -102,21 +102,26 @@ def _llm_policy() -> Policy:
     if not os.environ.get("LLM_API_KEY", "").strip():
         from services import cloud_account
         if cloud_account.can_use_llm_cloud():
-            return Policy(rate=6, burst=2, concurrency=6, max_wait=90)
+            rate = {"plus": 5, "account": 1}.get(cloud_account.llm_cloud_mode(), 0.5)
+            return Policy(rate=rate, burst=1, concurrency=6, max_wait=90)
     return Policy(rate=_env_float("LLM_RPM", 10) / 60, burst=1,
                   concurrency=max(1, min(500, int(_env_float("LLM_CONCURRENCY", 2)))), max_wait=90)
 
 
 def _policies() -> dict[str, Policy]:
+    from services import cloud_account
+
+    plus = cloud_account.llm_cloud_mode() == "plus"
+    tmdb_rate = (20 if plus else 4) if cloud_account.can_use_tmdb_cloud() else 30
     drive = Policy(
         rate=_env_float("DRIVE_RATE", 20), burst=1,
         concurrency=max(1, min(16, int(_env_float("DRIVE_CONCURRENCY", 4)))), max_wait=30,
     )
     return {
         # Conservative pacing without stored burst tokens; all application paths share it.
-        "tmdb": Policy(rate=min(30, _env_float("TMDB_RATE", 25)), burst=1, concurrency=16, max_wait=30),
+        "tmdb": Policy(rate=min(tmdb_rate, _env_float("TMDB_RATE", 25)), burst=1, concurrency=16, max_wait=30),
         "tmdb-image": Policy(rate=20, burst=1, concurrency=6, max_wait=30),
-        "tmdb-cloud-image": Policy(rate=10, burst=1, concurrency=12, max_wait=30),
+        "tmdb-cloud-image": Policy(rate=20 if plus else 5, burst=1, concurrency=12, max_wait=30),
         "alist": drive,
         "drive": drive, "quark": drive, "baidu": drive, "onedrive": drive, "gdrive": drive,
         # 115 开放平台对频率敏感，与 OpenList 默认值一致：每秒 1 次

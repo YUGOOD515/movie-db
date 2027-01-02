@@ -372,10 +372,7 @@ def test_llm(form: dict) -> dict:
             return {"ok": False, "message": str(error)}
         except requests.RequestException as error:
             return {"ok": False, "message": _network_message(error, "云端 AI")}
-        rem = (result.get("quota") or {}).get("remaining")
         details = ["云端托管 AI", result["model"], f"{result['elapsed']:g} 秒"]
-        if rem is not None:
-            details.append(f"剩余 {rem} 次")
         return {"ok": True, "message": "已连接", "details": details, "warnings": []}
     if not base:
         raise SetupError("请选择平台或填写接口地址。")
@@ -555,7 +552,7 @@ def save(form: dict, database: Path) -> dict:
     if form.get("image_proxy"):
         updates["TMDB_IMAGE_ORIGIN"] = tmdb.WSRV_IMAGE_ORIGIN
 
-    # AI 识别与 MDBList 已移出首次引导（改在设置页开启）；表单带了开关时才处理，避免清掉已有配置。
+    # 可选服务仅在提交相应开关时更新，首次引导留空不清除已有配置。
     if "ai_enabled" in form:
         updates.update(_ai_updates(form))
     if "mdblist_enabled" in form:

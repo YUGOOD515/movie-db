@@ -6,6 +6,7 @@ import android.graphics.BitmapShader
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Shader
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -80,6 +81,7 @@ import kotlin.math.roundToInt
 
 private val posterEaseOut = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private val posterBg = Color(0xff101114)
+private const val GUIDE_INPUT_GAP_MS = 400L
 private val sCurveT = floatArrayOf(0f, 0.2f, 0.4f, 0.6f, 0.8f, 1f)
 private val sCurveV = floatArrayOf(0f, 0.10f, 0.35f, 0.65f, 0.90f, 1f)
 
@@ -306,11 +308,7 @@ private suspend fun decodeAssetSlide(context: android.content.Context, path: Str
     }
 
 @Composable
-internal fun PosterGuideOverlay(
-    visible: Boolean,
-    onFinish: suspend () -> Unit
-) {
-    if (!visible) return
+internal fun PosterGuideOverlay(onFinish: suspend () -> Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val motion = motionEnabled()
@@ -320,71 +318,62 @@ internal fun PosterGuideOverlay(
     val ratio = if (isTablet) 16f / 10f else 4f / 5f
 
     var index by rememberSaveable { mutableIntStateOf(0) }
-    var lockUntil by remember { mutableLongStateOf(0L) }
+    var target by remember { mutableIntStateOf(index) }
+    var lastInputAt by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     var leaving by remember { mutableStateOf(false) }
-    val decoded = remember(isTablet) { mutableStateMapOf<Int, DecodedSlide>() }
+    val decoded = remember(isTablet) { mutableStateMapOf<Int, DecodedSlide?>() }
 
-    // 首次出现整页淡入 400ms；点「进入媒体库」整页淡出 240ms
-    val pageAlpha = remember { Animatable(if (motion) 0f else 1f) }
-    LaunchedEffect(motion) {
-        if (motion) pageAlpha.animateTo(1f, tween(400, easing = posterEaseOut))
-        else pageAlpha.snapTo(1f)
-    }
-
-    // 首屏立即解码第 1 张，随后空闲预载第 2、3 张
+    // 恢复时优先加载当前页。每张只解码一次，失败时仍可阅读文字并继续。
     LaunchedEffect(slides) {
-        decoded[0] = decodeAssetSlide(context, slides[0].assetPath) ?: return@LaunchedEffect
+        val first = index
+        decoded[first] = decodeAssetSlide(context, slides[first].assetPath)
         delay(200)
-        for (i in 1..slides.lastIndex) {
-            if (!decoded.containsKey(i)) {
-                decodeAssetSlide(context, slides[i].assetPath)?.let { decoded[i] = it }
-            }
+        for (i in slides.indices) {
+            if (i != first) decoded[i] = decodeAssetSlide(context, slides[i].assetPath)
         }
     }
 
-    fun tryGo(target: Int) {
-        val next = target.coerceIn(0, slides.lastIndex)
-        if (next == index || leaving) return
-        val now = System.currentTimeMillis()
-        if (now < lockUntil) return
-        // 下一张未解码完时先停在当前页，不露空白。
-        if (!decoded.containsKey(next)) {
-            scope.launch {
-                decodeAssetSlide(context, slides[next].assetPath)?.let {
-                    decoded[next] = it
-                    if (!leaving && next != index) {
-                        lockUntil = System.currentTimeMillis() + 300L
-                        index = next
-                    }
-                }
-            }
-            return
+    // 等目标页准备好再翻页，首屏和翻页都从此时开始防连点。
+    val prepared = decoded.containsKey(target)
+    LaunchedEffect(slides, target, prepared) {
+        if (prepared) {
+            index = target
+            lastInputAt = SystemClock.uptimeMillis()
         }
-        lockUntil = now + 300L
-        index = next
     }
 
-    fun finish() {
-        if (leaving || System.currentTimeMillis() < lockUntil) return
+    val currentIndex = index
+    fun acceptInput(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        val paused = now - lastInputAt >= GUIDE_INPUT_GAP_MS
+        // 被拦下的点击也要重新计时，否则一直连点仍能逐页触发，甚至直接完成引导。
+        lastInputAt = now
+        return paused && !leaving && currentIndex == index && target == index && decoded.containsKey(index)
+    }
+
+    fun tryGo(next: Int) {
+        if (acceptInput()) target = next
+    }
+
+    fun nextOrFinish() {
+        if (currentIndex < slides.lastIndex) return tryGo(currentIndex + 1)
+        if (!acceptInput()) return
         leaving = true
         scope.launch {
-            if (motion) pageAlpha.animateTo(0f, tween(240, easing = posterEaseOut))
-            onFinish()
+            if (!onFinish()) leaving = false
         }
     }
 
     // 第 2、3 页按返回键回看上一页；第 1 页交还系统默认行为。
-    BackHandler(enabled = index > 0 && !leaving) {
-        tryGo(index - 1)
+    BackHandler(enabled = index > 0) {
+        tryGo(currentIndex - 1)
     }
 
-    val currentIndex = index.coerceIn(0, slides.lastIndex)
     var dragAccum by remember { mutableFloatStateOf(0f) }
 
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .alpha(pageAlpha.value)
             .background(posterBg)
             .pointerInput(currentIndex, slides.size) {
                 detectHorizontalDragGestures(
@@ -449,7 +438,7 @@ internal fun PosterGuideOverlay(
                             motion = motion,
                             enabled = !leaving,
                             modifier = Modifier.widthIn(max = 360.dp),
-                            onNext = { if (currentIndex < slides.lastIndex) tryGo(currentIndex + 1) else finish() }
+                            onNext = ::nextOrFinish
                         )
                     }
                 }
@@ -514,7 +503,7 @@ internal fun PosterGuideOverlay(
                                 label = if (currentIndex == slides.lastIndex) "进入媒体库" else "下一步",
                                 enabled = !leaving,
                                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                                onClick = { if (currentIndex < slides.lastIndex) tryGo(currentIndex + 1) else finish() }
+                                onClick = ::nextOrFinish
                             )
                         }
                     } else {
@@ -541,7 +530,7 @@ internal fun PosterGuideOverlay(
                                 motion = motion,
                                 enabled = !leaving,
                                 modifier = Modifier.widthIn(max = 576.dp),
-                                onNext = { if (currentIndex < slides.lastIndex) tryGo(currentIndex + 1) else finish() }
+                                onNext = ::nextOrFinish
                             )
                         }
                     }
@@ -554,7 +543,7 @@ internal fun PosterGuideOverlay(
 @Composable
 private fun PosterAmbientBackdrop(
     slides: List<PosterSlide>,
-    decoded: Map<Int, DecodedSlide>,
+    decoded: Map<Int, DecodedSlide?>,
     currentIndex: Int,
     stageHeight: Dp,
     motion: Boolean,
@@ -635,7 +624,7 @@ private fun PosterAmbientBackdrop(
 @Composable
 private fun PosterVisualFrame(
     slides: List<PosterSlide>,
-    decoded: Map<Int, DecodedSlide>,
+    decoded: Map<Int, DecodedSlide?>,
     currentIndex: Int,
     width: Dp,
     height: Dp,
@@ -1072,7 +1061,7 @@ private fun PosterPrimaryButton(
             disabledContentColor = posterBg
         )
     ) {
-        Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(if (enabled) label else "正在打开…", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -1106,7 +1095,7 @@ private fun PosterGuideCopyAndAction(
 }
 
 // ---------------------------------------------------------------------------
-// 极简空库落点页（看完三页海报引导后，库里尚无作品时展示）
+// 空库落点页。正在建库时保留首页轮廓，停下后显示对应的操作提示。
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -1146,6 +1135,20 @@ internal fun EmptyFallbackHome(
         onAutoRefresh()
     }
 
+    val preparing = isActive || emptyKind == "importing"
+    LaunchedEffect(isActive, emptyKind, foreground, island.synced, island.stale) {
+        if (foreground && island.synced && !island.stale && !isActive && emptyKind == "importing") {
+            // 任务结束但未匹配到作品时，重新区分空目录和待确认，不能一直停在准备态。
+            onAutoRefresh()
+        }
+    }
+    if (preparing) {
+        HomeSkeleton()
+        val radius = with(LocalDensity.current) { 326.dp.toPx() }
+        Spacer(Modifier.fillMaxSize().background(Brush.radialGradient(
+            0f to bg, .48f to bg.copy(.94f), 1f to bg.copy(.12f), radius = radius
+        )))
+    }
     val topSafe = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
     Box(
         Modifier
@@ -1164,7 +1167,6 @@ internal fun EmptyFallbackHome(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // 后台仍在扫描或导入时，始终保持平静顺畅的准备态，不把零星待核对项以错误形式抛到首页。
-            val preparing = isActive || emptyKind == "importing"
             when {
                 preparing -> {
                     val hasImport = maxTitles > 0 || island.tasks.any {
@@ -1177,9 +1179,8 @@ internal fun EmptyFallbackHome(
                         recognizing -> "正在识别片源并准备首批海报…"
                         else -> "正在扫描片源目录，影片入库后会立即呈现"
                     }
-                    CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.4.dp, color = ink, trackColor = ink.copy(.18f))
-                    Spacer(Modifier.height(16.dp))
-                    Text("正在准备你的媒体库", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = ink, textAlign = TextAlign.Center)
+                    Text("正在准备你的媒体库", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = ink, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
                     Text(subtitle, fontSize = 14.sp, lineHeight = 22.sp, color = ink.copy(.72f), textAlign = TextAlign.Center)
                     Spacer(Modifier.height(24.dp))

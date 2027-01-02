@@ -15,7 +15,9 @@ GitHub Releases 按架构分别提供 `arm64-v8a` 与 `x86_64` 正式 APK，均�
 
 在 `android/` 下执行 `.\gradlew.bat :app:assembleArm64Debug :app:assembleArm64LibraryTest`。日用「MovieDB」用同签名的 debug 包覆盖安装，保留全部数据。开发验证、重置和片库副本测试均使用烧瓶图标的「MovieDB 测试」。两者各有独立的私有目录。不要把日用版的凭据或配置复制到测试版。连接同一云账号或网盘时，线上操作仍会影响同一账号或网盘。
 
-需要重做引导时，在系统应用管理中对「MovieDB 测试」清除全部数据，或确认目标设备后执行 `adb -s <序列号> shell pm clear io.moviedb.standalone.librarytest`。日用版签名冲突时停止更新并检查签名，保留原安装。
+要从首次配置重新开始，确认目标设备后，在仓库根目录运行 `uv run --no-project python scripts/reset_android_test.py --serial <序列号>`。脚本通过 `adb shell pm clear` 清除当前 Android 用户下「MovieDB 测试」的全部应用数据，包括登录状态、网盘配置、本地媒体库和缓存，然后重新启动测试版。保留已安装的 APK，不影响日用版或网盘上的文件。未设置 `ANDROID_HOME` 时使用仓库的 `.cache/android/sdk`。
+
+日用版签名冲突时停止更新并检查签名，保留原安装。
 
 ## 授权回跳复测
 

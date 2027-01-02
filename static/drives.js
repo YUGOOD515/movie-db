@@ -43,7 +43,7 @@
         local: "本机", quark: "夸克", quark_tv: "夸克", uc: "UC", uc_tv: "UC", aliyun: "阿里", baidu: "百度",
         pan115: "115", pan123: "123", onedrive: "OneDrive", gdrive: "Google", webdav: "WebDAV", alist: "*",
     };
-    let qrTimer = null;
+    let qrTimer = null, countdown = null;
     // 每次获取二维码一个编号：重新获取、切换类型或关闭弹窗后，已发出的那一轮轮询返回时直接作废
     let qrSession = 0;
     let editingMount = "";
@@ -80,13 +80,21 @@
 
     function stopQr() {
         clearTimeout(qrTimer);
+        clearInterval(countdown);
         qrTimer = null;
         qrSession++;
+        if (setup) form.querySelectorAll("[data-drive-qr-start]").forEach(button => {
+            button.hidden = button.disabled = false;
+        });
+        if (setup) form.querySelectorAll("[data-drive-qr-status], [data-drive-qr-hint]").forEach(node => {
+            node.textContent = "";
+        });
         form.querySelectorAll("[data-android-qr]").forEach(node => node.remove());
         form.querySelectorAll("[data-drive-oauth-input]").forEach(input => { input.value = ""; });
         form.querySelectorAll("[data-drive-qr], [data-drive-oauth-paste]").forEach(box => { box.hidden = true; });
         form.querySelectorAll("[data-drive-qr-start] span").forEach(label => { label.textContent = "获取二维码"; });
     }
+    if (setup) form.addEventListener("drive-stop", stopQr);
 
     function syncKind(prefill = false) {
         stopQr();
@@ -159,13 +167,14 @@
             config[input.dataset.driveConfig] = input.type === "checkbox" ? (input.checked ? "1" : "") : input.value;
         });
         // 首次引导不做重名拦截：同名按更新处理，重名校验只用于网盘页的“添加”
-        const result = await post("/manager/drives/save", { mount: mountInput.value.trim(), kind, config, create: !editingMount && !setup });
+        const mount = mountInput.value.trim();
+        const result = await post("/manager/drives/save", { mount, kind, config, create: !editingMount && !setup });
         saveButton.disabled = false;
         saveButton.removeAttribute("aria-busy");
-        return finishSave(result);
+        return finishSave(result, kind, mount);
     }
 
-    async function finishSave(result) {
+    async function finishSave(result, kind = kindInput.value, mount = mountInput.value.trim()) {
         if (result.ok && page) {
             const wasInline = inlineMode, wasEditing = Boolean(editingMount);
             try { await refreshDrives(); } catch {}
@@ -175,7 +184,7 @@
             return result;
         }
         showResult(result);
-        if (result.ok) document.dispatchEvent(new CustomEvent("drive-saved", { detail: result }));
+        if (result.ok) document.dispatchEvent(new CustomEvent("drive-saved", { detail: { ...result, kind, mount } }));
         return result;
     }
 
@@ -296,9 +305,23 @@
             actions.append(save, note);
             status.before(actions);
         }
-        const deadline = Date.now() + (started.expires_in || 300) * 1000;
+        const lifetime = started.expires_in || 300;
+        const deadline = Date.now() + lifetime * 1000;
+        if (setup) {
+            button.hidden = true;
+            const ring = fields.querySelector("[data-qr-ring]");
+            const tick = () => {
+                const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+                ring.style.strokeDashoffset = 1 - left / lifetime;
+                status.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} 后过期`;
+            };
+            tick();
+            countdown = setInterval(tick, 1000);
+        }
         const poll = async () => {
             if (Date.now() > deadline) {
+                clearInterval(countdown);
+                button.hidden = false;
                 fields.querySelector("[data-android-qr]")?.remove();
                 image.classList.add("is-expired");
                 status.textContent = "二维码已过期，请重新获取。";
@@ -307,13 +330,19 @@
             const result = await post("/manager/drives/qr-login", { action: "poll", login_id: started.login_id });
             if (session !== qrSession) return;
             if (result.ok && result.pending) { qrTimer = setTimeout(poll, 2000); return; }
+            clearInterval(countdown);
             fields.querySelector("[data-android-qr]")?.remove();
             if (!result.ok) {
+                button.hidden = false;
                 image.classList.add("is-expired");
                 status.textContent = result.message || "登录失败，请重新获取二维码。";
                 return;
             }
             status.textContent = "登录成功，已保存。";
+            if (setup && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+                await image.animate([{opacity:1}, {opacity:0, transform:"scale(.86)"}], {duration:350}).finished;
+                if (session !== qrSession) return;
+            }
             await finishSave(result);
         };
         qrTimer = setTimeout(poll, 2000);
@@ -322,11 +351,12 @@
     // 网页授权：桌面版（OneDrive）在 MovieDB 窗口内完成并自动读取；其余打开浏览器，授权后粘贴网址
     async function finishOauth(text) {
         renderResult(resultBox, null, true);
+        const kind = kindInput.value, mount = mountInput.value.trim();
         const result = await post("/manager/drives/oauth", {
-            kind: kindInput.value, mount: mountInput.value.trim(), url: text, create: !editingMount && !setup,
+            kind, mount, url: text, create: !editingMount && !setup,
         });
         if (!result.ok) { showResult(result); return; }
-        await finishSave(result);
+        await finishSave(result, kind, mount);
     }
 
     form.querySelectorAll("[data-drive-oauth-start]").forEach(button => button.addEventListener("click", async () => {

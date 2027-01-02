@@ -836,13 +836,6 @@ class PlayerActivity : ComponentActivity(), SurfaceHolder.Callback {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (hintLoading) {
-                        CircularProgressIndicator(
-                            Modifier.size(16.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                    }
                     Text(
                         hintText,
                         color = Color.White,

@@ -170,8 +170,8 @@ internal fun GlobalSearchOverlay(
                             failed -> Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                                 Text("读取片库索引失败", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                             }
-                            items == null -> Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                            items == null -> DelayedSkeleton(Modifier.weight(1f, fill = false)) {
+                                LoadingRows(Modifier.fillMaxWidth(), posters = true)
                             }
                             else -> {
                                 val shown = if (query.isBlank()) results.take(6) else results

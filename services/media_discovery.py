@@ -306,7 +306,7 @@ def _recognize_pending(key, database, records=None, state=None, cancel: Event | 
         target["ai_summary"] = _ai_summary(stats)
         if stats["deferred"]:
             target["warnings"].append(
-                f"AI 接口限流或额度已用尽，{stats['deferred']} 项暂用规则识别结果；恢复后重新扫描会自动补识别。")
+                f"AI 暂时繁忙，{stats['deferred']} 项先用规则识别。稍后重新扫描会自动补识别。")
         if stats["failed"]:
             target["warnings"].append(
                 f"AI 识别失败 {stats['failed']} 项：{stats['error']} 这些项暂用规则结果，重新扫描会再试。")

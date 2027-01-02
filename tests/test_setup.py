@@ -510,18 +510,22 @@ def test_uninstall_list_keeps_user_data(tmp_path):
 
 
 def test_setup_drive_picker_groups_brands_with_qr_first(setup_env):
-    """网盘横排：夸克、百度在前，同一家的扫码与 Cookie 合成一项；扫码类型默认不显示“检测并保存”的表单字段。"""
+    """网盘网格中同一家的扫码与 Cookie 合成一项，影视资料按需加入进度。"""
     text = setup_env["client"].get("/setup", headers=HTML).get_data(as_text=True)
     order = [text.index(f'data-brand="{brand}"') for brand in ("quark", "baidu", "aliyun", "local", "alist")]
     assert order == sorted(order)
     assert 'data-kinds="quark_tv quark"' in text and 'data-alt-label="改用 Cookie 登录"' in text
     assert 'data-drive-fields="quark_tv" data-login="qr"' in text and "使用夸克 App 扫码确认" in text
-    assert text.count("data-progress-step=") == 3
-    for step in ("welcome", "drive", "folders"):
+    assert text.count("data-progress-step=") == 4
+    assert 'data-progress-step="tmdb" hidden' in text
+    for step in ("welcome", "drive", "tmdb", "folders"):
         assert f'data-progress-step="{step}"' in text
     for step in ("ai", "mdblist", "finale"):
         assert f'data-scene="{step}"' not in text
-    assert "开始建立媒体库" in text and "ai-presets.js" not in text
+    assert "data-qr-ring" in text and "data-methods" in text and "data-setup-dialog" not in text
+    assert 'name="MDBLIST_APIKEY"' in text and 'name="TMDB_TOKEN"' in text
+    assert "setup-folders.js" in text and "data-tray" in text and "data-scan" in text
+    assert "ai-presets.js" not in text
 
 
 def test_setup_metadata_source_shared_by_clients(setup_env, tmdb_state, monkeypatch):

@@ -125,13 +125,11 @@ internal fun MovieFilter(selected: Boolean, label: String, dropdown: Boolean = f
 
 @Composable
 internal fun PosterCard(poster: String, title: String, facts: String, modifier: Modifier = Modifier,
-                        rating: String = "", open: () -> Unit) {
-    val ink = MaterialTheme.colorScheme.onSurface
+                        rating: String = "", placeholder: (@Composable () -> Unit)? = null, open: () -> Unit) {
     Column(modifier.pressable(onClick = open)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3).clip(MaterialTheme.shapes.small)
             .background(MaterialTheme.colorScheme.surfaceContainer), Alignment.Center) {
-            Glyph("film", ink.copy(.35f))
-            Artwork(poster, Modifier.fillMaxSize())
+            if (poster.isBlank()) placeholder?.invoke() else Artwork(poster, Modifier.fillMaxSize())
             if (rating.isNotBlank()) {
                 Text(rating, Modifier.align(Alignment.BottomEnd)
                     .background(Color.Black.copy(.68f), RoundedCornerShape(topStart = 8.dp))

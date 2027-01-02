@@ -24,12 +24,17 @@ internal fun JSONObject.strings(key: String): List<String> = optJSONArray(key)?.
 @Composable
 internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, back: () -> Unit,
                          play: (String) -> Unit, toast: (String) -> Unit, motion: TitleMotion? = null, edit: (String) -> Unit = {}) {
+    if (path.startsWith(DISCOVER) || path.startsWith("/tv/charts") || path.startsWith("/tv/awards")) {
+        DiscoverPage(path, revision, open, if (isTab(path)) null else back, toast)
+        return
+    }
     var filters by rememberSaveable { mutableStateOf("") }
     var data by remember { mutableStateOf<JSONObject?>(null) }
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     val target = if (path == "/catalog") path + filters else path
     ActivePageEffect(target, revision, retry) {
+        if (failed) motion?.skeletonOpacity?.snapTo(0f)
         failed = false
         try {
             val previous = data
@@ -46,18 +51,23 @@ internal fun LibraryPage(path: String, revision: Int, open: (String) -> Unit, ba
     val page = data
     val detail = path.startsWith("/title/")
     Box(Modifier.fillMaxSize()) {
+        // 详情从透明开始入场。慢查询已经显示的骨架留在下层，避免中途闪回来源页。
+        if (motion != null && motion.moving && !failed) {
+            DelayedSkeleton(waiting = page == null, opacity = motion.skeletonOpacity) {
+                LibrarySkeleton(path, back)
+                if (page == null) DetailBack(back)
+            }
+        }
         when {
             failed -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), Alignment.Center) {
                 Button({ retry++ }) { Text("加载失败，重试") }
             }
-            page == null -> if (LocalPageActive.current) CircularProgressIndicator(Modifier.align(Alignment.Center))
+            page == null -> if (!detail && LocalPageActive.current) LibrarySkeleton(path, back)
             detail -> key(page.text("media_id")) { TitlePage(page, open, play, toast, back, edit, requireNotNull(motion)) }
             path.startsWith("/shelves/") && page.has("shelves") -> ShelfGrid(page, open, back)
-            path == DISCOVER || path.startsWith("/discover") || path.startsWith("/tv/charts") || path.startsWith("/tv/awards") ->
-                DiscoverPage(page, path, open, if (isTab(path)) null else back, toast)
             else -> PosterLibrary(page, path, { filters = it }, open, back)
         }
-        if (failed || (detail && page == null)) DetailBack(back)
+        if (failed) DetailBack(back)
     }
 }
 

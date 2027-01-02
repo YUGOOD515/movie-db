@@ -640,6 +640,47 @@ class ImportJobsTest(unittest.TestCase):
             self.assertEqual(import_jobs.status(db, [job["id"]])["jobs"][0]["state"], "complete")
             self.assertFalse(import_store.reserved_paths(db))
 
+    def test_android_publishes_portrait_while_backdrop_is_still_downloading(self):
+        from PIL import Image
+        from queries.home import get_recently_added
+        db = self.database_path
+        self.seed(["/share/a.mkv"])
+        images = tmdb.build_title_artwork("tt9000001", {
+            "posters": [{"file_path": "/poster.jpg", "iso_639_1": "zh"}],
+            "backdrops": [{"file_path": "/wide.jpg", "iso_639_1": None}],
+        })
+        started, release = threading.Event(), threading.Event()
+
+        def download(session, url, target):
+            if url.endswith("/wide.jpg"):
+                started.set()
+                assert release.wait(8)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (48, 27) if url.endswith("/wide.jpg") else (20, 30)).save(target)
+
+        def card():
+            with closing(self.connect()) as conn:
+                return next(row for row in get_recently_added(conn) if row["title_id"] == "tt9000001")
+
+        with patch.dict(os.environ, MOVIEDB_ANDROID="1"), patch.object(import_jobs, "start"), \
+             patch.object(media_import, "poster_published", threading.Event()) as published, \
+             patch.object(tmdb, "build_media_metadata", side_effect=fixtures.fake_metadata_with(images)), \
+             patch.object(tmdb, "_download_image", side_effect=download), ThreadPoolExecutor(1) as pool:
+            self.submit([self.selection(["/share/a.mkv"])])
+            import_jobs._execute(db, import_jobs._claim(db, "core"))
+            task = pool.submit(import_jobs._execute, db, import_jobs._claim(db, "poster"))
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertTrue(published.wait(5))
+                self.assertEqual(card()["poster_path"], images[0]["local_path"])
+                self.assertIsNone(card()["backdrop_path"])
+                published.clear()
+            finally:
+                release.set()
+            task.result(timeout=5)
+            self.assertTrue(published.is_set())
+            self.assertEqual(card()["backdrop_path"], images[1]["local_path"])
+
     def test_android_poster_is_visible_before_gallery_and_cancel_keeps_core(self):
         from models import import_store
         from PIL import Image

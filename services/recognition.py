@@ -49,6 +49,11 @@ candidates 最多 3 个，按可能性排序；不是电影或剧集（软件、
 OUTPUT_TOKENS_PER_ITEM = 160
 
 
+def _auto_repair_enabled() -> bool:
+    from services import cloud_account
+    return not llm.using_cloud() or cloud_account.llm_cloud_mode() == "plus"
+
+
 def signature(record: dict, *, ai: bool | None = None) -> str:
     """识别缓存键。ai=False 表示本次没能用上 AI（未配置、限流或调用失败），AI 可用后签名不再匹配会重识别。"""
     files = sorted(f"{item['path']}:{item.get('size')}:{item.get('modified')}" for item in record["files"])
@@ -57,7 +62,7 @@ def signature(record: dict, *, ai: bool | None = None) -> str:
     from services.recognition_harness import fingerprint
     from services.imdb_identity import revision
     prompt = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:12]
-    return f"v{VERSION}:{digest}:{fingerprint()}:{revision()}:{record.get('grouping_version', 0)}:{prompt}:{int(used)}"
+    return f"v{VERSION}:{digest}:{fingerprint()}:{revision()}:{record.get('grouping_version', 0)}:{prompt}:{int(used)}:{int(used and _auto_repair_enabled())}"
 
 
 def alias_key(name: str) -> str:
@@ -331,7 +336,7 @@ def prepare(library_database, record: dict, *, titles: list[dict] | None = None,
               "not_media": False}
     context = {"record": record, "result": result, "hints": hints, "english": english, "expected": expected,
                "titles": titles, "title": None, "confidence": 0.0, "method": "", "ranked": [], "needs_ai": False,
-               "harness_enabled": use_ai and llm.is_configured()}
+               "harness_enabled": use_ai and llm.is_configured() and _auto_repair_enabled()}
 
     suggestion = record.get("suggestion")
     if suggestion:

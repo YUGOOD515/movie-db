@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -927,8 +928,8 @@ def _finish_derivatives(image_root, bundles, posters=()):
 poster_published = threading.Event()
 
 
-def _publish_poster(database_path, bundle, commit_guard):
-    artwork, files = bundle.poster_future.result()
+def _publish_poster(database_path, bundle, future, commit_guard):
+    artwork, files = future.result()
     if not artwork:
         return []
     published = []
@@ -957,7 +958,7 @@ def _enrich_prepared(database_path, image_root, bundles, commit_guard=None):
     published_posters = []
     for future in as_completed(posters):
         try:
-            paths = _publish_poster(database_path, posters[future], commit_guard)
+            paths = _publish_poster(database_path, posters[future], future, commit_guard)
             if paths:
                 published_posters.extend(paths)
                 continue
@@ -1015,8 +1016,7 @@ def enrich_linked(database, image_root, title_id, targets, bundle, phase, guard)
             if phase == "extras":
                 bundle.rating_future, bundle.douban_future = _start_ratings(db, bundle.root, scope)
         if phase == "poster":
-            # 主视觉快车道：一次并发拉取首页所需的竖海报、横版精选图与标题 Logo，
-            # 让首屏英雄区和海报墙在 1 秒左右同时成型，不必等整套图库和评分结束。
+            # 首页优先拉取竖海报、横版精选图与标题 Logo。
             primaries = [
                 row for kind in ("poster", "landscape_poster", "logo")
                 for row in (next((item for item in artwork if item["title_id"] == title_id
@@ -1025,11 +1025,17 @@ def enrich_linked(database, image_root, title_id, targets, bundle, phase, guard)
             ]
             if primaries:
                 events.emit("plan", stage="image", total=len(primaries))
-                # 主图有独立执行名额，仍与图库共用网络并发限制。
-                bundle.poster_future = scope.submit("poster", title_id, _stage_new_artwork,
-                                                    primaries, image_root, Path(temp))
-                paths = _publish_poster(database, bundle, guard)
-                bundle.poster_future = None
+                # Android 逐张发布，竖海报使用独立名额，避免排在横图原图和图库后面。
+                # 单图任务直接在所属池下载，所有请求仍受同一网络限速器约束。
+                batches = [("poster", primaries)]
+                if os.environ.get("MOVIEDB_ANDROID") == "1":
+                    batches = [("poster" if row["artwork_type"] == "poster" else "image", [row])
+                               for row in primaries]
+                futures = [scope.submit(pool, title_id, _stage_new_artwork, rows, image_root, Path(temp))
+                           for pool, rows in batches]
+                paths = []
+                for future in as_completed(futures):
+                    paths.extend(_publish_poster(database, bundle, future, guard))
                 if paths:
                     _finish_derivatives(image_root, (), paths)
             return bundle, 0, False

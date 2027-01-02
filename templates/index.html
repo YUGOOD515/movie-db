@@ -40,8 +40,11 @@
     </div>
 {% endmacro %}
 
-{% macro empty_state(message) %}
-    <div class="container-xl">{{ empty_card(message) }}</div>
+{% macro empty_shelf(title, heading_id, message) %}
+    <header class="container-xl d-flex align-items-baseline gap-2 gap-sm-3">
+        <h2 id="{{ heading_id }}" class="mb-0 flex-shrink-0">{{ title }}</h2>
+        <p class="mb-0">{{ message }}</p>
+    </header>
 {% endmacro %}
 
 {% macro featured_hero(items) %}
@@ -177,7 +180,7 @@
     </section>
     {% elif page.empty_library %}
     <section
-        class="empty-fall-wrap"
+        class="empty-fall-wrap{% if page.empty_state_kind == 'importing' %} is-preparing{% endif %}"
         aria-label="空媒体库"
         data-empty-library
         data-empty-fallback
@@ -186,10 +189,23 @@
         data-discover-url="{{ url_for('discover_page') }}"
         data-tasks-url="{{ url_for('background_tasks') }}"
     >
+        <div class="home-grid preparing-layout" aria-hidden="true" inert>
+            <div class="preparing-hero"></div>
+            {% for _ in range(2) %}
+                <div class="container-xl">
+                    <div class="preparing-heading"></div>
+                    <div class="preparing-posters">
+                        {% for _ in range(9) %}<span></span>{% endfor %}
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
         <div class="empty-fall-box">
-            <span class="empty-fall-icon{% if page.empty_state_kind == 'importing' %} is-spinning{% endif %}" data-ef-icon aria-hidden="true">{% if page.empty_state_kind == 'importing' %}{{ ui_icon('loader-circle', '') }}{% elif page.empty_state_kind == 'no_drive' %}{{ ui_icon('hard-drive', '') }}{% elif page.empty_state_kind == 'no_root' %}{{ ui_icon('folder', '') }}{% else %}{{ ui_icon('folder-search', '') }}{% endif %}</span>
-            <h1 class="empty-fall-title" data-ef-title>{% if page.empty_state_kind == 'importing' %}正在准备你的媒体库{% elif page.empty_state_kind == 'no_drive' %}还没有连接网盘{% elif page.empty_state_kind == 'no_root' %}还没选择影视目录{% else %}没有找到可导入的影片{% endif %}</h1>
-            <p class="empty-fall-desc" data-ef-desc>{% if page.empty_state_kind == 'importing' %}正在扫描片源目录，影片入库后会立即呈现{% elif page.empty_state_kind == 'no_drive' %}连接后会自动识别并导入影片{% elif page.empty_state_kind == 'no_root' %}选好后会自动开始扫描{% else %}检查所选目录，或换一个目录再试{% endif %}</p>
+            <span class="empty-fall-icon" data-ef-icon aria-hidden="true">{% if page.empty_state_kind == 'no_drive' %}{{ ui_icon('hard-drive', '') }}{% elif page.empty_state_kind == 'no_root' %}{{ ui_icon('folder', '') }}{% else %}{{ ui_icon('folder-search', '') }}{% endif %}</span>
+            <div role="status">
+                <h1 class="empty-fall-title" data-ef-title>{% if page.empty_state_kind == 'importing' %}正在准备你的媒体库{% elif page.empty_state_kind == 'no_drive' %}还没有连接网盘{% elif page.empty_state_kind == 'no_root' %}还没选择影视目录{% else %}没有找到可导入的影片{% endif %}</h1>
+                <p class="empty-fall-desc" data-ef-desc>{% if page.empty_state_kind == 'importing' %}正在扫描片源目录，影片入库后会立即呈现{% elif page.empty_state_kind == 'no_drive' %}连接后会自动识别并导入影片{% elif page.empty_state_kind == 'no_root' %}选好后会自动开始扫描{% else %}检查所选目录，或换一个目录再试{% endif %}</p>
+            </div>
             <div class="empty-fall-actions" data-ef-actions>
                 {% if page.empty_state_kind != 'importing' %}<a class="btn media-primary-action" href="{{ url_for('settings_page') }}#sources">前往片源与网盘</a>{% endif %}
                 <a class="btn chip-btn" href="{{ url_for('discover_page') }}">{% if page.empty_state_kind == 'importing' %}先去发现页逛逛{% else %}去发现页逛逛{% endif %}</a>
@@ -198,30 +214,30 @@
     </section>
     {% else %}
     {% if page.featured %}{{ featured_hero(page.featured) }}{% endif %}
-    <section class="library-section library-section--first{% if page.featured %} library-section--after-hero{% endif %} mb-5" aria-labelledby="recent-watch-heading">
-        {{ section_header('最近观看', heading_id='recent-watch-heading', rail=page.recent_watch) }}
+    <section class="library-section library-section--first{% if page.featured %} library-section--after-hero{% endif %} {{ 'mb-5' if page.recent_watch else 'library-section--empty' }}" aria-labelledby="recent-watch-heading">
         {% if page.recent_watch %}
+            {{ section_header('最近观看', heading_id='recent-watch-heading', rail=true) }}
             {{ media_rail(page.recent_watch, 6, '最近观看', 'backdrop') }}
         {% else %}
-            {{ empty_state('尚无播放记录。') }}
+            {{ empty_shelf('最近观看', 'recent-watch-heading', '播放过的影片会出现在这里') }}
         {% endif %}
     </section>
 
-    <section class="library-section mb-5" aria-labelledby="collections-heading">
-        {{ section_header('收藏夹', heading_id='collections-heading', rail=page.collections) }}
+    <section class="library-section {{ 'mb-5' if page.collections else 'library-section--empty' }}" aria-labelledby="collections-heading">
         {% if page.collections %}
+            {{ section_header('收藏夹', heading_id='collections-heading', rail=true) }}
             {{ media_rail(page.collections, 3, '收藏夹', 'collection') }}
         {% else %}
-            {{ empty_state('收藏夹用来整理想以后看、正在追的作品。在作品详情页点红心即可加入。') }}
+            {{ empty_shelf('收藏夹', 'collections-heading', '在作品详情页点爱心即可收藏') }}
         {% endif %}
     </section>
 
-    <section class="library-section mb-5" aria-labelledby="recent-added-heading">
-        {{ section_header('最近添加', heading_id='recent-added-heading', rail=page.recent_added) }}
+    <section class="library-section {{ 'mb-5' if page.recent_added else 'library-section--empty' }}" aria-labelledby="recent-added-heading">
         {% if page.recent_added %}
+            {{ section_header('最近添加', heading_id='recent-added-heading', rail=true) }}
             {{ media_rail(page.recent_added, 2, '最近添加', 'poster') }}
         {% else %}
-            {{ empty_state('媒体库暂时为空。') }}
+            {{ empty_shelf('最近添加', 'recent-added-heading', '暂时没有影片') }}
         {% endif %}
     </section>
 
@@ -239,12 +255,12 @@
         </section>
     {% endif %}
 
-    <section class="library-section" aria-labelledby="unwatched-heading">
-        {{ section_header('未观看', heading_id='unwatched-heading', rail=page.unwatched) }}
+    <section class="library-section{% if not page.unwatched %} library-section--empty{% endif %}" aria-labelledby="unwatched-heading">
         {% if page.unwatched %}
+            {{ section_header('未观看', heading_id='unwatched-heading', rail=true) }}
             {{ media_rail(page.unwatched, 2, '未观看', 'poster') }}
         {% else %}
-            {{ empty_state('目前没有未观看的媒体。') }}
+            {{ empty_shelf('未观看', 'unwatched-heading', '暂无未观看的影片') }}
         {% endif %}
     </section>
     {% endif %}

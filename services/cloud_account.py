@@ -179,6 +179,11 @@ def active_session(database: str | Path | None = None) -> dict | None:
     return session
 
 
+def _update_limits() -> None:
+    from connectors import throttle
+    throttle.configure()
+
+
 def active_token(database: str | Path | None = None) -> str:
     session = active_session(database)
     return session["device_token"] if session else ""
@@ -218,7 +223,7 @@ _ANON_CLIENT_TTL = 10 * 365 * 86400
 
 
 def anonymous_client_id(database: str | Path | None = None) -> str:
-    """本机匿名设备标识（纯随机串，不含隐私信息），用于免登录无限量 AI 通道的独立限速与异常保护。"""
+    """本机匿名设备标识（纯随机串，不含隐私信息），用于免登录 AI 通道的独立限速与异常保护。"""
     target = _db_path(database)
     try:
         saved = store.cache_get(target, _ANON_CLIENT_KEY)
@@ -232,7 +237,7 @@ def anonymous_client_id(database: str | Path | None = None) -> str:
 
 
 def can_use_llm_cloud(database: str | Path | None = None) -> bool:
-    """未自配个人 AI Key 且未关闭云 AI 时始终启用：已登录优先走账号加速，未登录或额度用尽自动走无限量受保护通道。"""
+    """未自配个人 AI Key 且未关闭云 AI 时始终启用：按账号等级限速。"""
     if not cloud_enabled():
         return False
     if os.environ.get("LLM_API_KEY", "").strip():
@@ -248,10 +253,6 @@ def llm_cloud_mode(database: str | Path | None = None) -> str:
     if not session:
         return "unlimited_free"
     account = session.get("account") or {}
-    quota = account.get("quota") or {}
-    remaining = quota.get("remaining")
-    if remaining is not None and int(remaining) <= 0:
-        return "unlimited_free"
     return "plus" if _is_active_plus(account) else "account"
 
 
@@ -263,6 +264,9 @@ def can_use_mdblist_cloud(database: str | Path | None = None) -> bool:
     if os.environ.get("MDBLIST_APIKEY", "").strip():
         return False
     return _is_active_plus(session.get("account"))
+
+
+ARTWORK_PLUS_MESSAGE = "每一张候选图片都需要服务器存储和网络带宽。捐赠支持 MovieDB 并开启 Plus 后，就可以挑选海报、无字海报、背景图和 Logo。"
 
 
 def can_use_remote_artwork(database: str | Path | None = None) -> bool:
@@ -384,6 +388,7 @@ def _exchange_device(proof: dict, database: str | Path | None, device_name: str 
             _loaded_from_db = True
             _last_refresh_attempt = now
             _last_offline = False
+    _update_limits()
     return status(database)
 
 
@@ -406,7 +411,7 @@ def finish_callback(code: str, state: str, *, database: str | Path | None = None
 
 
 def refresh(database: str | Path | None = None, *, force: bool = False) -> dict:
-    """从云网关同步最新订阅等级与 AI 剩余额度；断网时保留缓存状态不阻断本地使用。"""
+    """从云网关同步最新订阅等级与设备权益；断网时保留缓存状态不阻断本地使用。"""
     global _last_refresh_attempt, _last_offline, _cached_session
     session = active_session(database)
     if not session:
@@ -436,6 +441,7 @@ def refresh(database: str | Path | None = None, *, force: bool = False) -> dict:
             if database is None or target.resolve() == _db_path().resolve():
                 _cached_session = None
                 _last_offline = False
+        _update_limits()
         return status(database)
 
     if response.status_code == 200:
@@ -448,6 +454,7 @@ def refresh(database: str | Path | None = None, *, force: bool = False) -> dict:
                 if _cached_session:
                     _cached_session = {**_cached_session, "account": account, "synced_at": now}
             _last_offline = False
+    _update_limits()
     return status(database)
 
 
@@ -483,6 +490,7 @@ def redeem(code: str, *, database: str | Path | None = None) -> dict:
             if _cached_session:
                 _cached_session = {**_cached_session, "account": account, "synced_at": now}
         _last_offline = False
+    _update_limits()
     return {"ok": True, "applied": payload.get("applied") or {}, "status": status(database)}
 
 
@@ -512,41 +520,8 @@ def _logout(database: str | Path | None) -> dict:
             _cached_session = None
             _loaded_from_db = True
             _last_offline = False
+    _update_limits()
     return status(database)
-
-
-def update_quota_from_response(
-    quota: dict | None = None,
-    *,
-    remaining: int | None = None,
-    database: str | Path | None = None,
-) -> None:
-    """每次云 AI 调用结束后即时同步本机缓存的剩余额度。"""
-    session = _load_session(database)
-    if not session:
-        return
-    account = dict(session.get("account") or {})
-    if isinstance(quota, dict) and quota:
-        account["quota"] = quota
-    elif remaining is not None:
-        current = dict(account.get("quota") or {})
-        current["remaining"] = max(0, int(remaining))
-        account["quota"] = current
-    else:
-        return
-    features = dict(account.get("features") or {})
-    features["llm_cloud"] = int((account.get("quota") or {}).get("remaining", 0)) > 0
-    account["features"] = features
-    target = _db_path(database)
-    try:
-        store.update_cloud_account(target, account)
-    except Exception:
-        pass
-    with _lock:
-        global _cached_session
-        if database is None or target.resolve() == _db_path().resolve():
-            if _cached_session:
-                _cached_session = {**_cached_session, "account": account}
 
 
 def status(database: str | Path | None = None) -> dict:
@@ -561,7 +536,7 @@ def status(database: str | Path | None = None) -> dict:
         "account": None,
         "active_channels": {
             "tmdb": False,
-            "llm": False,
+            "llm": can_use_llm_cloud(database),
             "mdblist": False,
             "remote_artwork": False,
         },
@@ -585,10 +560,16 @@ def status(database: str | Path | None = None) -> dict:
             "tier": "plus" if active_plus else "free",
             "active_plus": active_plus,
             "expires_at": account.get("expires_at"),
-            "quota": account.get("quota") or {},
-            "features": account.get("features") or {},
+            "features": {
+                **(account.get("features") or {}),
+                "llm_cloud": True,
+                "auto_repair": active_plus,
+                "tmdb_high_speed": active_plus,
+                "remote_artwork": active_plus,
+                "mdblist_cloud": active_plus,
+            },
             "devices": account.get("devices") or [],
-            "max_devices": account.get("max_devices") or 5,
+            "max_devices": 10 if active_plus else 2,
         },
         "active_channels": {
             "tmdb": can_use_tmdb_cloud(database),

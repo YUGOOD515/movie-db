@@ -243,11 +243,7 @@ internal fun LibraryHome(
             key("recent_added") {
                 Heading("最近添加", margin)
                 LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    items(recentAdded) { entry ->
-                        PosterCard(entry.text("poster"), entry.text("title"),
-                            listOf(entry.text("year"), entry.text("rating")).filter(String::isNotEmpty).joinToString(" · "),
-                            Modifier.width(posterWidth)) { open(entry.text("detail_url")) }
-                    }
+                    items(recentAdded) { entry -> HomePoster(entry, posterWidth, open) }
                 }
             }
         }
@@ -259,15 +255,43 @@ internal fun LibraryHome(
             key("unwatched") {
                 Heading("未观看", margin)
                 LazyRow(contentPadding = PaddingValues(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    items(unwatched) { entry ->
-                        PosterCard(entry.text("poster"), entry.text("title"),
-                            listOf(entry.text("year"), entry.text("rating")).filter(String::isNotEmpty).joinToString(" · "),
-                            Modifier.width(posterWidth)) { open(entry.text("detail_url")) }
-                    }
+                    items(unwatched) { entry -> HomePoster(entry, posterWidth, open) }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun HomePoster(entry: JSONObject, width: Dp, open: (String) -> Unit) {
+    val title = entry.text("title")
+    val facts = listOf(entry.text("year"), entry.text("rating")).filter(String::isNotEmpty).joinToString(" · ")
+    PosterCard(entry.text("poster"), title, facts, Modifier.width(width), placeholder = {
+        val backdrop = entry.text("backdrop")
+        val logo = entry.text("logo")
+        val context = LocalContext.current
+        val id = entry.optLong("tmdb_id")
+        val type = if (entry.text("type") == "series") "tv" else "movie"
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (logo.isNotEmpty() && backdrop.isEmpty()) Spacer(Modifier.matchParentSize().background(Color(0xff343a40)))
+            if (backdrop.isNotEmpty()) {
+                Artwork(backdrop, Modifier.fillMaxSize())
+                Spacer(Modifier.matchParentSize().background(Color.Black.copy(.46f)))
+            }
+            if (logo.isNotEmpty()) {
+                Artwork(logo, Modifier.fillMaxSize(.82f), logo = true, align = Alignment.CenterStart)
+            } else {
+                Text(entry.text("original_title").ifBlank { title }, Modifier.padding(10.dp),
+                    style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
+                    color = if (backdrop.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
+                    maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+            if (id > 0) {
+                val preview = remember(type, id) { File(context.cacheDir, "association-posters/$type-$id.jpg") }
+                AsyncImage(preview, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
+    }) { open(entry.text("detail_url")) }
 }
 
 @Composable

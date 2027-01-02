@@ -95,7 +95,7 @@
                             <span class="ui-tile" aria-hidden="true">{{ ui_icon('user-round-check', '') }}</span>
                             <div class="ui-group-text">
                                 <h2 class="ui-group-title" id="group-cloud-account">账号与订阅</h2>
-                                <p class="ui-status" data-cloud-status><span data-cloud-status-text>未登录 · 登录后免配置享 TMDB 加速、内置 AI 额度与多平台评分</span></p>
+                                <p class="ui-status" data-cloud-status><span data-cloud-status-text>未登录 · 登录即可使用云端影视资料和 AI 识别</span></p>
                             </div>
                             <div class="ui-group-side d-flex align-items-center gap-2">
                                 <button class="btn btn-sm chip-btn" type="button" data-cloud-refresh hidden>{{ ui_icon('refresh-cw', '') }}<span>刷新</span></button>
@@ -109,7 +109,7 @@
                                 <div class="ui-row">
                                     <div class="ui-row-label">
                                         <span class="fw-medium">微信扫码 / 手机号登录</span>
-                                        <p class="ui-row-hint">本地功能与自备密钥（BYOK）始终永久免费；登录即可直接使用云端加速与体验 AI 额度。</p>
+                                        <p class="ui-row-hint">本地播放和自备密钥免费使用。Plus 可绑定 10 台设备，云端 AI 和影视资料请求速率上限提升至普通版的 5 倍，还能自动纠错、挑选图片和查看多平台评分。</p>
                                     </div>
                                     <div class="ui-row-control d-flex justify-content-end">
                                         <button class="btn btn-sm media-primary-action" type="button" data-cloud-login{% if remote %} disabled{% endif %}>{{ ui_icon('external-link', '') }}<span>前往登录</span></button>
@@ -138,18 +138,8 @@
                                 </div>
                                 <div class="ui-row">
                                     <div class="ui-row-label">
-                                        <span>内置 AI 识别额度</span>
-                                        <p class="ui-row-hint" data-cloud-quota-hint></p>
-                                    </div>
-                                    <div class="ui-row-control">
-                                        <div class="d-flex justify-content-between small mb-1"><span data-cloud-quota-text>-</span></div>
-                                        <div class="progress" style="height: 6px;"><div class="progress-bar" data-cloud-quota-bar style="width: 0%; background-color: var(--media-accent);"></div></div>
-                                    </div>
-                                </div>
-                                <div class="ui-row">
-                                    <div class="ui-row-label">
                                         <label for="cloud-redeem-code">兑换内测码 / 订阅码</label>
-                                        <p class="ui-row-hint">激活或续期 Plus 订阅、累加永久 AI 加油包。</p>
+                                        <p class="ui-row-hint">MovieDB 还在内测。你的捐赠能帮助我们继续开发，也能分担云服务、带宽和大语言模型的费用。</p>
                                     </div>
                                     <div class="ui-row-control d-flex gap-2">
                                         <input class="form-control form-control-sm" id="cloud-redeem-code" type="text" placeholder="MDB-XXXX-XXXX" autocomplete="off" spellcheck="false" data-cloud-redeem-input{% if remote %} disabled{% endif %}>

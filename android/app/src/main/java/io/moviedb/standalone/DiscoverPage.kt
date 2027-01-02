@@ -1,5 +1,6 @@
 package io.moviedb.standalone
 
+import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,7 +12,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -19,47 +19,36 @@ private val DISCOVER_TABS = listOf("charts" to "剧集热度", "awards" to "权�
 
 @Composable
 internal fun DiscoverPage(
-    initialPage: JSONObject,
     path: String,
+    revision: Int,
     open: (String) -> Unit,
     back: (() -> Unit)?,
     toast: (String) -> Unit
 ) {
-    val initialTab = remember(initialPage, path) {
-        when {
-            initialPage.text("discover_tab") == "awards" || path.startsWith("/tv/awards") -> "awards"
-            else -> "charts"
-        }
+    val initialTab = remember(path) {
+        if (path.startsWith("/tv/awards") || Uri.parse(path).getQueryParameter("tab")?.trim().equals("awards", true))
+            "awards" else "charts"
     }
     var activeTab by rememberSaveable(path) { mutableStateOf(initialTab) }
-    var chartsPage by remember(path, initialPage) {
-        mutableStateOf(if (initialTab == "charts") initialPage else null)
-    }
-    var awardsPage by remember(path, initialPage) {
-        mutableStateOf(if (initialTab == "awards") initialPage else null)
-    }
-    var loadingTab by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    fun selectTab(next: String) {
-        if (next == activeTab) return
-        activeTab = next
-        val cached = if (next == "awards") awardsPage else chartsPage
-        if (cached != null) return
-        scope.launch {
-            loadingTab = true
-            try {
-                val route = if (next == "awards") "/tv/awards" else "/tv/charts"
-                val loaded = withContext(Dispatchers.IO) {
-                    JSONObject(nativeCall("browse", route).toString())
-                }
-                if (next == "awards") awardsPage = loaded else chartsPage = loaded
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                toast("加载失败，请重试")
-            } finally {
-                loadingTab = false
+    val pages = remember(path) { mutableStateMapOf<String, JSONObject>() }
+    var retry by remember { mutableIntStateOf(0) }
+    var failed by remember(activeTab, retry) { mutableStateOf(false) }
+    val tab = activeTab
+    val data = pages[tab]
+    // 回到发现页后刷新库内状态。页内切换复用已加载的数据，慢请求不会覆盖另一个标签。
+    val loaded = remember(path, revision, LocalPageActive.current) { mutableSetOf<String>() }
+    ActivePageEffect(tab, revision, retry) {
+        if (tab in loaded) return@ActivePageEffect
+        failed = false
+        val route = if (tab == initialTab) path else "/tv/$tab"
+        try {
+            pages[tab] = withContext(Dispatchers.IO) {
+                JSONObject(nativeCall("browse", route).toString())
             }
+            loaded.add(tab)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            if (data == null) failed = true else toast("更新失败，已保留上次内容")
         }
     }
 
@@ -95,43 +84,25 @@ internal fun DiscoverPage(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (inlineTabs) {
-                        SegmentedTabs(DISCOVER_TABS, activeTab, ::selectTab)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (loadingTab) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        SegmentedTabs(DISCOVER_TABS, activeTab, { activeTab = it })
                     }
                 }
                 if (!inlineTabs) {
                     Box(Modifier.padding(horizontal = edge)) {
-                        SegmentedTabs(DISCOVER_TABS, activeTab, ::selectTab)
+                        SegmentedTabs(DISCOVER_TABS, activeTab, { activeTab = it })
                     }
                 }
             }
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (activeTab) {
-                "awards" -> {
-                    val data = awardsPage
-                    if (data == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    } else {
-                        TvAwardsPage(data, open, back = null, toast = toast, showBack = false)
-                    }
+            when {
+                failed -> Button({ retry++ }, Modifier.align(Alignment.Center)) { Text("加载失败，重试") }
+                data == null -> if (LocalPageActive.current) key(tab) {
+                    DelayedSkeleton { DiscoverSkeleton(tab == "awards") }
                 }
-                else -> {
-                    val data = chartsPage
-                    if (data == null) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    } else {
-                        TvChartsPage(data, open, back = null, toast = toast, showHeader = false)
-                    }
-                }
+                tab == "awards" -> TvAwardsPage(data, open, back = null, toast = toast, showBack = false)
+                else -> TvChartsPage(data, open, back = null, toast = toast, showHeader = false)
             }
         }
     }

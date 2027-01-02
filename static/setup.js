@@ -1,5 +1,3 @@
-// 首次使用引导：账号 → 网盘 → 影视目录。仅在检测失败时补充影视资料设置。
-// 片源一步：上方横排选网盘，能扫码的默认扫码（点选即出二维码），其他登录方式和高级项用按钮原位切换。
 (() => {
     const root = document.querySelector("[data-onboard]");
     if (!root) return;
@@ -10,12 +8,17 @@
     const metadataFields = ["TMDB_TOKEN", "TMDB_PROXY", "image_proxy"];
     const cloudBadge = root.querySelector("[data-onboard-cloud-badge]");
     const cloudLoginButton = root.querySelector("[data-onboard-cloud-login]");
-    const nextButton = scenes.welcome.querySelector("[data-go]");
+    const nextButton = root.querySelector("[data-next]");
+    const back = root.querySelector("[data-back]");
+    const tmdbButton = root.querySelector("[data-connect]");
+    const ratingsKey = form.elements.namedItem("MDBLIST_APIKEY");
+    const folders = window.createSetupFolders(root.querySelector("[data-folders]"), syncProgress);
+    let includeMetadata = false, ratingsOk = false, nextUrl = "/";
     const pairOpen = root.querySelector("[data-onboard-pair-open]");
-    const pairDialog = root.querySelector("[data-onboard-pair]");
-    const pairCode = pairDialog.querySelector("[data-pair-code]");
-    const pairSubmit = pairDialog.querySelector("[data-pair-submit]");
-    const pairMessage = pairDialog.querySelector("[data-pair-message]");
+    const pairBox = root.querySelector("[data-onboard-pair]");
+    const pairCode = pairBox.querySelector("[data-pair-code]");
+    const pairSubmit = pairBox.querySelector("[data-pair-submit]");
+    const pairMessage = pairBox.querySelector("[data-pair-message]");
     let cloudPollTimer = null, cloudInfo = null;
 
     function stopCloudPoll() {
@@ -26,15 +29,23 @@
     function showAccount(info) {
         if (!info?.signed_in && info?.enabled !== false) return;
         stopCloudPoll();
-        if (pairDialog.open) pairDialog.close();
+        pairBox.hidden = true;
         cloudInfo = info;
         cloudLoginButton.hidden = pairOpen.hidden = true;
-        nextButton.classList.replace("onboard-link", "media-primary-action");
-        nextButton.textContent = "继续连接网盘";
+        syncProgress();
         scenes.welcome.querySelector("h1").textContent = info.signed_in ? "登录成功" : "欢迎使用 MovieDB";
         scenes.welcome.querySelector(".onboard-lead").textContent = "连接网盘并选择影片目录，MovieDB 会自动整理你的电影和剧集。";
         cloudBadge.hidden = false;
-        cloudBadge.textContent = info.signed_in ? `已登录 · ${info.account?.display_name || "MovieDB"} · ${info.account?.active_plus ? "MovieDB Plus" : "免费版"}` : "云服务已停用，使用本机配置继续。";
+        cloudBadge.textContent = "云服务已停用，使用本机配置继续。";
+        if (info.signed_in) {
+            const avatar = el("span", "account-avatar");
+            avatar.append(icon("user-round"));
+            const user = el("span");
+            user.append(el("strong", "d-block", info.account?.display_name || "MovieDB"),
+                info.account?.active_plus ? "MovieDB Plus" : "免费版");
+            cloudBadge.replaceChildren(avatar, user);
+            if (!reduceMotion.matches) cloudBadge.animate([{ opacity: 0, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }], { duration: 520 });
+        }
     }
 
     function checkMetadata() {
@@ -102,22 +113,29 @@
     });
 
     pairOpen.addEventListener("click", () => {
-        pairMessage.textContent = "";
-        pairDialog.showModal();
+        pairOpen.hidden = true;
+        pairBox.hidden = false;
+        pairCode.focus();
     });
-    pairDialog.querySelector("[data-pair-close]").addEventListener("click", () => pairDialog.close());
-    pairDialog.addEventListener("close", () => { pairCode.value = ""; });
+    pairCode.addEventListener("input", () => {
+        const value = pairCode.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+        pairCode.value = value.length > 4 ? value.slice(0, 4) + "-" + value.slice(4) : value;
+        if (value.length === 8) pairSubmit.click();
+    });
     pairSubmit.addEventListener("click", async () => {
+        if (pairSubmit.disabled) return;
         const code = pairCode.value.replace(/[-\s]/g, "").toUpperCase();
         if (!/^[A-Z0-9]{8}$/.test(code)) {
             pairMessage.textContent = "请输入完整的 8 位配对码。";
             return;
         }
         pairSubmit.disabled = true;
-        pairSubmit.setAttribute("aria-busy", "true");
+        pairMessage.textContent = "正在登录…";
+        pairCode.readOnly = true;
         const result = await post("/cloud/pair", { code });
         pairSubmit.disabled = false;
-        pairSubmit.removeAttribute("aria-busy");
+        pairCode.readOnly = false;
+        pairSubmit.hidden = result.ok;
         if (result.ok) signedIn(result.cloud);
         else pairMessage.textContent = result.message || "配对失败，请重新获取配对码。";
     });
@@ -155,51 +173,111 @@
         }
     }
 
-    // 忙碌时锁住所有操作；触发的按钮原位显示转圈（宽度不变）
     function setBusy(value, button) {
         busy = value;
-        root.querySelectorAll("[data-connect], [data-go], [data-drive-use-existing], [data-scene=folders] button, [data-scene=folders] input").forEach(node => { node.disabled = value; });
-        if (button) button.toggleAttribute("aria-busy", value);
+        if (button) {
+            if (value) button.setAttribute("aria-busy", "true");
+            else button.removeAttribute("aria-busy");
+        }
+        scenes[at].inert = value;
+        syncProgress();
     }
 
     function syncProgress() {
-        const step = at === "tmdb" ? "drive" : at;
-        progress.hidden = false;
-        let done = true;
-        progress.querySelectorAll("li").forEach(item => {
-            const current = step === item.dataset.progressStep;
-            if (current) done = false;
+        progress.querySelector('[data-progress-step="tmdb"]').hidden = !includeMetadata;
+        let past = true;
+        for (const item of progress.children) {
+            const current = item.dataset.progressStep === at;
+            if (current) past = false;
             item.classList.toggle("is-current", current);
-            item.classList.toggle("is-done", done);
-            if (current) item.setAttribute("aria-current", "step"); else item.removeAttribute("aria-current");
-        });
+            item.classList.toggle("is-done", past);
+            if (current) item.setAttribute("aria-current", "step");
+            else item.removeAttribute("aria-current");
+        }
+        const count = folders.selected.size;
+        const ready = {
+            welcome: cloudInfo?.signed_in || cloudInfo?.enabled === false,
+            drive: !useExistingButton.hidden,
+            tmdb: metadata?.ok && (!ratingsKey.value.trim() || ratingsOk),
+            folders: count > 0,
+            done: true,
+        }[at];
+        const label = {
+            welcome: ready ? "连接网盘" : "暂不登录",
+            drive: ready ? "继续" : "等待连接",
+            tmdb: ready ? "继续" : "等待检测",
+            folders: count ? `开始整理 ${count} 个目录` : "稍后选择",
+            done: "进入片库",
+        }[at];
+        progress.querySelector(".is-current")?.classList.toggle("full", Boolean(ready));
+        back.disabled = busy || at === "welcome" || at === "done";
+        nextButton.disabled = busy || (!ready && (at === "drive" || at === "tmdb"));
+        nextButton.classList.toggle("media-primary-action", Boolean(ready));
+        nextButton.querySelector(".app-icon").toggleAttribute("hidden", !ready);
+        const text = nextButton.querySelector("[data-label]");
+        if (text.textContent !== label) {
+            text.textContent = label;
+            if (!reduceMotion.matches) text.animate([{opacity:0, transform:"translateY(8px)"}, {opacity:1, transform:"none"}], {duration:320});
+        }
     }
 
     function go(name) {
-        if (!scenes[name] || name === at) return;
-        root.querySelectorAll("dialog[open]").forEach(node => node.close());  // 换步骤时弹窗一并关掉
+        if (busy || name === at) return;
         if (at === "welcome") stopCloudPoll();
-        scenes[at].hidden = true;
-        at = name;
-        root.dataset.at = name;
+        if (at === "drive") driveForm.dispatchEvent(new Event("drive-stop"));
+        const order = Object.keys(scenes);
+        const direction = order.indexOf(name) > order.indexOf(at) ? 1 : -1;
+        const previous = scenes[at];
+        previous.inert = true;
+        if (reduceMotion.matches) previous.hidden = true;
+        else {
+            previous.animate([{opacity:1}, {opacity:0, transform:`translateX(${-20 * direction}px)`}],
+                {duration:160, easing:"ease-in"}).finished.then(() => {
+                if (scenes[at] !== previous) previous.hidden = true;
+            });
+        }
+        at = root.dataset.at = name;
         const scene = scenes[name];
-        scene.hidden = false;
-        scene.classList.remove("is-entering");
-        void scene.offsetWidth;  // 重新触发进场动画
-        scene.classList.add("is-entering");
+        scene.inert = scene.hidden = false;
+        scene.scrollTop = 0;
+        scene.querySelector(".onboard-pane")?.scrollTo(0, 0);
         syncProgress();
-        if (name === "drive") { syncDriveView(); syncNav(); }  // 隐藏时量不到横排宽度，显示后再算翻页按钮
-        const first = scene.querySelector("input:not([type=checkbox]):not([type=hidden])") || scene.querySelector(".media-primary-action:not([hidden])");
-        if (first && window.matchMedia("(pointer: fine)").matches) first.focus({ preventScroll: true });
-        window.scrollTo({ top: 0, behavior: reduceMotion.matches ? "auto" : "smooth" });
+        if (name === "drive") selectBrand(brand);
+        if (name === "folders") folders.open();
+        if (name === "tmdb") {
+            root.querySelector("[data-login-again]").hidden = Boolean(cloudInfo);
+            showResult("tmdb", metadata?.message && !metadata.ok ? metadata : null);
+        }
+        if (name === "done") showCompletion();
+        if (!reduceMotion.matches) {
+            [...scene.children].forEach((node, i) => node.animate([
+                {opacity:0, transform:`translateX(${24 * direction}px)`}, {opacity:1, transform:"none"},
+            ], {duration:560, delay:120 + 50 * i, easing:"cubic-bezier(.16,1,.3,1)", fill:"backwards"}));
+        }
+        const title = scene.querySelector(".onboard-title");
+        title.tabIndex = -1;
+        title.focus({preventScroll:true});
     }
+
+    back.onclick = () => go({drive:"welcome", tmdb:"drive", folders:includeMetadata ? "tmdb" : "drive"}[at]);
+    nextButton.onclick = () => {
+        if (at === "welcome") go("drive");
+        else if (at === "drive") afterDrive();
+        else if (at === "tmdb") go("folders");
+        else if (at === "folders") finish();
+        else location.replace(nextUrl);
+    };
+    root.querySelector("[data-providers]").onclick = () => {
+        includeMetadata = true;
+        go("tmdb");
+    };
+    root.querySelector("[data-add-drive]").onclick = () => go("drive");
 
     // ------------------------------------------------------------ 结果显示
 
-    // 密钥弹窗打开时优先在弹窗中显示检测结果。
     function showResult(service, result) {
         const selector = `[data-result="${service}"]`;
-        const box = root.querySelector(`dialog[open] ${selector}`) || scenes[at].querySelector(selector) || root.querySelector(selector);
+        const box = root.querySelector(selector);
         if (!box) return;
         box.replaceChildren();
         box.className = "onboard-result";
@@ -214,332 +292,293 @@
         for (const text of (result.ok ? result.warnings || [] : [])) box.append(el("p", "onboard-result-note", text));
     }
 
-    async function testMetadata() {
-        if (busy) return null;
-        const button = (tmdbDialog.open ? tmdbDialog : scenes.tmdb).querySelector("[data-connect]");
-        setBusy(true, button);
-        showResult("tmdb", null);
-        const result = await post("/setup/test/tmdb", payload({ with_posters: !postersShown }));
-        setBusy(false, button);
-        metadata = result;
-        showResult("tmdb", result);
-        return result;
-    }
-
+    // 资料检测与网盘授权并行。已有通道可用时，允许从目录页主动打开资料设置。
     async function afterDrive() {
         if (at !== "drive" || busy) return;
         const notice = root.querySelector("[data-probing]");
-        notice.hidden = false;
         setBusy(true);
+        notice.hidden = false;
+        await initialLoad;
         await tmdbCheck;
-        setBusy(false);
         notice.hidden = true;
-        if (metadata?.ok) go("folders");
-        else {
-            prepareTmdb();
-            go("tmdb");
-        }
+        setBusy(false);
+        const check = !metadata?.ok || (ratingsKey.value.trim() && !ratingsOk);
+        if (check) includeMetadata = true;
+        go(check ? "tmdb" : "folders");
     }
 
-    async function connect(service) {
-        if (service === "drive") {
-            root.querySelector("[data-drive-save]").click();
-            return;
-        }
-        if (metadata?.ok) { go("folders"); return; }
-        const result = await testMetadata();
-        if (!result) return;
-        tmdbResult(result);
-        if (!result.ok && result.need_token && !tmdbDialog.open) tokenInline();
-        if (result.ok) go("folders");
-    }
+    tmdbButton.onclick = async () => {
+        if (busy) return;
+        const key = ratingsKey.value.trim();
+        setBusy(true, tmdbButton);
+        showResult("tmdb", null);
+        showResult("mdblist", null);
+        const [info, scores] = await Promise.all([
+            post("/setup/test/tmdb", payload({ with_posters: !postersShown })),
+            key ? post("/setup/test/mdblist", { MDBLIST_APIKEY: key }) : null,
+        ]);
+        metadata = info;
+        ratingsOk = !!scores?.ok;
+        tmdbResult(info);
+        showResult("tmdb", info);
+        showResult("mdblist", scores);
+        const valid = info.ok && (!key || ratingsOk);
+        if (valid && !reduceMotion.matches) await new Promise(resolve => setTimeout(resolve, 480));
+        setBusy(false, tmdbButton);
+        if (valid) go("folders");
+        else root.querySelector(".onboard-result.is-fail")?.scrollIntoView({block:"nearest"});
+    };
+    root.querySelector("[data-login-again]").onclick = () => {
+        field("TMDB_TOKEN").value = "";
+        field("TMDB_PROXY").value = state?.values.TMDB_PROXY || "";
+        field("image_proxy").checked = false;
+        metadata = null;
+        includeMetadata = Boolean(ratingsKey.value.trim());
+        go("welcome");
+        if (state?.metadata_source) checkMetadata();
+    };
 
-    // 自己的 TMDB 密钥：平时在居中弹窗里；内置密钥不可用、必须填写时把这块直接放进表单
-    const tmdbDialog = root.querySelector("[data-tmdb-dialog]");
-    const tmdbToken = root.querySelector("[data-tmdb-token]");
-    const tokenOpen = root.querySelector("[data-tmdb-token-open]");
-    function tokenInline() {
-        if (tmdbDialog.open) tmdbDialog.close();
-        root.querySelector("[data-tmdb-token-slot]").append(tmdbToken);
-        tokenOpen.hidden = true;
-    }
-    tokenOpen.addEventListener("click", () => {
-        tmdbDialog.showModal();
-        field("TMDB_TOKEN").focus();
-    });
-    tmdbDialog.querySelectorAll("[data-tmdb-dialog-close]").forEach(button => button.addEventListener("click", () => tmdbDialog.close()));
-    tmdbDialog.addEventListener("click", event => { if (event.target === tmdbDialog) tmdbDialog.close(); });
-    tmdbDialog.addEventListener("close", () => showResult("tmdb", metadata || null));
-
-    // 进入 TMDB 步骤前按开场检测的结果预先展开需要填写的部分
-    function prepareTmdb() {
-        const result = metadata;
-        const lead = root.querySelector("[data-tmdb-lead]");
-        root.querySelector("[data-login-again]").hidden = Boolean(cloudInfo?.signed_in || cloudInfo?.enabled === false);
-        if (result?.need_token || tokenOpen.hidden) {
-            tokenInline();
-            lead.textContent = "填写自己的 TMDB 密钥，获取影片海报、简介和演员资料。";
-        } else {
-            lead.textContent = "请检查网络后重试，也可以使用自己的 TMDB 密钥。";
-        }
-        showResult("tmdb", result?.message ? result : null);
-    }
-
-    // ------------------------------------------------------------ 片源：网盘横排与登录方式
-
-    const picker = root.querySelector("[data-drive-picker]");
-    const track = picker.querySelector("[data-picker-track]");
+    // 网盘侧只切换可见字段。保存、扫码、OAuth 和 AList 导入仍由 drives.js 处理。
+    const track = root.querySelector("[data-picker-track]");
+    const brands = [...track.querySelectorAll("[data-brand]")];
+    const methods = root.querySelector("[data-methods]");
     const driveForm = root.querySelector("[data-drive-form]");
     const kindSelect = driveForm.querySelector("[data-drive-kind]");
     const saveButton = driveForm.querySelector("[data-drive-save]");
-    const resultBox = driveForm.querySelector("[data-drive-result]");
-    const otherButton = driveForm.querySelector("[data-setup-other]");
-    const advancedButton = driveForm.querySelector("[data-setup-advanced-open]");
     const importBox = root.querySelector("[data-drive-import-inline]");
-    const dialog = driveForm.querySelector("[data-setup-dialog]");
-    const dialogBody = dialog.querySelector("[data-setup-dialog-body]");
-    const dialogFoot = dialog.querySelector("[data-setup-dialog-foot]");
-    const dialogSwitch = dialog.querySelector("[data-setup-dialog-switch]");
-    let brand = null, qrKind = "", dialogKind = "";
-    // 搬进弹窗的节点原来的位置：关闭时按占位放回
-    const homes = new Map();
-    const brandKinds = () => brand ? brand.dataset.kinds.split(" ") : [kindSelect.value];
     const fieldsOf = kind => driveForm.querySelector(`[data-drive-fields="${kind}"]`);
+    let brand = brands[0];
 
-    function setKind(kind) {
-        if (kindSelect.value === kind) return;
-        kindSelect.value = kind;
-        kindSelect.dispatchEvent(new Event("change"));  // drives.js 切换字段、停止旧的二维码轮询
-        qrKind = "";
+    function moveHighlight() {
+        const glide = track.querySelector(".drive-glide");
+        glide.style.width = brand.offsetWidth + "px";
+        glide.style.height = brand.offsetHeight + "px";
+        glide.style.transform = `translate(${brand.offsetLeft}px, ${brand.offsetTop}px)`;
     }
 
-    // “其他登录方式”里有哪些：同一家网盘的另一种登录方式（夸克 Cookie、123 开放平台、AList 导入），以及默认方式的手动填写凭据
-    function otherOptions() {
-        const kinds = brandKinds(), options = [];
-        const alt = (brand?.dataset.altLabel || "").replace(/^改(用|为)\s*/, "");
-        if (brand?.dataset.brand === "alist") options.push({ kind: "import", label: alt });
-        else if (kinds[1]) options.push({ kind: kinds[1], label: alt });
-        const first = fieldsOf(kinds[0]);
-        if (first.dataset.login !== "form" && first.querySelector("[data-setup-more]")) options.push({ kind: kinds[0], label: "手动填写凭据" });
-        return options;
-    }
-
-    function selectBrand(item, focus = false) {
+    function selectBrand(item, reconnect = false) {
         brand = item;
-        track.querySelectorAll("[data-brand]").forEach(node => node.setAttribute("aria-checked", String(node === item)));
-        track.querySelectorAll("[data-brand]").forEach(node => { node.tabIndex = node === item ? 0 : -1; });
-        setKind(brandKinds()[0]);
-        item.scrollIntoView({ block: "nearest", inline: "nearest", behavior: reduceMotion.matches ? "auto" : "smooth" });
-        if (focus) item.focus();
-        syncDriveView();
-    }
-
-    // 主页面：只有默认登录方式。扫码 / 授权成功后自动保存，不显示“检测并保存”；表单类网盘的高级项放在“高级设置”弹窗里
-    function syncDriveView() {
-        if (dialog.open) return;
-        const kind = kindSelect.value, fields = fieldsOf(kind), login = fields.dataset.login;
-        fields.querySelector("[data-setup-primary]")?.removeAttribute("hidden");
-        fields.querySelector("[data-setup-more]")?.setAttribute("hidden", "");
-        fields.querySelector("[data-setup-advanced]")?.setAttribute("hidden", "");
-        saveButton.hidden = login !== "form";
-        otherButton.hidden = !otherOptions().length;
-        advancedButton.hidden = !(login === "form" && fields.querySelector("[data-setup-advanced]"));
-        // 停在扫码视图时自动获取二维码
-        if (login === "qr" && at === "drive" && qrKind !== kind) {
-            qrKind = kind;
-            fields.querySelector("[data-drive-qr-start]").click();
+        for (const node of brands) {
+            node.setAttribute("aria-checked", String(node === item));
+            node.tabIndex = node === item ? 0 : -1;
         }
-    }
-
-    // 把节点搬进弹窗，原处留一个同高的占位，背后的页面不跳动
-    function borrow(node, target) {
-        if (homes.has(node)) { target.append(node); return; }
-        const hold = document.createElement("div");
-        hold.style.height = `${node.offsetHeight}px`;
-        hold.hidden = node.hidden || !node.offsetHeight;
-        node.replaceWith(hold);
-        homes.set(node, hold);
-        target.append(node);
-    }
-    function giveBack(node) {
-        const hold = homes.get(node);
-        if (!hold) return;
-        hold.replaceWith(node);
-        homes.delete(node);
-    }
-
-    // 弹窗里显示一种配置：整份字段（不含二维码 / 授权按钮）、高级项、检测结果和“检测并保存”
-    function showDialogKind(kind) {
-        if (dialogKind && dialogKind !== kind) giveBack(dialogKind === "import" ? importBox : fieldsOf(dialogKind));
-        dialogKind = kind;
-        dialogSwitch.querySelectorAll("button").forEach(button => button.classList.toggle("active", button.dataset.kind === kind));
-        if (kind === "import") {
-            importBox.hidden = false;
-            borrow(importBox, dialogBody);
-            saveButton.hidden = true;
+        moveHighlight();
+        if (item.dataset.connected && !reconnect) {
+            driveForm.dispatchEvent(new Event("drive-stop"));
+            driveForm.hidden = importBox.hidden = true;
+            const retry = el("button", "btn onboard-link", "重新连接");
+            retry.type = "button";
+            retry.onclick = () => selectBrand(item, true);
+            methods.replaceChildren(el("strong", "", item.title + "已连接"), retry);
             return;
         }
-        setKind(kind);
-        const fields = fieldsOf(kind);
-        fields.querySelector("[data-setup-primary]")?.setAttribute("hidden", "");
-        fields.querySelector("[data-setup-more]")?.removeAttribute("hidden");
-        fields.querySelector("[data-setup-advanced]")?.removeAttribute("hidden");
-        borrow(fields, dialogBody);
-        borrow(resultBox, dialogBody);
-        saveButton.hidden = false;
-        borrow(saveButton, dialogFoot);
-        resultBox.replaceChildren();
-        resultBox.className = "onboard-result";
-        fields.querySelector("input:not([type=hidden]), textarea, select")?.focus({ preventScroll: true });
-    }
-
-    function openDialog(title, options) {
-        dialog.querySelector("[data-setup-dialog-title]").textContent = title;
-        dialogSwitch.replaceChildren(...options.map(option => {
-            const button = el("button", "btn btn-sm", option.label);
+        const [main, alternate] = item.dataset.kinds.split(" ");
+        const fields = fieldsOf(main);
+        const label = {qr:"扫码登录", oauth:"网页授权", form:alternate ? "账号密码" : item.title};
+        const options = [{kind:main, label:label[fields.dataset.login]}];
+        if (alternate) options.push({kind:alternate, label:item.dataset.altLabel.replace(/^改用\s*/, "")});
+        if (item.dataset.brand === "alist") options.push({kind:"import", label:"导入配置"});
+        if (fields.querySelector("[data-setup-more]")) options.push({kind:main, manual:true, label:"手动填写"});
+        methods.replaceChildren();
+        for (const option of options) {
+            const button = el("button", "btn", option.label);
             button.type = "button";
-            button.dataset.kind = option.kind;
-            button.addEventListener("click", () => showDialogKind(option.kind));
-            return button;
-        }));
-        dialogSwitch.hidden = options.length < 2;
-        dialog.showModal();
-        showDialogKind(options[0].kind);
+            button.onclick = () => showMethod(option, button);
+            methods.append(button);
+        }
+        if (options.length === 1) methods.replaceChildren(el("strong", "", item.title));
+        showMethod(options[0], methods.firstElementChild);
     }
 
-    // 关闭（取消、Esc、点遮罩、保存成功）：字段、结果和按钮放回原处，回到这家网盘的默认登录方式
-    dialog.addEventListener("close", () => {
-        if (dialogKind === "import") { giveBack(importBox); importBox.hidden = true; }
-        else if (dialogKind) giveBack(fieldsOf(dialogKind));
-        giveBack(resultBox);
-        giveBack(saveButton);
-        dialogKind = "";
-        resultBox.replaceChildren();
-        resultBox.className = "onboard-result";
-        setKind(brandKinds()[0]);
-        syncDriveView();
-    });
-    dialog.querySelectorAll("[data-setup-dialog-close]").forEach(button => button.addEventListener("click", () => dialog.close()));
-    dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
-    otherButton.addEventListener("click", () => openDialog("其他登录方式", otherOptions()));
-    advancedButton.addEventListener("click", () => openDialog("高级设置", [{ kind: kindSelect.value, label: "" }]));
+    function showMethod({kind, manual}, selected) {
+        for (const button of methods.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button === selected));
+        driveForm.hidden = kind === "import";
+        importBox.hidden = !driveForm.hidden;
+        driveForm.querySelector("[data-drive-result]").replaceChildren();
+        methods.parentElement.scrollTop = 0;
+        if (driveForm.hidden) {
+            driveForm.dispatchEvent(new Event("drive-stop"));
+            return;
+        }
+        kindSelect.value = kind;
+        kindSelect.dispatchEvent(new Event("change"));
+        const fields = fieldsOf(kind);
+        const login = fields.dataset.login;
+        const edit = manual || login === "form";
+        fields.querySelector("[data-setup-primary]")?.toggleAttribute("hidden", !!manual);
+        fields.querySelector("[data-setup-more]")?.toggleAttribute("hidden", !manual);
+        fields.querySelector("[data-setup-advanced]")?.toggleAttribute("hidden", !edit);
+        saveButton.hidden = !edit;
+        if (!edit && login === "qr") fields.querySelector("[data-drive-qr-start]").click();
+        if (!reduceMotion.matches) fields.animate([{opacity:0, transform:"translateY(10px)"}, {opacity:1, transform:"none"}],
+            {duration:420, easing:"cubic-bezier(.16,1,.3,1)"});
+    }
 
-    track.addEventListener("click", event => {
+    track.onclick = event => {
         const item = event.target.closest("[data-brand]");
         if (item && item !== brand) selectBrand(item);
-    });
-    // 单选组的方向键：左右移动并选中
-    track.addEventListener("keydown", event => {
-        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-        const items = [...track.querySelectorAll("[data-brand]")];
-        const index = items.indexOf(document.activeElement);
-        if (index < 0) return;
+    };
+    track.onkeydown = event => {
+        const delta = {ArrowRight:1, ArrowLeft:-1, ArrowDown:4, ArrowUp:-4}[event.key];
+        if (!delta) return;
         event.preventDefault();
-        selectBrand(items[(index + (event.key === "ArrowRight" ? 1 : -1) + items.length) % items.length], true);
-    });
-    // 哪一侧还有内容：显示那一侧的翻页按钮，并让内容在按钮下渐隐
-    function syncNav() {
-        const [prev, next] = picker.querySelectorAll("[data-picker-step]");
-        prev.disabled = track.scrollLeft <= 1;
-        next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
-        picker.dataset.overflow = [prev.disabled ? "" : "start", next.disabled ? "" : "end"].filter(Boolean).join(" ");
-    }
-    picker.querySelectorAll("[data-picker-step]").forEach(button => button.addEventListener("click", () => {
-        track.scrollBy({ left: Number(button.dataset.pickerStep) * track.clientWidth * 0.8, behavior: reduceMotion.matches ? "auto" : "smooth" });
+        selectBrand(brands[(brands.indexOf(brand) + delta + brands.length) % brands.length]);
+        brand.focus();
+    };
+    new ResizeObserver(moveHighlight).observe(track);
+    root.querySelectorAll("details").forEach(details => details.addEventListener("toggle", () => {
+        if (details.open) (details.closest("[data-drive-form]") ? saveButton : details).scrollIntoView({
+            block:"nearest", behavior:reduceMotion.matches ? "auto" : "smooth",
+        });
     }));
-    track.addEventListener("scroll", syncNav, { passive: true });
-    addEventListener("resize", syncNav);
-    selectBrand(track.querySelector("[data-brand]"));  // 默认选中横排第一项（夸克）
-    syncNav();
+    useExistingButton.onclick = afterDrive;
+    function rememberDrive(item, mount, recent) {
+        if (!item) return;
+        if (!item.dataset.connected) {
+            item.dataset.connected = "true";
+            item.append(window.appIcon("check", "drive-linked"));
+        }
+        folders.remember(mount, item.querySelector(".drive-picker-logo").firstElementChild, recent);
+    }
+    document.addEventListener("drive-saved", event => {
+        if (!event.detail.results) {
+            const {mount, kind} = event.detail;
+            rememberDrive(brands.find(item => item.dataset.kinds.split(" ").includes(kind)), mount, true);
+        }
+        useExistingButton.hidden = false;
+        syncProgress();
+        afterDrive();
+    });
 
     // ------------------------------------------------------------ 海报墙
+
+    const wall = root.querySelector(".onboard-wall");
+    const covers = new Map(tiles.map(tile => [tile.firstElementChild.src, tile.firstElementChild]));
+    let previous = new Set();
 
     function showPosters(names) {
         if (!names.length || postersShown) return;
         postersShown = true;
-        tiles.forEach((tile, index) => {
+        // 在线海报只加入候选池，下载完成和登录回调都不主动触发整墙换图。
+        for (const name of new Set(names)) {
             const img = new Image();
             img.alt = "";
-            img.onload = () => {
-                tile.style.setProperty("--delay", `${index * 20}ms`);
-                tile.classList.add("is-lit");
-            };
-            tile.append(img);
-            img.src = `/setup/poster/w342/${encodeURIComponent(names[index % names.length])}`;
-        });
+            img.onload = () => covers.set(img.src, img);
+            img.src = `/setup/poster/w342/${encodeURIComponent(name)}`;
+        }
     }
+
+    function takeRandom(items) {
+        return items.splice(Math.floor(Math.random() * items.length), 1)[0];
+    }
+
+    async function flip(tile, next, delay) {
+        const face = "perspective(850px) rotateY(0deg)";
+        const turn = tile.animate({ transform: [face, "perspective(850px) rotateY(90deg)"] },
+            { duration: 460, delay, easing: "ease-in", fill: "forwards" });
+        await turn.finished;
+        tile.replaceChildren(next.cloneNode());
+        turn.cancel();
+        tile.animate({ transform: ["perspective(850px) rotateY(-90deg)", face] },
+            { duration: 460, easing: "ease-out" });
+    }
+
+    function flipGroup() {
+        if (at !== "welcome" || document.hidden || reduceMotion.matches) return;
+        const bounds = wall.getBoundingClientRect();
+        const visible = tiles.filter(tile => {
+            const { x, y, width, height } = tile.getBoundingClientRect();
+            return x + width / 2 > bounds.width * .5 && x + width / 2 < bounds.right &&
+                y + height / 2 > bounds.top && y + height / 2 < Math.min(bounds.bottom, innerHeight);
+        });
+        const used = new Set(visible.map(tile => tile.firstElementChild.src));
+        const pool = [...covers.values()].filter(img => img.naturalWidth && !used.has(img.src));
+        const candidates = visible.filter(tile => !previous.has(tile) && !tile.getAnimations().length);
+        const count = Math.min(Math.random() < .5 ? 3 : 4, candidates.length);
+        previous = new Set();
+        for (let i = 0; i < count; i++) {
+            const tile = takeRandom(candidates);
+            previous.add(tile);
+            // 高窗可能同时看见全部离线海报，候选用尽时仍保证每次换成不同的图。
+            const options = pool.length ? pool : [...covers.values()].filter(img =>
+                img.naturalWidth && img.src !== tile.firstElementChild.src);
+            if (options.length) flip(tile, takeRandom(options), i * 90);
+        }
+    }
+    window.setInterval(flipGroup, 1750);
 
     function tmdbResult(result) {
         root.querySelector("[data-image-warning]").hidden = !result.ok || result.image_ok !== false;
         if (result.ok && result.image_ok !== false) showPosters(result.posters || []);
     }
 
-    // 已经有启用的网盘时，网盘步骤给出“直接使用”的入口（旧数据迁移后常遇到）
-    function syncExistingDrive() {
-        if (!useExistingButton) return;
-        useExistingButton.hidden = !(state && (state.drives || []).some(drive => drive.enabled));
-    }
-
-    // 所有选择都暂存在页面里，用户完成设置时一次提交。
-    const folders = new Map();
-    const pickFolder = root.querySelector("[data-pick-folder]");
-    const startLibrary = root.querySelector("[data-start-library]");
-    const later = root.querySelector("[data-later]");
-    const browseFolders = window.createRootBrowser(path => folders.has(path), (path, automatic) => {
-        folders.set(path, automatic);
-        renderFolders();
-    });
-    function renderFolders() {
-        const list = root.querySelector("[data-setup-folders]");
-        list.replaceChildren();
-        for (const [path, enabled] of folders) {
-            const row = el("li", "d-flex align-items-center gap-2 py-2 border-bottom");
-            const label = el("span", "text-start text-truncate flex-grow-1", path);
-            label.title = path;
-            const mode = el("label", "form-check form-switch mb-0 small text-nowrap flex-shrink-0", "自动导入");
-            const toggle = el("input", "form-check-input me-2");
-            toggle.type = "checkbox";
-            toggle.checked = enabled;
-            toggle.setAttribute("aria-label", `自动导入 ${path}`);
-            toggle.onchange = () => folders.set(path, toggle.checked);
-            mode.prepend(toggle);
-            const remove = el("button", "btn icon-btn");
-            remove.type = "button";
-            remove.setAttribute("aria-label", `移除 ${path}`);
-            remove.append(icon("x"));
-            remove.onclick = () => { folders.delete(path); renderFolders(); };
-            row.append(icon("folder"), label, mode, remove);
-            list.append(row);
-        }
-        startLibrary.hidden = !folders.size;
-        later.hidden = !!folders.size;
-        pickFolder.classList.toggle("media-primary-action", !folders.size);
-        pickFolder.classList.toggle("onboard-link", !!folders.size);
-        pickFolder.querySelector("span").textContent = folders.size ? "继续添加" : "选择目录";
-    }
-    pickFolder.addEventListener("click", () => browseFolders("/"));
-    startLibrary.addEventListener("click", () => finish(startLibrary));
-    later.addEventListener("click", () => finish(later));
-
-    // ------------------------------------------------------------ 保存
-
-    async function finish(button) {
+    async function finish() {
         if (busy) return;
-        setBusy(true, button);
+        setBusy(true, nextButton);
         showResult("save", null);
         const data = payload();
-        data.scan_roots = [...folders.keys()];
-        data.auto_import_roots = data.scan_roots.filter(path => folders.get(path));
+        const key = ratingsKey.value.trim();
+        // 留空不传开关，避免覆盖之前保存的个人密钥或账号权益。
+        if (key && ratingsOk) {
+            data.mdblist_enabled = true;
+            data.MDBLIST_APIKEY = key;
+        }
+        data.scan_roots = [...folders.selected.keys()];
+        data.auto_import_roots = data.scan_roots.filter(path => folders.selected.get(path));
         const result = await post("/setup/save", data);
+        setBusy(false, nextButton);
         if (!result.ok) {
-            setBusy(false, button);
             showResult("save", result);
             return;
         }
         if (data.auto_import_roots.length) {
             try { sessionStorage.setItem("onboard-import", "1"); } catch {}
         }
-        location.replace(result.next);
+        nextUrl = result.next;
+        go("done");
+    }
+
+    function showCompletion() {
+        root.querySelectorAll(".onboard-drift").forEach(node => {
+            const position = getComputedStyle(node).translate;
+            node.style.animation = "none";
+            if (!reduceMotion.matches) node.animate([{translate:position}, {translate:"0 0"}],
+                {duration:1500, easing:"cubic-bezier(.16,1,.3,1)"});
+        });
+        const text = root.querySelector("[data-scan]");
+        const spinner = scenes.done.querySelector(".spinner-border");
+        const title = scenes.done.querySelector("h2");
+        if (!folders.selected.size) {
+            title.textContent = "已经准备好了";
+            text.textContent = "影视目录可以稍后在设置中添加。";
+            return;
+        }
+        async function update() {
+            try {
+                const response = await fetch("/manager/tasks", {cache:"no-store"});
+                const {tasks} = await response.json();
+                const scan = tasks.find(task => task.kind === "scan");
+                const active = tasks.some(task => task.kind === "import" && ["queued","running","waiting"].includes(task.state));
+                let message = "已保存影视目录，可在片库中查看任务。";
+                if (scan?.state === "running") {
+                    message = scan.phase === "recognizing" ? "正在识别影片" : "正在扫描目录";
+                    if (scan.total) message += ` · ${scan.done} / ${scan.total}`;
+                } else if (scan && ["failed", "partial", "cancelled"].includes(scan.state)) {
+                    message = "扫描未全部完成，请在片库的任务列表中查看。";
+                } else if (active) message = "正在导入影片，可以先进入片库。";
+                else if (scan?.state === "complete") message = "扫描完成，可以进入片库查看结果。";
+                text.textContent = message;
+                spinner.hidden = !(active || scan?.state === "running");
+                if (!spinner.hidden) setTimeout(update, 1800);
+            } catch {
+                spinner.hidden = true;
+                text.textContent = "目录已保存，进入片库后可查看进度。";
+            }
+            if (spinner.hidden) title.textContent = "已经准备好了";
+        }
+        text.textContent = "正在读取任务进度";
+        spinner.hidden = false;
+        update();
     }
 
     // ------------------------------------------------------------ 加载
@@ -555,22 +594,39 @@
             const input = field(name);
             if (input && saved) input.placeholder = "已保存，留空保持不变";
         }
-        syncExistingDrive();
+        for (const drive of state.drives || []) {
+            if (!drive.enabled) continue;
+            useExistingButton.hidden = false;
+            const item = brands.find(node => node.dataset.kinds.split(" ").includes(drive.kind));
+            rememberDrive(item, drive.mount, false);
+        }
+        if (state.metadata_source && !state.saved.TMDB_TOKEN) field("TMDB_TOKEN").placeholder = "留空使用已有资料来源";
+        syncProgress();
         if (!cloudInfo) showAccount(state.cloud);
         if (state.metadata_source || cloudInfo?.signed_in) checkMetadata();
         else metadata = { ok: false, need_token: true };
     }
 
     form.addEventListener("input", event => {
+        if (event.target === ratingsKey) {
+            ratingsOk = false;
+            showResult("mdblist", null);
+            syncProgress();
+            return;
+        }
         if (!metadataFields.includes(event.target.name)) return;
+        tmdbCheck = Promise.resolve();
         metadata = null;
+        syncProgress();
         showResult("tmdb", null);
     });
     form.addEventListener("keydown", event => {
         if (event.key !== "Enter" || !event.target.matches("input:not([type=checkbox])")) return;
+        if (event.defaultPrevented || busy) return;
         event.preventDefault();
         if (event.target === pairCode) pairSubmit.click();
-        else if (at === "drive" || at === "tmdb") connect(at);
+        else if (at === "drive" && !saveButton.hidden && !driveForm.hidden) saveButton.click();
+        else if (at === "tmdb") tmdbButton.click();
     });
     form.addEventListener("submit", event => event.preventDefault());
     root.querySelectorAll("[data-reveal]:not([data-drive-reveal])").forEach(button => button.addEventListener("click", () => {
@@ -581,24 +637,6 @@
         button.setAttribute("aria-label", button.getAttribute("aria-label").replace(/^(显示|隐藏)/, shown ? "显示" : "隐藏"));
         button.title = shown ? "显示" : "隐藏";
     }));
-    root.querySelectorAll("[data-go]").forEach(button => button.addEventListener("click", () => {
-        if (at === "tmdb" && button.dataset.go === "welcome") {
-            field("TMDB_TOKEN").value = "";
-            field("image_proxy").checked = false;
-            field("TMDB_PROXY").value = state?.values.TMDB_PROXY || "";
-            metadata = { ok: false, need_token: true };
-            if (state?.metadata_source) checkMetadata();
-        }
-        go(button.dataset.go);
-    }));
-    root.querySelectorAll("[data-connect]").forEach(button => button.addEventListener("click", () => connect(button.dataset.connect)));
-    useExistingButton?.addEventListener("click", afterDrive);
-    document.addEventListener("drive-saved", () => {
-        if (dialog.open) dialog.close();  // 在弹窗里检测保存成功：关掉弹窗，直接进入下一步
-        if (useExistingButton) useExistingButton.hidden = false;
-        afterDrive();
-    });
-
     syncProgress();
-    load().catch(() => window.showAppToast?.("无法读取当前状态，请刷新页面。", "danger"));
+    const initialLoad = load().catch(() => window.showAppToast?.("无法读取当前状态，请刷新页面。", "danger"));
 })();

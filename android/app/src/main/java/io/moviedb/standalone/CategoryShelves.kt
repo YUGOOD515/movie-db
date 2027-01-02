@@ -60,7 +60,6 @@ internal fun ShelfGrid(page: JSONObject, open: (String) -> Unit, back: () -> Uni
 @Composable
 private fun PosterFan(card: JSONObject, width: Dp, modifier: Modifier, open: (String) -> Unit) {
     val images = remember(card) { card.strings("posters").take(3) }
-    val ink = MaterialTheme.colorScheme.onSurface
     Column(modifier.clickable { open(card.text("url")) }, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().height(width * 1.75f).padding(bottom = width * .14f), contentAlignment = Alignment.Center) {
             val shape = MaterialTheme.shapes.small
@@ -75,8 +74,7 @@ private fun PosterFan(card: JSONObject, width: Dp, modifier: Modifier, open: (St
                     .rotate(side * 6f).width(width).aspectRatio(2f / 3).shadow(5.dp, shape)
                     .clip(shape).background(MaterialTheme.colorScheme.surfaceContainer),
                     contentAlignment = Alignment.Center) {
-                    if (images.isEmpty()) Glyph("film", ink.copy(.55f))
-                    else Artwork(images[index], Modifier.fillMaxSize())
+                    if (images.isNotEmpty()) Artwork(images[index], Modifier.fillMaxSize())
                 }
             }
         }

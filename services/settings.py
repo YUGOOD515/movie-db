@@ -308,11 +308,11 @@ def statuses() -> dict:
     elif llm.using_cloud():
         mode = cloud_account.llm_cloud_mode()
         if mode == "plus":
-            llm_state = _ok("云端无限量 AI（Plus 高速）")
+            llm_state = _ok("云端 AI（Plus 高速）")
         elif mode == "account":
-            llm_state = _ok("云端无限量 AI")
+            llm_state = _ok("云端 AI")
         else:
-            llm_state = _ok("云端无限量 AI（免登录 · 限速保护）")
+            llm_state = _ok("云端 AI（免登录 · 限速保护）")
     else:
         llm_state = {"state": "off", "text": "已关闭"}
 

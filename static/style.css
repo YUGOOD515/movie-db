@@ -931,6 +931,26 @@ html[data-theme-switching] *::after {
     container-type: inline-size;
 }
 
+.library-section--empty {
+    margin-block-end: 1.5rem;
+    color: var(--bs-secondary-color);
+}
+
+.library-section--empty:has(+ .library-section--empty) {
+    margin-block-end: .5rem;
+}
+
+.library-section--empty h2 {
+    min-width: 4.5em;
+    font-size: .875rem;
+    font-weight: 500;
+}
+
+.library-section--empty p {
+    font-size: .8125rem;
+    color: var(--bs-tertiary-color);
+}
+
 /* 年份区间、星标与分数各自保持完整，空间不足时整体换行。 */
 .home-grid .poster-meta {
     flex-wrap: wrap;
@@ -6002,208 +6022,6 @@ html[data-vt-from="poster"]::view-transition-old(media-logo) {
     display: none;
 }
 
-.onboard-main {
-    min-height: 100dvh;
-}
-
-.onboard {
-    --bs-body-bg: #101114;
-    --bs-body-bg-rgb: 16, 17, 20;
-    background: var(--bs-body-bg);
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    min-height: 100dvh;
-    overflow: hidden;
-}
-
-/* ---------- 海报墙 ---------- */
-
-.onboard-wall {
-    position: relative;
-    grid-area: 1 / 2;
-    overflow: hidden;
-    pointer-events: none;
-}
-
-.onboard-wall-tilt {
-    position: absolute;
-    inset: -24% -12% -24% -4%;
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 16px;
-    transform: rotate(-9deg);
-}
-
-.onboard-col {
-    display: grid;
-    align-content: start;
-    gap: 16px;
-    margin-top: calc(var(--col) * -9%);
-    animation: onboard-drift 48s ease-in-out infinite alternate;
-}
-
-.onboard-col:nth-child(even) {
-    animation-direction: alternate-reverse;
-}
-
-@keyframes onboard-drift {
-    from { transform: translateY(-4%); }
-    to { transform: translateY(4%); }
-}
-
-.onboard-tile {
-    position: relative;
-    aspect-ratio: 2 / 3;
-    overflow: hidden;
-    border-radius: var(--radius-card);
-    corner-shape: squircle;
-}
-
-.onboard-tile img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
-.onboard-tile img + img {
-    opacity: 0;
-    transition: opacity 0.55s var(--ease-out) var(--delay);
-}
-
-.onboard-tile.is-lit img + img { opacity: 1; }
-
-.onboard-scrim {
-    position: absolute;
-    inset: 0;
-    background: rgba(var(--bs-body-bg-rgb), 0.18);
-}
-
-.onboard-wall::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background:
-        linear-gradient(90deg, var(--bs-body-bg) 0%, rgba(var(--bs-body-bg-rgb), 0) 28%),
-        linear-gradient(180deg, rgba(var(--bs-body-bg-rgb), 0.6) 0%, rgba(var(--bs-body-bg-rgb), 0) 18%, rgba(var(--bs-body-bg-rgb), 0) 82%, rgba(var(--bs-body-bg-rgb), 0.6) 100%);
-}
-
-/* ---------- 文字与表单 ---------- */
-
-.onboard-stage {
-    position: relative;
-    z-index: 1;
-    grid-area: 1 / 1;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    padding: 40px 32px 32px 64px;
-}
-
-.onboard-top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 24px;
-}
-
-.onboard-brand {
-    font-size: 1.375rem;
-    font-weight: 800;
-    letter-spacing: -0.045em;
-}
-
-.onboard-progress {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    font-size: 0.8125rem;
-    color: var(--bs-secondary-color);
-}
-
-.onboard-progress li + li::before {
-    content: "·";
-    margin-right: 8px;
-    color: var(--bs-secondary-color);
-}
-
-.onboard-progress .is-done {
-    color: var(--bs-body-color);
-}
-
-.onboard-progress .is-current {
-    font-weight: 600;
-    color: var(--bs-emphasis-color);
-}
-
-.onboard-banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 24px 0 0;
-    font-size: 0.875rem;
-    color: var(--bs-warning-text-emphasis);
-}
-
-/* 内容从固定高度开始排（不垂直居中），每一步的标题位置一致，检测结果出现时不会把标题顶上去 */
-.onboard-form {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    max-width: 30rem;
-    padding: clamp(24px, 18vh - 64px, 112px) 0 32px;
-}
-
-@media (min-width: 992px) {
-    .onboard[data-at="welcome"] .onboard-form {
-        justify-content: center;
-        padding: 40px 0 15vh;
-    }
-}
-
-.onboard-scene.is-entering {
-    animation: onboard-enter 0.3s var(--ease-out) both;
-}
-
-@keyframes onboard-enter {
-    from { opacity: 0; transform: translateY(12px); }
-    to { opacity: 1; transform: none; }
-}
-
-.onboard-eyebrow {
-    margin-bottom: 12px;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--bs-secondary-color);
-}
-
-.onboard-title {
-    margin-bottom: 16px;
-    font-size: clamp(2rem, 1.25rem + 2.2vw, 3rem);
-    font-weight: 700;
-    line-height: 1.15;
-    letter-spacing: -0.035em;
-    color: var(--bs-emphasis-color);
-}
-
-.onboard-lead {
-    margin-bottom: 32px;
-    line-height: 1.7;
-    color: var(--bs-secondary-color);
-}
-
-.onboard-fields {
-    display: grid;
-    gap: 16px;
-}
-
 .onboard-field {
     display: grid;
     gap: 8px;
@@ -6256,16 +6074,6 @@ html[data-vt-from="poster"]::view-transition-old(media-logo) {
     color: var(--bs-body-color);
 }
 
-.onboard-howto {
-    display: grid;
-    gap: 4px;
-    margin-bottom: 0;
-    padding-left: 1.25rem;
-    font-size: 0.875rem;
-    line-height: 1.7;
-    color: var(--bs-secondary-color);
-}
-
 .onboard a:not(.btn),
 .settings-shell a:not(.btn) {
     color: var(--bs-body-color);
@@ -6278,13 +6086,6 @@ html[data-vt-from="poster"]::view-transition-old(media-logo) {
     align-items: center;
     gap: 12px;
     margin-top: 32px;
-}
-
-.onboard [data-scene="welcome"] .onboard-link[data-go] {
-    flex-basis: 100%;
-    padding-inline: 0;
-    text-align: left;
-    font-size: .875rem;
 }
 
 .onboard-actions .media-primary-action {
@@ -6347,17 +6148,6 @@ html[data-vt-from="poster"]::view-transition-old(media-logo) {
     display: none;
 }
 
-/* 状态行：始终占一行高度（空着也占位），多行提示只向下展开 */
-.onboard-scene > .onboard-result {
-    display: block;
-    min-height: 32px;
-    margin-top: 16px;
-}
-
-.onboard-scene > .onboard-result + .onboard-actions {
-    margin-top: 16px;
-}
-
 .onboard-result-head,
 .settings-result-head {
     display: flex;
@@ -6409,78 +6199,6 @@ html[data-vt-from="poster"]::view-transition-old(media-logo) {
     corner-shape: round;
 }
 
-
-@media (max-width: 991.98px) {
-    .onboard {
-        display: block;
-        --art-height: clamp(90px, 28svh, 280px);
-    }
-
-    /* 海报墙收为顶部背景带，向下渐隐到正文 */
-    .onboard-wall {
-        position: absolute;
-        inset: 0 0 auto;
-        height: calc(var(--art-height) + 44px);
-    }
-
-    .onboard-wall-tilt {
-        inset: -60% -20% -40%;
-        gap: 12px;
-    }
-
-    .onboard-col {
-        gap: 12px;
-    }
-
-    .onboard-wall::after {
-        background: linear-gradient(180deg, transparent 32%, var(--bs-body-bg));
-    }
-
-    .onboard-stage {
-        min-height: 100dvh;
-        padding: var(--art-height) 24px 32px;
-    }
-
-    .onboard-form {
-        flex: 0 0 auto;
-        max-width: 36rem;
-        padding: clamp(24px, 5svh, 48px) 0 0;
-    }
-}
-
-@media (max-width: 575.98px) {
-    .onboard-top { justify-content: space-between; }
-    .onboard-title {
-        font-size: 2rem;
-    }
-
-    .onboard [data-scene="welcome"] .onboard-link {
-        padding-inline: 0;
-    }
-
-    .onboard-actions .media-primary-action {
-        flex: 1 1 auto;
-        justify-content: center;
-    }
-}
-
-@media (min-width: 992px) {
-    .onboard[data-at="welcome"] .onboard-form {
-        justify-content: center;
-        padding: 40px 0 15vh;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .onboard-col,
-    .onboard-scene.is-entering {
-        animation: none;
-    }
-
-    .onboard-tile img + img {
-        transition: none;
-    }
-}
 
 /* ==========================================================================
    Design system（设置页、网盘页共用）
@@ -7581,336 +7299,6 @@ html[data-vt-from="poster"]::view-transition-old(media-logo) {
     }
 }
 
-/* ---------- 首次引导：网盘横排与扫码 ---------- */
-
-/* 说明只占一行左右的步骤：缩小与下方内容的间距，一屏内放下选择、二维码和按钮 */
-.onboard-lead-tight {
-    margin-bottom: 24px;
-}
-
-/* 横排：格子与图标同宽，第一个图标的左边缘落在标题、说明的对齐线上；可以直接滑动，滚动条隐藏。
-   翻页按钮叠在两端、不占位置，只在那一侧还有内容时出现，内容在按钮下方渐隐。
-   轨道左右各留 4px 内边距给选中描边和焦点环（再用负外边距抵消），描边不会被滚动区域裁掉。 */
-.drive-picker {
-    --picker-logo: 60px;
-    position: relative;
-    margin-bottom: 20px;
-}
-
-.drive-picker-track {
-    display: flex;
-    gap: 12px;
-    margin: -4px;
-    padding: 4px;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    scroll-padding-inline: 4px;
-    scrollbar-width: none;
-}
-
-.drive-picker-track::-webkit-scrollbar {
-    display: none;
-}
-
-.drive-picker[data-overflow~="start"] .drive-picker-track {
-    -webkit-mask-image: linear-gradient(90deg, transparent 32px, #000 80px);
-    mask-image: linear-gradient(90deg, transparent 32px, #000 80px);
-}
-
-.drive-picker[data-overflow~="end"] .drive-picker-track {
-    -webkit-mask-image: linear-gradient(270deg, transparent 32px, #000 80px);
-    mask-image: linear-gradient(270deg, transparent 32px, #000 80px);
-}
-
-.drive-picker[data-overflow~="start"][data-overflow~="end"] .drive-picker-track {
-    -webkit-mask-image: linear-gradient(90deg, transparent 32px, #000 80px, #000 calc(100% - 80px), transparent calc(100% - 32px));
-    mask-image: linear-gradient(90deg, transparent 32px, #000 80px, #000 calc(100% - 80px), transparent calc(100% - 32px));
-}
-
-/* 翻页按钮沿用首页轨道的正圆按钮（G2 的几何例外），竖直居中在图标上 */
-.drive-picker-nav {
-    position: absolute;
-    top: calc(var(--picker-logo) / 2);
-    z-index: 1;
-    border: 1px solid var(--media-card-border);
-    transform: translateY(-50%);
-}
-
-.drive-picker-nav.is-prev {
-    left: 0;
-}
-
-.drive-picker-nav.is-next {
-    right: 0;
-}
-
-.drive-picker-nav:disabled {
-    visibility: hidden;
-}
-
-.drive-picker-item {
-    display: grid;
-    flex: 0 0 var(--picker-logo);
-    justify-items: center;
-    gap: 6px;
-    width: var(--picker-logo);
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--bs-secondary-color);
-    scroll-snap-align: start;
-}
-
-/* 网盘图标：无边框的圆角矩形底，选中时底色提亮、名称加粗 */
-.drive-picker-logo {
-    display: grid;
-    place-items: center;
-    width: var(--picker-logo);
-    height: var(--picker-logo);
-    overflow: hidden;
-    border-radius: var(--radius-item);
-    corner-shape: squircle;
-    background: var(--bs-tertiary-bg);
-    font-size: 1.375rem;
-    color: var(--bs-emphasis-color);
-    transition: background-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.drive-picker-logo img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    padding: 10px;
-}
-
-/* 没有 logo 文件时的文字标记 */
-.drive-picker-logo.is-mark {
-    font-size: 0.9375rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-}
-
-.drive-picker-name {
-    max-width: 100%;
-    overflow: hidden;
-    font-size: 0.75rem;
-    line-height: 1.3;
-    text-align: center;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.drive-picker-item:hover .drive-picker-logo {
-    background: rgba(var(--bs-emphasis-color-rgb), 0.1);
-}
-
-.drive-picker-item[aria-checked="true"] {
-    color: var(--bs-emphasis-color);
-    font-weight: 600;
-}
-
-.drive-picker-item[aria-checked="true"] .drive-picker-logo {
-    background: rgba(var(--bs-emphasis-color-rgb), 0.16);
-}
-
-.drive-picker-item:focus-visible {
-    outline: none;
-}
-
-.drive-picker-item:focus-visible .drive-picker-logo {
-    box-shadow: 0 0 0 3px rgba(var(--media-accent-rgb), 0.35);
-}
-
-/* 左文右墙版式里，按钮行只剩文字按钮（扫码视图的“其他登录方式”）时，文字对齐左侧对齐线 */
-.onboard .onboard-actions > .onboard-btn[hidden] + .onboard-link {
-    margin-left: -0.75rem;
-}
-
-/* 扫码：从上到下是重新获取、二维码（获取前是同尺寸占位）、一句操作说明与状态 */
-.onboard-qr {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
-}
-
-.onboard-qr-code {
-    flex-shrink: 0;
-    width: 164px;
-    height: 164px;
-    border-radius: var(--radius-item);
-    corner-shape: squircle;
-    background: var(--bs-tertiary-bg);
-}
-
-.onboard-qr .drive-qr {
-    margin: 0;
-}
-
-.onboard-qr .drive-qr-image {
-    width: 164px;
-    height: 164px;
-}
-
-/* 片源一步的按钮行离上方近一些，一屏内放下 */
-[data-drive-setup] .onboard-actions {
-    margin-top: 20px;
-}
-
-.onboard-qr-text {
-    display: grid;
-    justify-items: start;
-    gap: 8px;
-    min-width: 0;
-}
-
-.onboard-qr-title {
-    margin: 0;
-    font-weight: 600;
-    color: var(--bs-emphasis-color);
-}
-
-.onboard-qr-status {
-    margin: 0;
-    font-size: 0.8125rem;
-    color: var(--bs-secondary-color);
-}
-
-.onboard-qr-status:empty {
-    display: none;
-}
-
-/* ---------- 首次引导：居中弹窗（其他登录方式、高级设置、自己的 TMDB 密钥） ----------
-   原生 dialog 显示在最上层，不受页面层叠影响；外观与站内确认弹窗一致：超椭圆卡片、标题 + 关闭、底部按钮靠右 */
-
-.onboard-dialog {
-    width: min(32rem, calc(100vw - 32px));
-    max-height: min(86dvh, 46rem);
-    padding: 0;
-    border: 1px solid var(--media-card-border);
-    border-radius: var(--radius-card);
-    corner-shape: squircle;
-    background: var(--bs-body-bg);
-    color: var(--bs-body-color);
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
-    text-align: left;
-    overflow: hidden;
-}
-
-.onboard-dialog[open] {
-    display: flex;
-    flex-direction: column;
-    animation: onboard-dialog-in 0.22s var(--ease-out) both;
-}
-
-.onboard-dialog::backdrop {
-    background: rgba(0, 0, 0, 0.5);
-    backdrop-filter: blur(6px);
-    animation: onboard-fade-in 0.18s ease both;
-}
-
-@keyframes onboard-dialog-in {
-    from { opacity: 0; transform: translateY(10px) scale(0.97); }
-    to { opacity: 1; transform: none; }
-}
-
-@keyframes onboard-fade-in {
-    from { opacity: 0; }
-}
-
-.onboard-dialog-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 22px 24px 14px;
-}
-
-.onboard-dialog-title {
-    margin: 0;
-    font-size: 1.125rem;
-    font-weight: 600;
-    color: var(--bs-emphasis-color);
-}
-
-.onboard-dialog-switch {
-    align-self: flex-start;
-    margin: 0 24px 6px;
-}
-
-.onboard-dialog-body {
-    display: grid;
-    gap: 16px;
-    min-height: 0;
-    padding: 10px 24px 6px;
-    overflow-y: auto;
-}
-
-.onboard-dialog-body > .onboard-result:empty {
-    display: none;
-}
-
-.onboard-dialog-foot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 12px;
-    padding: 18px 24px 22px;
-}
-
-.onboard-dialog-foot .media-primary-action {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 44px;
-    padding-inline: 24px;
-}
-
-.onboard-dialog .onboard-actions {
-    justify-content: flex-start;
-    margin-top: 4px;
-}
-
-/* 弹窗里的高级项：与上面的字段隔开一段留白，小标题用次要色 */
-.onboard-advanced {
-    display: grid;
-    gap: 16px;
-    padding-top: 12px;
-}
-
-.onboard-advanced[hidden] {
-    display: none;
-}
-
-.onboard-advanced-title {
-    margin: 0;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: var(--bs-secondary-color);
-}
-
-/* 打开弹窗的文字按钮：在字段里时宽度跟内容走，左缘对齐字段 */
-.onboard-token-open,
-[data-setup-advanced-open] {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.onboard-fields > .onboard-token-open {
-    justify-self: start;
-    margin-left: -0.75rem;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .onboard-dialog[open],
-    .onboard-dialog::backdrop {
-        animation: none;
-    }
-}
-
 /* ---------- TMDB 署名（使用条款要求） ---------- */
 
 .tmdb-credit {
@@ -9007,11 +8395,6 @@ html[data-poster-guide] .task-center {
     align-items: center;
     background-color: #101114;
     animation: pg-page-in 400ms var(--ease-out) both;
-    transition: opacity 240ms var(--ease-out);
-}
-
-.poster-guide.is-leaving {
-    opacity: 0;
 }
 
 @keyframes pg-page-in {
@@ -9199,15 +8582,14 @@ html[data-poster-guide] .task-center {
     z-index: 3;
 }
 
-.poster-guide-spot-svg {
-    display: block;
-    width: 100%;
-    height: 100%;
+.poster-guide-spot {
+    position: absolute;
+    background-repeat: no-repeat;
     opacity: 0;
     transition: opacity 180ms var(--ease-out);
 }
 
-.poster-guide-spot-svg.is-revealed {
+.poster-guide-spot.is-revealed {
     opacity: 1;
 }
 
@@ -9218,6 +8600,13 @@ html[data-poster-guide] .task-center {
     pointer-events: none;
     overflow: visible;
     z-index: 4;
+}
+
+.poster-guide-spot,
+.poster-guide-ring,
+.poster-guide-pulse,
+.poster-guide-tag {
+    corner-shape: squircle;
 }
 
 .poster-guide-ring {
@@ -9364,8 +8753,8 @@ html[data-poster-guide] .task-center {
 .poster-guide-btn {
     width: 200px;
     height: 48px;
-    border-radius: 999px;
-    corner-shape: round;
+    border-radius: var(--radius-control);
+    corner-shape: squircle;
     background-color: #ffffff !important;
     color: #101114 !important;
     border: 0 !important;
@@ -9440,7 +8829,7 @@ html[data-poster-guide] .task-center {
     .poster-guide,
     .poster-guide-ambient-img,
     .poster-guide-img,
-    .poster-guide-spot-svg,
+    .poster-guide-spot,
     .poster-guide-ring,
     .poster-guide-tag,
     .poster-guide-copy,
@@ -9460,6 +8849,7 @@ html[data-poster-guide] .task-center {
 
 /* ---- 极简空库落点页（看完引导后库仍为空） ---- */
 .empty-fall-main {
+    position: relative;
     min-height: 100dvh;
     display: flex;
     align-items: center;
@@ -9474,6 +8864,7 @@ html[data-poster-guide] .task-center {
 }
 
 .empty-fall-box {
+    position: relative;
     width: 100%;
     max-width: 384px;
     display: flex;
@@ -9496,16 +8887,58 @@ html[data-poster-guide] .task-center {
     height: 28px;
 }
 
-.empty-fall-icon.is-warning {
-    color: var(--bs-warning);
+.preparing-layout,
+.is-preparing .empty-fall-icon {
+    display: none;
 }
 
-.empty-fall-icon.is-spinning .app-icon {
-    animation: empty-fall-spin 1s linear infinite;
+.is-preparing .preparing-layout {
+    position: absolute;
+    inset: 0;
+    display: block;
+    overflow: hidden;
+    pointer-events: none;
+    mask-image: radial-gradient(ellipse 390px 215px at center, transparent 40%, black 100%);
+    animation: preparing-pulse 1.8s ease-in-out infinite;
 }
 
-@keyframes empty-fall-spin {
-    to { transform: rotate(360deg); }
+.preparing-hero,
+.preparing-heading,
+.preparing-posters span {
+    background-color: rgba(var(--bs-body-color-rgb), .085);
+    border-radius: var(--radius-card);
+    corner-shape: squircle;
+}
+
+.preparing-hero {
+    height: 55dvh;
+    border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
+
+.preparing-heading {
+    width: 6rem;
+    height: 1.125rem;
+    margin-block: 1.75rem 1rem;
+}
+
+.preparing-posters {
+    display: grid;
+    gap: var(--grid-gap);
+    grid-template-columns: repeat(calc(var(--rail-units) / 2), 1fr);
+    grid-template-rows: auto;
+    grid-auto-rows: 0;
+    row-gap: 0;
+    overflow: hidden;
+}
+
+.preparing-posters span {
+    aspect-ratio: 2 / 3;
+    width: 100%;
+}
+
+@keyframes preparing-pulse {
+    0%, 100% { opacity: .62; }
+    50% { opacity: 1; }
 }
 
 .empty-fall-title {
@@ -9533,7 +8966,7 @@ html[data-poster-guide] .task-center {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .empty-fall-icon.is-spinning .app-icon {
+    .is-preparing .preparing-layout {
         animation: none;
     }
 }

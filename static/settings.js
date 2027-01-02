@@ -538,9 +538,6 @@
     const cloudTierLabel = cloudPanel?.querySelector("[data-cloud-tier-label]");
     const cloudTierDetail = cloudPanel?.querySelector("[data-cloud-tier-detail]");
     const cloudChannels = cloudPanel?.querySelector("[data-cloud-channels]");
-    const cloudQuotaText = cloudPanel?.querySelector("[data-cloud-quota-text]");
-    const cloudQuotaHint = cloudPanel?.querySelector("[data-cloud-quota-hint]");
-    const cloudQuotaBar = cloudPanel?.querySelector("[data-cloud-quota-bar]");
     const cloudRedeemInput = cloudPanel?.querySelector("[data-cloud-redeem-input]");
     const cloudRedeemSubmit = cloudPanel?.querySelector("[data-cloud-redeem-submit]");
     const cloudFeedback = cloudPanel?.querySelector("[data-cloud-feedback]");
@@ -564,7 +561,7 @@
 
         if (!signedIn) {
             cloudStatus.dataset.state = "off";
-            cloudStatusText.textContent = "未登录 · 登录后免配置享 TMDB 加速、内置 AI 额度与多平台评分";
+            cloudStatusText.textContent = "未登录 · 登录即可使用云端影视资料和 AI 识别";
             return;
         }
         const acc = cloud.account;
@@ -576,8 +573,8 @@
             : `正常 · ${name} · ${plus ? "Plus 订阅" : "免费基础版"}`;
         cloudTierLabel.textContent = plus ? "MovieDB Plus 订阅" : "免费基础版";
         cloudTierDetail.textContent = plus && acc.expires_at
-            ? `有效期至 ${new Date(acc.expires_at * 1000).toLocaleDateString("zh-CN")}`
-            : "兑换内测码或订阅码即可解锁高速 TMDB、每月 500 次 AI、共享评分与全量在线海报。";
+            ? `可绑定 10 台设备 · 有效期至 ${new Date(acc.expires_at * 1000).toLocaleDateString("zh-CN")}`
+            : "普通版可绑定 2 台设备。Plus 可绑定 10 台设备，云端 AI 和影视资料请求速率上限提升至普通版的 5 倍，还能自动纠错、挑选图片和查看多平台评分。";
 
         const ch = cloud.active_channels || {};
         const tags = [];
@@ -587,15 +584,6 @@
         if (ch.remote_artwork) tags.push("全量海报");
         cloudChannels.textContent = tags.length ? `生效中：${tags.join(" · ")}` : "当前优先使用你的自备密钥/代理";
 
-        const q = acc.quota || {};
-        const rem = Number(q.remaining ?? 0);
-        const limit = Number(q.limit ?? 0);
-        const used = Number(q.used ?? 0);
-        const bonus = Number(q.bonus ?? 0);
-        cloudQuotaText.textContent = `剩余 ${rem} 次`;
-        cloudQuotaHint.textContent = `周期已用 ${used} / ${limit} 次` + (bonus > 0 ? ` · 永久加油包 ${bonus} 次` : "");
-        const pct = limit > 0 ? Math.min(100, Math.round((Math.max(0, limit - used) / limit) * 100)) : 0;
-        cloudQuotaBar.style.width = `${pct}%`;
     }
 
     let cloudPollTimer = null;
@@ -707,7 +695,7 @@
         cloudRefreshBtn.disabled = true;
         try {
             const res = await request("/cloud/status?refresh=1");
-            if (res.ok) { renderCloud(res); await load(); setCloudFeedback("已同步最新订阅与额度。", "success"); }
+            if (res.ok) { renderCloud(res); await load(); setCloudFeedback("已同步最新账号权益。", "success"); }
         } finally {
             cloudRefreshBtn.disabled = false;
         }

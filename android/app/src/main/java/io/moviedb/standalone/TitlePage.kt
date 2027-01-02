@@ -199,7 +199,9 @@ internal fun TitlePage(media: JSONObject, open: (String) -> Unit, play: (String)
                 }
             }
         }
-        val from = motion.origin?.takeIf { it.image.isNotBlank() && it.image == image }
+        val from = motion.origin?.takeIf {
+            motion.skeletonOpacity.value == 0f && it.image.isNotBlank() && it.image == image
+        }
         var heroPixels by remember { mutableIntStateOf(0) }
         LaunchedEffect(motion) {
             motion.entered.animateTo(1f, tween(if (from != null) 360 else 230))

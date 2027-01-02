@@ -407,9 +407,9 @@ internal fun TvAwardsPage(
     val scope = rememberCoroutineScope()
 
     fun navigateInHall(href: String) {
-        if (href.isBlank()) return
+        if (href.isBlank() || loading) return
+        loading = true
         scope.launch {
-            loading = true
             try {
                 val loaded = withContext(Dispatchers.IO) {
                     JSONObject(nativeCall("browse", href).toString())
@@ -475,7 +475,7 @@ internal fun TvAwardsPage(
                 }
             }
             if (loading) {
-                CircularProgressIndicator(Modifier.size(18.dp).padding(start = 6.dp), strokeWidth = 2.dp)
+                Text("更新中…", style = MaterialTheme.typography.bodySmall, color = ink.copy(.6f))
             }
         }
 
@@ -662,7 +662,8 @@ private fun FlagshipStillCard(item: JSONObject, onClick: () -> Unit) {
                 modifier = Modifier.fillMaxSize()
             )
             if (logoUrl.isNotBlank()) {
-                Box(
+                var logoReady by remember(logoUrl) { mutableStateOf(false) }
+                if (logoReady) Box(
                     Modifier.matchParentSize().background(
                         Brush.verticalGradient(0f to Color.Transparent, .55f to Color.Transparent, 1f to Color.Black.copy(.72f))
                     )
@@ -676,7 +677,8 @@ private fun FlagshipStillCard(item: JSONObject, onClick: () -> Unit) {
                         .height(44.dp),
                     alignment = Alignment.BottomStart,
                     logo = true,
-                    lifted = item.optBoolean("logo_lifted")
+                    lifted = item.optBoolean("logo_lifted"),
+                    onLoaded = { logoReady = it }
                 )
             }
         }

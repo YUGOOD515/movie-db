@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-# kinds 第一个是默认登录方式（能扫码的都默认扫码），第二个是“其他登录方式”里可以改用的类型。
+# kinds 第一个是默认登录方式（能扫码的都默认扫码），第二个是同一品牌可切换的类型。
 # 本机目录和 AList 不是网盘，用图标代替 logo；mark 是没有 logo 文件时显示的文字标记。
-# short 是图标下的短名（格子与图标同宽，左边缘对齐正文），name 给读屏软件。
+# 名称太长时在图标下用 short，读屏仍使用完整的 name。
 DRIVE_BRANDS = (
     {"id": "quark", "name": "夸克网盘", "short": "夸克", "kinds": ("quark_tv", "quark"), "alt": "改用 Cookie 登录", "mark": "夸克"},
     {"id": "baidu", "name": "百度网盘", "short": "百度", "kinds": ("baidu",), "mark": "百度"},
@@ -14,7 +14,7 @@ DRIVE_BRANDS = (
     {"id": "pan123", "name": "123 云盘", "short": "123", "kinds": ("pan123_web", "pan123"), "alt": "改用开放平台凭据", "mark": "123"},
     {"id": "onedrive", "name": "OneDrive", "short": "OneDrive", "kinds": ("onedrive",), "mark": "One"},
     {"id": "gdrive", "name": "Google Drive", "short": "Google", "kinds": ("gdrive",), "mark": "G"},
-    {"id": "webdav", "name": "WebDAV", "short": "WebDAV", "kinds": ("webdav",), "mark": "DAV"},
+    {"id": "webdav", "name": "WebDAV", "short": "WebDAV", "kinds": ("webdav",), "icon": "database"},
     {"id": "local", "name": "本机文件夹", "short": "本机", "kinds": ("local",), "icon": "monitor"},
     {"id": "alist", "name": "AList / OpenList", "short": "AList", "kinds": ("alist",), "alt": "改为从 AList 导入网盘", "icon": "network"},
 )

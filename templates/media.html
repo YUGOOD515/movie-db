@@ -1,6 +1,6 @@
 {% from "_ui.html" import icon as ui_icon %}
 {% extends "layout.html" %}
-{% from "_media_cards.html" import overview_card %}
+{% from "_media_cards.html" import overview_card with context %}
 {% from "_ui.html" import empty_state %}
 
 {% block title %}
@@ -80,6 +80,20 @@
         </section>
 
         {% if not read_only %}
+        {% if not artwork_allowed %}
+        <div class="modal fade" id="artwork-plus" tabindex="-1" aria-labelledby="artwork-plus-title">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content squircle-card p-4">
+                    <h2 class="fs-5 mb-3" id="artwork-plus-title">用 MovieDB Plus 挑选喜欢的图片</h2>
+                    <p class="text-body-secondary">{{ artwork_message }}</p>
+                    <div class="d-flex justify-content-end gap-2 mt-2">
+                        <button class="btn chip-btn" type="button" data-bs-dismiss="modal">知道了</button>
+                        <a class="btn media-primary-action" href="{{ url_for('settings_page') }}#cloud">了解 Plus</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% else %}
         <div class="modal fade" id="remote-artwork-modal" tabindex="-1" aria-labelledby="remote-artwork-heading" aria-hidden="true" data-remote-artwork-modal>
             <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
                 <div class="modal-content squircle-card">
@@ -109,6 +123,7 @@
                 </div>
             </div>
         </div>
+        {% endif %}
         {% endif %}
     </div>
     {% else %}

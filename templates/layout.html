@@ -11,6 +11,7 @@
         <!-- http://getbootstrap.com/docs/5.3/ -->
         <link href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}" rel="stylesheet">
         <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
+        {% block styles %}{% endblock %}
         <script>
             (() => {
                 try {

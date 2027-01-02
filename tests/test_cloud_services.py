@@ -12,6 +12,7 @@ import pytest
 import requests
 
 from connectors import cloud_http, llm, mdblist, throttle, tmdb
+from connectors.throttle import _policies as production_policies
 from models import api_usage, library, local_store
 from services import cloud_account, setup_wizard, telemetry
 
@@ -106,6 +107,27 @@ def _seed_session(lib_db: Path, *, plus: bool = False, remaining: int = 50):
     cloud_account.reset()
     cloud_account.configure(lib_db)
     return account
+
+
+@pytest.mark.parametrize("plus, rate, devices", [(False, 1, 2), (True, 5, 10)])
+def test_cloud_tier_after_legacy_quota_exhausted(isolated_cloud, monkeypatch, plus, rate, devices):
+    from services import recognition
+
+    database, _ = isolated_cloud
+    _seed_session(database, plus=plus, remaining=0)
+    status = cloud_account.status()
+    assert status["account"]["max_devices"] == devices
+    assert status["account"]["features"]["llm_cloud"]
+    assert status["active_channels"]["remote_artwork"] == plus
+    assert recognition._auto_repair_enabled() == plus
+    # 全局 fast_throttle 会将运行时 limiter 换成不限速版本。
+    policies = production_policies()
+    assert policies["llm"].rate == rate
+    assert policies["tmdb"].rate == 4 * rate
+    assert policies["tmdb-cloud-image"].rate == (20 if plus else 5)
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_MODEL", "test-model")
+    assert recognition._auto_repair_enabled()
 
 
 def test_android_return_is_one_time_and_survives_restart(isolated_cloud, monkeypatch):
@@ -325,7 +347,7 @@ def test_tmdb_cloud_proxy_and_byok_precedence(isolated_cloud, monkeypatch):
     assert tmdb.using_cloud() is False
 
 
-def test_llm_cloud_byok_precedence_and_quota_exhausted_402(isolated_cloud, monkeypatch):
+def test_llm_cloud_ignores_legacy_quota_and_prioritizes_byok(isolated_cloud, monkeypatch):
     lib_db, _ = isolated_cloud
     _seed_session(lib_db, plus=False, remaining=1)
     assert llm.is_configured() is True
@@ -355,9 +377,9 @@ def test_llm_cloud_byok_precedence_and_quota_exhausted_402(isolated_cloud, monke
     assert posted[0][0] == "https://cloud.example.test/v1/llm/recognize"
     assert "system" not in posted[0][1]  # 服务端拼接提示词，客户端绝不传 system
     assert usage["input_tokens"] == 400
-    assert cloud_account.status()["account"]["quota"]["remaining"] == 0
-    assert llm.using_cloud() is True  # 额度归零后自动降级为无限量受保护云端 AI
-    assert cloud_account.llm_cloud_mode() == "unlimited_free"
+    assert "quota" not in cloud_account.status()["account"]
+    assert llm.using_cloud() is True
+    assert cloud_account.llm_cloud_mode() == "account"
 
     # 填入个人 Key 后立即切换 BYOK，不受云额度限制
     monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com")

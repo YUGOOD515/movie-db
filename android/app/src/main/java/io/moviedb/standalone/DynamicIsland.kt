@@ -1940,22 +1940,12 @@ private fun SmoothIndeterminateBar(color: Color, trackColor: Color) {
 
 @Composable
 private fun ProgressRing(ratio: Float?, indeterminate: Boolean, color: Color, trackColor: Color, size: Dp) {
-    val sweep = if (indeterminate) 96f else ((ratio ?: 0f).coerceIn(0f, 1f) * 360f)
-    val start = if (indeterminate) {
-        val transition = rememberInfiniteTransition(label = "island-ring")
-        val angle = transition.animateFloat(
-            initialValue = -90f,
-            targetValue = 270f,
-            animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart),
-            label = "ring-angle"
-        )
-        angle
-    } else null
-    Canvas(Modifier.size(size)) {
+    val sweep = (ratio ?: 0f).coerceIn(0f, 1f) * 360f
+    Canvas(if (indeterminate) Modifier.size(size).loadingPlaceholder() else Modifier.size(size)) {
         val stroke = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
-        drawArc(trackColor, 0f, 360f, useCenter = false, style = stroke)
+        drawArc(if (indeterminate) color.copy(alpha = .42f) else trackColor, 0f, 360f, useCenter = false, style = stroke)
         if (sweep > 0f) {
-            drawArc(color, start?.value ?: -90f, sweep, useCenter = false, style = stroke)
+            drawArc(color, -90f, sweep, useCenter = false, style = stroke)
         }
     }
 }

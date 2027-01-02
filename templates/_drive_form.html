@@ -92,34 +92,35 @@
     {% endif %}
 {% endmacro %}
 
-{# 首次引导的扫码：点选网盘后自动获取二维码。从上到下：重新获取、二维码、一句怎么做和扫码状态 #}
+{# 二维码使用原始图片，不裁剪或覆盖识别区域。 #}
 {% macro setup_qr(type) %}
     <div class="onboard-qr" data-setup-primary>
-        <button class="btn btn-sm chip-btn" type="button" data-drive-qr-start>{{ ui_icon('rotate-cw', '') }}<span>获取二维码</span></button>
         <div class="onboard-qr-code">
-            <div class="drive-qr" data-drive-qr hidden>
+            <div data-drive-qr hidden>
+                <svg viewBox="0 0 248 248" aria-hidden="true">
+                    <rect x="2" y="2" width="244" height="244" rx="36"/>
+                    <rect x="2" y="2" width="244" height="244" rx="36" pathLength="1" data-qr-ring/>
+                </svg>
                 <img class="drive-qr-image" alt="{{ type.qr_app }}扫码登录二维码" referrerpolicy="no-referrer" data-drive-qr-image>
             </div>
+            <button class="btn chip-btn" type="button" data-drive-qr-start>{{ ui_icon('rotate-cw') }}<span>获取二维码</span></button>
         </div>
         <div class="onboard-qr-text">
-            <p class="onboard-qr-title">使用{{ type.qr_app }} 扫码确认</p>
-            <p class="onboard-qr-status" data-drive-qr-status role="status" aria-live="polite"></p>
-            <p class="onboard-qr-status" data-drive-qr-hint hidden></p>
+            <strong>使用{{ type.qr_app }} 扫码确认</strong>
+            <p data-drive-qr-status role="status"></p>
+            <p data-drive-qr-hint hidden></p>
         </div>
     </div>
 {% endmacro %}
 
-{# 首次引导的高级项：只在居中弹窗里显示（setup.js 把整个网盘的字段搬进弹窗），主页面不展开 #}
 {% macro setup_advanced(fields, kind, prefix) %}
-    <div class="onboard-advanced" data-setup-advanced hidden>
-        <p class="onboard-advanced-title">高级设置</p>
+    <details data-setup-advanced hidden>
+        <summary>{{ ui_icon("chevron-right") }} 高级设置</summary>
         {% for field in fields %}{{ field_input(field, kind, prefix, true) }}{% endfor %}
         {% if kind in ('aliyun', 'pan123', 'onedrive', 'gdrive') %}<p class="small text-body-secondary mb-0">默认令牌续期服务由 OpenList 团队提供，也可以在 <a href="https://api.oplist.org/" target="_blank" rel="noopener">OpenList Token 获取工具</a> 获取令牌后手动填写。</p>{% endif %}
-    </div>
+    </details>
 {% endmacro %}
 
-{# 首次引导的字段：主页面只放默认登录方式（扫码 / 授权，或表单的基本字段）；
-   手动填写凭据、同品牌的另一种登录方式和高级项都在“其他登录方式”“高级设置”打开的居中弹窗里，直接配置、检测并保存 #}
 {% macro setup_fields(type, prefix) %}
     {% set login = 'qr' if type.qr_app else 'oauth' if type.oauth else 'form' %}
     {% set main = type.fields|rejectattr('advanced')|rejectattr('manual')|list %}
@@ -202,27 +203,7 @@
     {% if not setup %}</div>{% endif %}
     <div class="{{ 'onboard-result' if setup else 'settings-result' }}" data-drive-result role="status" aria-live="polite"></div>
     {% if setup %}
-        {# 扫码 / 授权登录成功后自动保存，这时不显示“检测并保存”。另外两种入口都打开下面的居中弹窗 #}
-        <div class="onboard-actions" data-setup-actions>
-            {{ action('data-drive-save', '检测并保存', '正在检测…') }}
-            <button class="btn onboard-link" type="button" data-setup-other hidden>其他登录方式</button>
-            <button class="btn onboard-link" type="button" data-setup-advanced-open hidden>{{ ui_icon('sliders-horizontal', '') }}<span>高级设置</span></button>
-            {# 已经有启用的网盘时（例如迁移的旧数据），由 setup.js 显示，直接进入下一步 #}
-            {{ action('data-drive-use-existing hidden', '使用已添加的网盘继续', '正在保存…', cls="btn onboard-link onboard-btn") }}
-        </div>
-        {# 居中弹窗（原生 dialog，显示在最上层）：打开时 setup.js 把这个网盘的字段、检测结果和“检测并保存”搬进来，
-           关闭时放回原处；弹窗仍在网盘表单里，drives.js 照常读取字段。检测通过后自动关闭并进入下一步 #}
-        <dialog class="onboard-dialog" aria-labelledby="{{ prefix }}-dialog-title" data-setup-dialog>
-            <div class="onboard-dialog-head">
-                <h2 class="onboard-dialog-title" id="{{ prefix }}-dialog-title" data-setup-dialog-title>其他登录方式</h2>
-                <button type="button" class="btn-close" aria-label="关闭" data-setup-dialog-close></button>
-            </div>
-            <div class="segmented-control onboard-dialog-switch" role="group" aria-label="登录方式" data-setup-dialog-switch hidden></div>
-            <div class="onboard-dialog-body" data-setup-dialog-body></div>
-            <div class="onboard-dialog-foot" data-setup-dialog-foot>
-                <button class="btn onboard-link" type="button" data-setup-dialog-close>取消</button>
-            </div>
-        </dialog>
+        {{ action('data-drive-save hidden', '连接', '正在检测…', '') }}
     {% else %}
         <div class="drive-form-actions">
             <button class="btn btn-sm chip-btn" type="button" data-drive-cancel-edit data-bs-dismiss="modal"><span>取消</span></button>

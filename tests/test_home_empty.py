@@ -39,6 +39,7 @@ class EmptyHomeTest(unittest.TestCase):
             )
         self.assertIn("data-empty-fallback", html)
         self.assertIn("还没有连接网盘", html)
+        self.assertNotIn('class="empty-fall-wrap is-preparing"', html)
         self.assertIn("/settings#sources", html)
         self.assertIn("/discover", html)
         self.assertNotIn("尚无播放记录", html)
@@ -52,8 +53,24 @@ class EmptyHomeTest(unittest.TestCase):
             )
         self.assertIn("data-empty-fallback", html)
         self.assertIn("正在准备你的媒体库", html)
+        self.assertIn('class="empty-fall-wrap is-preparing"', html)
+        self.assertIn('class="preparing-posters"', html)
+        self.assertNotIn("loader-circle", html)
         self.assertNotIn("需要你确认", html)
         self.assertNotIn("没有找到可导入的影片", html)
+
+    def test_empty_shelves_are_inline_hints_only(self):
+        import app as module
+        with module.app.test_request_context("/"):
+            page = build_home_viewmodel({**EMPTY, "recent_added": [
+                {"title_id": "tt1234567", "title_type": "movie", "display_title": "首部影片"}
+            ]})
+            html = module.render_template("index.html", page=page)
+        self.assertIn("首部影片", html)
+        self.assertIn("library-section--empty", html)
+        self.assertIn("在作品详情页点爱心即可收藏", html)
+        self.assertNotIn("empty-state squircle-card", html)
+        self.assertNotIn("data-empty-fallback", html)
 
     def test_guide_state_persists_across_clear(self):
         with tempfile.TemporaryDirectory() as tmp:

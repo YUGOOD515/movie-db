@@ -122,7 +122,9 @@ internal fun WechatLoginCard(actions: Actions, compact: Boolean, onPair: () -> U
                     Box(Modifier.fillMaxSize().background(tone), contentAlignment = Alignment.Center) {
                         if (failed) Button({ attempt++ }) {
                             Text(if (stage == LoginStage.Expired) "刷新二维码" else "重试")
-                        } else CircularProgressIndicator()
+                        } else if (!phone && stage == LoginStage.Loading) {
+                            Placeholder(Modifier.size(if (compact) 176.dp else 204.dp).loadingPlaceholder())
+                        }
                     }
                 }
             }

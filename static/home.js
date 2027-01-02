@@ -8,7 +8,6 @@
     // -----------------------------------------------------------------------
     const posterGuide = document.querySelector("[data-poster-guide-root]");
     if (posterGuide) {
-        const SVG_NS = "http://www.w3.org/2000/svg";
         const DESKTOP_RATIO = 16 / 9;
         const NARROW_RATIO = 4 / 5;
         const NARROW_CROP_X = NARROW_RATIO / DESKTOP_RATIO; // 0.45：窄屏裁取左侧 4:5
@@ -66,12 +65,6 @@
             const id = window.setTimeout(fn, ms);
             timers.push(id);
             return id;
-        }
-
-        function svgEl(tag, attrs = {}) {
-            const node = document.createElementNS(SVG_NS, tag);
-            for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-            return node;
         }
 
         function buildAmbientScrim(sh, shortWide) {
@@ -148,11 +141,7 @@
             const refScale = imgW / 1280;
 
             // 未压暗、未羽化的焦点原图裁切层：保护贴边焦点不被边缘羽化冲淡
-            const clipId = `pg-clip-${idx}-${Date.now()}`;
-            const svg = svgEl("svg", { class: "poster-guide-spot-svg", viewBox: `0 0 ${w} ${h}` });
-            const defs = svgEl("defs");
-            const clipPath = svgEl("clipPath", { id: clipId });
-
+            const spots = [];
             const ringNodes = [];
             const pulseNodes = [];
             const tagNodes = [];
@@ -166,48 +155,40 @@
                 const bw = item.w * w * xScale;
                 const bh = item.h * h;
 
-                let rx, ry, rw, rh, radius;
-                if (item.shape === "circle") {
-                    const cx = bx + bw / 2;
-                    const cy = by + bh / 2;
-                    const r = Math.max(bw, bh) / 2;
-                    clipPath.append(svgEl("circle", { cx, cy, r }));
-                    const rr = r + pad;
-                    rx = cx - rr;
-                    ry = cy - rr;
-                    rw = rr * 2;
-                    rh = rr * 2;
-                    radius = "50%";
-                } else {
-                    const cr = Math.max(6, (item.rx || 14) * refScale);
-                    clipPath.append(svgEl("rect", { x: bx, y: by, width: bw, height: bh, rx: cr, ry: cr }));
-                    rx = bx - pad;
-                    ry = by - pad;
-                    rw = bw + pad * 2;
-                    rh = bh + pad * 2;
-                    radius = `${Math.round(cr + pad)}px`;
+                const circle = item.shape === "circle";
+                const cr = Math.max(6, (item.rx || 14) * refScale);
+                const rw = (circle ? Math.max(bw, bh) : bw) + 2 * pad;
+                const rh = (circle ? Math.max(bw, bh) : bh) + 2 * pad;
+                const rx = bx + (bw - rw) / 2;
+                const ry = by + (bh - rh) / 2;
+
+                // 同一套 CSS 轮廓裁出亮区、白环和脉冲，避免 SVG 普通圆角与 G2 边界错开。
+                function outline(className, inset = 0) {
+                    const node = document.createElement("span");
+                    node.className = className;
+                    Object.assign(node.style, {
+                        left: `${rx + inset}px`, top: `${ry + inset}px`,
+                        width: `${rw - 2 * inset}px`, height: `${rh - 2 * inset}px`,
+                        borderRadius: circle ? "50%" : `${cr + pad - inset}px`,
+                    });
+                    if (circle) node.style.setProperty("corner-shape", "round");
+                    return node;
                 }
+                const spot = outline("poster-guide-spot", pad);
+                spot.style.backgroundImage = `url("${imgSrc}")`;
+                spot.style.backgroundSize = `${imgW}px ${h}px`;
+                spot.style.backgroundPosition = `${-rx - pad}px ${-ry - pad}px`;
+                spotLayer.append(spot);
+                spots.push(spot);
 
                 if (primary) primaryRightEdge = rx + rw;
 
-                const ring = document.createElement("span");
-                ring.className = primary ? "poster-guide-ring" : "poster-guide-ring poster-guide-ring--secondary";
-                ring.style.left = `${rx}px`;
-                ring.style.top = `${ry}px`;
-                ring.style.width = `${rw}px`;
-                ring.style.height = `${rh}px`;
-                ring.style.borderRadius = radius;
+                const ring = outline(primary ? "poster-guide-ring" : "poster-guide-ring poster-guide-ring--secondary");
                 focusLayer.append(ring);
                 ringNodes.push(ring);
 
                 if (primary) {
-                    const pulse = document.createElement("span");
-                    pulse.className = "poster-guide-pulse";
-                    pulse.style.left = `${rx}px`;
-                    pulse.style.top = `${ry}px`;
-                    pulse.style.width = `${rw}px`;
-                    pulse.style.height = `${rh}px`;
-                    pulse.style.borderRadius = radius;
+                    const pulse = outline("poster-guide-pulse");
                     pulse.style.setProperty("--pg-pulse-sx", String((rw + 16) / Math.max(1, rw)));
                     pulse.style.setProperty("--pg-pulse-sy", String((rh + 16) / Math.max(1, rh)));
                     focusLayer.append(pulse);
@@ -248,23 +229,8 @@
                 }
             });
 
-            if (items.length && imgSrc) {
-                defs.append(clipPath);
-                svg.append(defs);
-                svg.append(svgEl("image", {
-                    href: imgSrc,
-                    x: 0,
-                    y: 0,
-                    width: imgW,
-                    height: h,
-                    preserveAspectRatio: "none",
-                    "clip-path": `url(#${clipId})`,
-                }));
-                spotLayer.append(svg);
-            }
-
             if (instant || reduceMotion.matches) {
-                svg.classList.add("is-revealed");
+                spots.forEach((n) => n.classList.add("is-revealed"));
                 ringNodes.forEach((n) => n.classList.add("is-visible"));
                 tagNodes.forEach((n) => n.classList.add("is-visible"));
                 return;
@@ -272,7 +238,7 @@
 
             // 按定案时序：200ms 焦点变亮(180ms) + 白环缩入(260ms) -> 280ms 标签淡入(160ms) -> 460ms 单次脉冲(600ms)
             after(200, () => {
-                svg.classList.add("is-revealed");
+                spots.forEach((n) => n.classList.add("is-revealed"));
                 ringNodes.forEach((n) => n.classList.add("is-visible"));
             });
             after(280, () => {
@@ -350,14 +316,16 @@
             if (finishing || Date.now() < lockUntil) return;
             finishing = true;
             if (nextBtn) nextBtn.disabled = true;
-            const req = fetch(completeUrl, { method: "POST", headers: { Accept: "application/json" } }).catch(() => {});
-            if (!reduceMotion.matches) {
-                posterGuide.classList.add("is-leaving");
-                await Promise.all([req, new Promise((r) => window.setTimeout(r, 240))]);
-            } else {
-                await req;
+            nextBtn.textContent = "正在打开…";
+            try {
+                const response = await fetch(completeUrl, { method: "POST", headers: { Accept: "application/json" } });
+                if (!response.ok || !(await response.json()).ok) throw new Error();
+                location.reload();
+            } catch {
+                finishing = false;
+                nextBtn.disabled = false;
+                nextBtn.textContent = "重试进入媒体库";
             }
-            location.reload();
         }
 
         nextBtn?.addEventListener("click", () => {
@@ -419,14 +387,10 @@
         const tasksUrl = fallback.dataset.tasksUrl || "/manager/tasks";
 
         let lastActionSig = "";
-        let firstImportAt = 0;
         let maxTitles = 0;
         let pendingReload = false;
-        let reloadTimer = 0;
 
-        function setIcon(name, { warning = false, spinning = false } = {}) {
-            iconBox.classList.toggle("is-warning", warning);
-            iconBox.classList.toggle("is-spinning", spinning);
+        function setIcon(name) {
             if (iconBox.dataset.icon === name) return;
             iconBox.dataset.icon = name;
             const node = window.appIcon?.(name, "");
@@ -467,7 +431,11 @@
             const now = Date.now();
             let lastAt = 0;
             try { lastAt = Number(sessionStorage.getItem("empty-auto-reload-at") || 0); } catch {}
-            if (now - lastAt < 3000) return;
+            // 已重新查询过且库仍为空，不能让上轮任务的完成数把页面锁在骨架上。
+            if (now - lastAt < 3000) {
+                pendingReload = false;
+                return;
+            }
             try { sessionStorage.setItem("empty-auto-reload-at", String(now)); } catch {}
             location.reload();
         }
@@ -483,27 +451,17 @@
             const hasActive = Boolean(payload?.active) || tasks.some(activeTask);
             const importCount = tasks.reduce((acc, t) => acc + (t.kind === "import" ? Number(t.core || 0) : 0), 0);
             const titles = Math.max(Number(pipeline?.titles || 0), importCount);
-            const images = Number(pipeline?.images || 0);
             if (titles > maxTitles) maxTitles = titles;
 
-            // 首部作品一入库就立刻进入媒体库（若主图正并发下载，最多等 1.5s 让首张海报/横图一起亮出）。
+            // 第一部作品入库就切换，图片稍后补齐。展开助手时留在原位。
             if (maxTitles > 0) {
-                if (!firstImportAt) firstImportAt = Date.now();
-                if (images > 0 || !hasActive || Date.now() - firstImportAt >= 1500) {
-                    pendingReload = true;
-                    tryAutoReload();
-                } else if (!reloadTimer) {
-                    reloadTimer = window.setTimeout(() => {
-                        reloadTimer = 0;
-                        pendingReload = true;
-                        tryAutoReload();
-                    }, 1500);
-                }
+                pendingReload = true;
+                tryAutoReload();
             }
 
             // 后台仍在扫描或导入时，始终保持平静顺畅的准备态，不把零星待核对项以错误形式抛到首页。
-            if (hasActive) {
-                setIcon("loader-circle", { spinning: true });
+            fallback.classList.toggle("is-preparing", hasActive || pendingReload);
+            if (hasActive || pendingReload) {
                 titleEl.textContent = "正在准备你的媒体库";
                 const hasImport = maxTitles > 0 || tasks.some((t) => t.kind === "import" && activeTask(t));
                 const scan = tasks.find((t) => t.kind === "scan");
@@ -555,10 +513,7 @@
         window.addEventListener("tasks:update", (e) => applyState(e.detail));
         window.addEventListener("tasks:toggle", () => window.setTimeout(tryAutoReload, 50));
         document.addEventListener("visibilitychange", () => { if (!document.hidden) tryAutoReload(); });
-        try {
-            const cached = JSON.parse(sessionStorage.getItem("tasks-state") || "null");
-            if (cached && typeof cached === "object") applyState(cached);
-        } catch {}
+        // 首帧以本次服务端渲染为准，旧会话中的导入计数不触发跳转。
         fetch(tasksUrl, { headers: { Accept: "application/json" } })
             .then((r) => (r.ok ? r.json() : null))
             .then((d) => { if (d) applyState(d); })

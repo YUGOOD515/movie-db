@@ -644,7 +644,10 @@ class LibraryIntegrationTest(unittest.TestCase):
         manager = json.loads(native_library.management("/media"))
         entry = next(item for item in manager["media_items"] if item["media_id"] == title["media_id"])
         poster = next(item for item in entry["image_options"]["posters"] if item["image_position"] == 2)
-        native_library.choose_artwork(title["media_id"], json.dumps({"poster": 2}))
+        with patch("services.cloud_account.can_use_remote_artwork", return_value=False), self.assertRaises(PermissionError):
+            native_library.choose_artwork(title["media_id"], json.dumps({"poster": 2}))
+        with patch("services.cloud_account.can_use_remote_artwork", return_value=True):
+            native_library.choose_artwork(title["media_id"], json.dumps({"poster": 2}))
         self.assertEqual(browse(entry["detail_url"])["poster_path"], poster["local_path"])
         preview = json.loads(native_library.removal_preview(title["media_id"]))
         self.assertEqual(preview["files"], len(title["versions"]))
@@ -795,6 +798,7 @@ class LibraryIntegrationTest(unittest.TestCase):
         self.assertEqual(self.client.get("/collection/9999").status_code, 404)
         self.assertEqual(self.client.post("/play/9999999").status_code, 404)
 
+    @patch("services.cloud_account.can_use_remote_artwork", new=lambda *args: True)
     def test_collection_playback_and_artwork_mutations(self):
         self.assertTrue(
             models.toggle_library_collection_item(
@@ -989,6 +993,7 @@ class LibraryIntegrationTest(unittest.TestCase):
             self.assertEqual(self.client.post("/play/3").status_code, 204)
         self.assertEqual(play_video.call_args.kwargs["start_position_ms"], 0)
 
+    @patch("services.cloud_account.can_use_remote_artwork", new=lambda *args: True)
     def test_artwork_batch_rolls_back_as_one_transaction(self):
         with closing(self.connect()) as database:
             before = database.execute(
@@ -1061,6 +1066,22 @@ class LibraryIntegrationTest(unittest.TestCase):
                 "SELECT 1 FROM title_basic WHERE title_id = 'tt9000001'"
             ).fetchone()
         self.assertIsNone(inserted)
+
+    @patch("services.cloud_account.can_use_remote_artwork", new=lambda *args: False)
+    def test_ordinary_account_cannot_pick_artwork(self):
+        html = self.client.get("/media").get_data(as_text=True)
+        self.assertIn('data-bs-target="#artwork-plus"', html)
+        self.assertIn("捐赠支持 MovieDB", html)
+        self.assertNotIn("data-artwork-option", html)
+        for method, path in [
+            ("post", "/manager/tt0816692/artwork"),
+            ("post", "/manager/tt0816692/artwork/remote"),
+            ("get", "/manager/tt0816692/artwork/remote"),
+            ("get", "/manager/artwork/remote-thumb"),
+        ]:
+            resp = getattr(self.client, method)(path)
+            self.assertEqual(resp.status_code, 403)
+            self.assertEqual(resp.get_json()["code"], "plus_required")
 
     def test_manager_filtering_is_server_owned(self):
         html = self.client.get("/media?q=星际&type=movie").get_data(as_text=True)

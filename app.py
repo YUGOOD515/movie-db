@@ -1159,6 +1159,8 @@ def media():
         "media.html",
         active_tab="overview",
         overview=page,
+        artwork_allowed=not app.config["READ_ONLY"] and _cloud_account.can_use_remote_artwork(app.config["DATABASE"]),
+        artwork_message=_cloud_account.ARTWORK_PLUS_MESSAGE,
         missing_total=sum(missing.values()),
         health=health,
     )
@@ -1563,7 +1565,22 @@ def manager_rating_refresh_status():
     return jsonify(get_rating_refresh_status())
 
 
+def _require_artwork_plus(view):
+    from functools import wraps
+
+    @wraps(view)
+    def guarded(*args, **kwargs):
+        if app.config["READ_ONLY"]:
+            abort(404)
+        if not _cloud_account.can_use_remote_artwork(app.config["DATABASE"]):
+            return jsonify(ok=False, code="plus_required", message=_cloud_account.ARTWORK_PLUS_MESSAGE), 403
+        return view(*args, **kwargs)
+
+    return guarded
+
+
 @app.post("/manager/<title_id>/artwork")
+@_require_artwork_plus
 def select_media_artwork(title_id: str):
     artwork_type = request.form.get("artwork_type", "")
     position = request.form.get("position", type=int)
@@ -1594,9 +1611,8 @@ def select_media_artwork(title_id: str):
 
 
 @app.get("/manager/<title_id>/artwork/remote")
+@_require_artwork_plus
 def list_remote_artwork(title_id: str):
-    if app.config["READ_ONLY"]:
-        abort(404)
     title = get_title(get_db(), title_id)
     if title is None or not title.get("tmdb_id"):
         return jsonify(ok=False, code="not_found", message="该作品缺少 TMDB 编号，暂不支持在线图库。"), 404
@@ -1610,9 +1626,8 @@ def list_remote_artwork(title_id: str):
 
 
 @app.get("/manager/artwork/remote-thumb")
+@_require_artwork_plus
 def remote_artwork_thumb():
-    if app.config["READ_ONLY"]:
-        abort(404)
     size = request.args.get("size", "w342")
     file_path = request.args.get("path", "")
     _cloud_account.configure(app.config["DATABASE"])
@@ -1627,12 +1642,9 @@ def remote_artwork_thumb():
 
 
 @app.post("/manager/<title_id>/artwork/remote")
+@_require_artwork_plus
 def apply_remote_artwork(title_id: str):
-    if app.config["READ_ONLY"]:
-        abort(404)
     _cloud_account.configure(app.config["DATABASE"])
-    if not _cloud_account.can_use_remote_artwork(app.config["DATABASE"]):
-        return jsonify(ok=False, code="plus_required", message="在线全量海报选择属于 Plus 订阅权益。"), 403
     payload = request.get_json(silent=True) or {}
     artwork_type = str(payload.get("artwork_type") or "").strip()
     file_path = str(payload.get("file_path") or "").strip()

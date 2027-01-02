@@ -31,6 +31,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -158,6 +159,8 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
     // The player may finish writing its final position after the Activity resumes.
     LaunchedEffect(refreshing, path == HOME, foreground, host.playbackRevision.intValue) {
         if (!foreground || (path != HOME && home != null && !home!!.optBoolean("setup"))) return@LaunchedEffect
+        // 引导结束会重查首页，期间无需重复查询，也避免旧数据覆盖完成状态。
+        if (home?.optBoolean("show_guide") == true) return@LaunchedEffect
         try {
             val payload = nativeCall("home").toString()
             if (payload == lastPayload) {
@@ -263,6 +266,9 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             val dockHeight = if (wide || short) 56.dp else 62.dp
             val dockBottom = maxOf(systemBottom, if (short) 6.dp else 20.dp)
             val bottom = if (navigation && !keyboard) dockBottom + dockHeight else systemBottom
+            // 详情查询及入场期间，来源页沿用原来的底栏留白，避免首页末尾的卡片跳位。
+            val detailSource = if (title != null) pages.previous else null
+            val sourceBottom = if (detailSource != null && isTab(detailSource)) dockBottom + dockHeight else bottom
             // Decide columns before the keyboard changes the usable list height.
             val split = maxWidth >= MovieLayout.splitWidth && maxHeight - top >= MovieLayout.splitHeight
             // Keep tablet forms above the keyboard. The floating dock only needs scrollable end padding.
@@ -280,10 +286,10 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             val open: (String) -> Unit = { route ->
                 if (route == "/tasks") {
                     island.openPanel()
-                } else if (route == "/settings/sources") {
+                } else if (route == "/settings/sources" || route == "/settings/cloud") {
                     island.closePanel()
                     searchOpen = false
-                    settingsSection = "sources"
+                    settingsSection = route.substringAfterLast("/")
                     focus.clearFocus()
                     pages.open("/settings")
                 } else {
@@ -327,7 +333,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                                 scroll = scroll,
                                 width = contentWidth,
                                 height = contentHeight,
-                                bottom = bottom,
+                                bottom = sourceBottom,
                                 autoPlay = { motion && foreground && pages.current == HOME && !island.expanded && !searchOpen && !showcaseOpen && !playing },
                                 service = service,
                                 open = open,
@@ -357,7 +363,11 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                     if (path == HOME) {
                         when {
                             error -> Button({ refreshing++ }, Modifier.align(Alignment.Center)) { Text("读取失败，重试") }
-                            home == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                            !ready -> {
+                                // 延续启动画面的文字，短查询不插入整页骨架。
+                                Text("正在打开 MovieDB…", Modifier.align(Alignment.Center))
+                                DelayedSkeleton(Modifier.fillMaxSize().background(background)) { HomeSkeleton() }
+                            }
                             ready && !showGuide && home!!.optBoolean("empty_library") -> EmptyFallbackHome(
                                 home = home!!,
                                 island = island,
@@ -372,7 +382,7 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                     } else if (title != null) {
                         // Reopening a title must resolve the latest watched episode, not a stale selection.
                         // Prevent taps reaching the retained homepage between detail controls.
-                        Box(screen.pointerInput(Unit) {}) {
+                        Box(screen.zIndex(1f).pointerInput(Unit) {}) {
                             key(path) {
                                 var editing by remember { mutableStateOf<JSONObject?>(null) }
                                 var artworkRevision by remember { mutableIntStateOf(0) }
@@ -393,17 +403,24 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                         }
                     }
 
-                    // 只保留访问过的主标签；未选中的页面移出视口、不接收输入，也不参与返回手势。
-                    val routes = if (path in mainTabs || title != null) pages.visitedTabs else pages.visitedTabs + path
+                    // 保留访问过的主标签和详情来源页。来源页只在转场时可见，不接收输入。
+                    val routes = when {
+                        detailSource != null && isLibrary(detailSource) -> pages.visitedTabs + detailSource
+                        path in mainTabs || title != null -> pages.visitedTabs
+                        else -> pages.visitedTabs + path
+                    }
                     // 网盘登录和编辑有独立的生命周期，离开时仍按原逻辑释放。
                     val retained = if (sourceEditor && path != SOURCES && path != "/settings") routes - SOURCES else routes
                     for (route in retained) if (route != HOME) key(route) {
                         val active = path == route
                         val slot = if (route in mainTabs && !active) (if (islandVisible) IslandSlot.Leading else IslandSlot.None) else islandSlot
                         val input = if (active) Modifier else Modifier.clearAndSetSemantics {}
-                        Box(input.tabLayer { active }.then(screen).background(background)
+                        Box(input.tabLayer {
+                            active || (route == detailSource && (title?.moving == true || back.value > 0f))
+                        }.then(screen).background(background)
                             .padding(top = if (route == SETUP) 0.dp else top, bottom = if (insetForKeyboard) systemBottom else 0.dp)) {
-                            CompositionLocalProvider(LocalPageActive provides active, LocalIslandSlot provides slot) {
+                            CompositionLocalProvider(LocalPageActive provides active, LocalIslandSlot provides slot,
+                                LocalListBottom provides if (route == detailSource) sourceBottom else LocalListBottom.current) {
                                 libraryState.SaveableStateProvider(route) {
                                     if (isLibrary(route)) {
                                         Box(if (isTab(route)) Modifier else Modifier.paneEntrance(route, false)) {
@@ -442,7 +459,9 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(systemBottom + 8.dp)
                         .background(Brush.verticalGradient(listOf(Color.Transparent, background.copy(.8f)))))
                 }
-                if (playing) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                if (playing) Surface(Modifier.align(Alignment.Center), shape = MaterialTheme.shapes.large) {
+                    Text("正在打开视频…", Modifier.padding(16.dp, 10.dp), style = MaterialTheme.typography.labelLarge)
+                }
 
                 // Bottom floating dock + tablet bottom-right search button
                 AnimatedVisibility(
@@ -508,16 +527,28 @@ internal fun NativeApp(host: MainActivity, service: LocalService, start: String)
             }
 
             // 全屏三页电影海报引导（铺满整块屏幕、隐藏状态栏与一切外围控件）
-            PosterGuideOverlay(
+            // 先把首页放到引导下方，再淡出。查询期间仍显示最后一页。
+            AnimatedVisibility(
                 visible = showGuide,
-                onFinish = {
-                    val payload = nativeCall("complete_guide").toString()
-                    val data = withContext(Dispatchers.Default) { JSONObject(payload) }
-                    home = data
-                    lastPayload = payload
-                    error = false
+                enter = EnterTransition.None,
+                exit = fadeOut(tween(if (motionEnabled()) 240 else 0))
+            ) {
+                PosterGuideOverlay {
+                    try {
+                        val payload = nativeCall("complete_guide").toString()
+                        val data = withContext(Dispatchers.Default) { JSONObject(payload) }
+                        home = data
+                        lastPayload = payload
+                        error = false
+                        true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        toast("打开媒体库失败，请重试")
+                        false
+                    }
                 }
-            )
+            }
 
             // 全屏沉浸式海报墙（位于安全边距与所有浮层之上，铺满整块屏幕）
             CinemaShowcaseOverlay(

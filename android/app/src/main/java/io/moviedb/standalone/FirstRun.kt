@@ -27,10 +27,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -45,12 +50,50 @@ private val covers = listOf(
 )
 
 @Composable
-private fun PosterWall(wide: Boolean, modifier: Modifier) {
+private fun PosterWall(wide: Boolean, modifier: Modifier, lifecycle: Lifecycle) {
     BoxWithConstraints(modifier.clipToBounds()) {
         val tile = maxOf(maxWidth / 4.25f, maxHeight / 5.3f)
-        val drift = if (motionEnabled()) rememberInfiniteTransition(label = "海报墙").animateFloat(
+        val motion = motionEnabled()
+        val drift = if (motion) rememberInfiniteTransition(label = "海报墙").animateFloat(
             0f, 1f, infiniteRepeatable(tween(32000, easing = LinearEasing), RepeatMode.Reverse), label = "移动"
         ) else null
+        val faces = remember { List(36) { mutableIntStateOf((it / 6 * 5 + it % 6) % covers.size) } }
+        val angles = remember { List(36) { mutableFloatStateOf(0f) } }
+        // 只翻动可见区域，每列最多一张。手机顶部海报带较矮，取中间两行。
+        val rows = if (maxHeight >= tile * 4) 1..4 else 2..3
+        LaunchedEffect(motion, lifecycle, rows) {
+            if (!motion) return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                var previous = emptySet<Int>()
+                while (isActive) {
+                    delay(1750)
+                    val group = (1..4).shuffled().take((3..4).random()).map { col ->
+                        val slots = rows.map { col * 6 + it }
+                        slots.filterNot { it in previous }.random()
+                    }
+                    previous = group.toSet()
+                    val visible = (1..4).flatMap { col -> rows.map { faces[col * 6 + it].intValue } }
+                    val choices = covers.indices.filterNot { it in visible }.shuffled()
+                    group.forEachIndexed { order, slot ->
+                        launch {
+                            delay(order * 90L)
+                            val angle = angles[slot]
+                            try {
+                                animate(0f, 90f, animationSpec = tween(460, easing = FastOutLinearInEasing)) { value, _ ->
+                                    angle.floatValue = value
+                                }
+                                faces[slot].intValue = choices[order]
+                                animate(-90f, 0f, animationSpec = tween(460, easing = LinearOutSlowInEasing)) { value, _ ->
+                                    angle.floatValue = value
+                                }
+                            } finally {
+                                angle.floatValue = 0f
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Row(Modifier.wrapContentSize(Alignment.Center, unbounded = true)
             .requiredSize(tile * 6, tile * 8).graphicsLayer {
                 rotationZ = -11f
@@ -60,8 +103,12 @@ private fun PosterWall(wide: Boolean, modifier: Modifier) {
                 Column(Modifier.width(tile * .93f).offset(y = if (col % 2 == 0) -tile * .52f else 0.dp),
                     verticalArrangement = Arrangement.spacedBy(tile * .065f)) {
                     repeat(6) { row ->
-                        AsyncImage(covers[(col * 5 + row) % covers.size], null,
-                            Modifier.requiredSize(tile * .93f, tile * 1.395f).clip(RoundedCornerShape(tile * .065f)),
+                        val slot = col * 6 + row
+                        AsyncImage(covers[faces[slot].intValue], null,
+                            Modifier.requiredSize(tile * .93f, tile * 1.395f).graphicsLayer {
+                                cameraDistance = tile.toPx() * 5f
+                                rotationY = angles[slot].floatValue
+                            }.clip(RoundedCornerShape(tile * .065f)),
                             contentScale = ContentScale.Crop)
                     }
                 }
@@ -235,7 +282,7 @@ internal fun FirstRun(page: JSONObject, actions: Actions, host: MainActivity) {
             else height * (if (full) .15f else .32f)
         val panel = if (wide) width * (if (full) .56f else .44f) else width
         PosterWall(wide, if (wide) Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(width - panel * .78f)
-            else Modifier.fillMaxWidth().height(topArt + 38.dp))
+            else Modifier.fillMaxWidth().height(topArt + 38.dp), lifecycle = host.lifecycle)
         Column(Modifier.width(panel).fillMaxHeight().padding(top = maxOf(topArt, safe.calculateTopPadding()),
             bottom = safe.calculateBottomPadding()).padding(horizontal = if (wide) width * .047f else 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {

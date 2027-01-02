@@ -93,8 +93,6 @@ def is_configured() -> bool:
 
 def describe() -> dict:
     if using_cloud():
-        from services import cloud_account
-        account = (cloud_account.status().get("account") or {})
         return {
             "configured": True,
             "model": "moviedb-cloud",
@@ -102,7 +100,6 @@ def describe() -> dict:
             "provider": "moviedb-cloud",
             "concurrency": concurrency(),
             "batch_size": batch_size(),
-            "quota": account.get("quota") or {},
         }
     settings = _settings()
     return {"configured": is_configured(), "model": settings["model"], "api": settings["api"],
@@ -282,7 +279,7 @@ def _send(settings: dict, system: str, user: str, max_tokens: int | None, usage:
 
 
 def _send_cloud(task: str, user: str, max_tokens: int | None, usage: dict | None, timeout: float | None) -> str:
-    """经 MovieDB 云端无限量受保护网关调用识别大模型（支持免登录与额度用尽后的平滑限速保护）。"""
+    """经 MovieDB 云端网关按账号分层限速调用识别大模型。"""
     from services import cloud_account
 
     token = cloud_account.active_token()
@@ -301,15 +298,6 @@ def _send_cloud(task: str, user: str, max_tokens: int | None, usage: dict | None
         "llm",
         lambda: cloud_http.post(url, json=body, headers=headers, timeout=req_timeout),
     )
-    if response.status_code == 402:
-        try:
-            payload = response.json()
-            msg = str(payload.get("message") or "云端 AI 通道额度受限，已自动回退本地智能方案。")
-            quota = (payload.get("details") or {}).get("quota")
-        except ValueError:
-            msg, quota = "云端 AI 通道额度受限。", None
-        cloud_account.update_quota_from_response(quota, remaining=0)
-        raise LlmError(msg, status=402, retry=True)
     if response.status_code in (401, 403):
         raise LlmError("云端 AI 鉴权未通过，请稍后重试或在设置中检查登录状态。", status=response.status_code, retry=True)
     if response.status_code == 429:
@@ -325,17 +313,11 @@ def _send_cloud(task: str, user: str, max_tokens: int | None, usage: dict | None
     except ValueError as error:
         raise LlmError("云端 AI 返回了无法解析的数据。", status=response.status_code, retry=True) from error
     _add_usage(usage, payload.get("usage"))
-    remaining_hdr = response.headers.get("X-Quota-Remaining")
-    if payload.get("quota") or remaining_hdr:
-        cloud_account.update_quota_from_response(
-            payload.get("quota"),
-            remaining=int(remaining_hdr) if remaining_hdr and remaining_hdr.isdigit() else None,
-        )
     return str(payload.get("text") or "")
 
 
 def probe_cloud() -> dict:
-    """云端无限量 AI 连通检测（免登录可用，不消耗识别次数）。"""
+    """云端AI 连通检测（免登录可用，不消耗识别次数）。"""
     import time
     from services import cloud_account
 
@@ -353,15 +335,12 @@ def probe_cloud() -> dict:
         detail = _error_message(response)
         raise LlmError(detail or f"云端 AI 检测失败（HTTP {response.status_code}）。", status=response.status_code, fatal=response.status_code in (401, 403))
     payload = response.json()
-    if payload.get("quota"):
-        cloud_account.update_quota_from_response(payload.get("quota"))
     return {
         "ok": True,
         "provider": "moviedb-cloud",
         "model": payload.get("model") or "deepseek-flash",
         "ai_mode": payload.get("ai_mode") or cloud_account.llm_cloud_mode(),
         "unlimited": bool(payload.get("unlimited", True)),
-        "quota": payload.get("quota") or {},
         "elapsed": round(time.monotonic() - started, 1),
     }
 
@@ -370,7 +349,7 @@ def complete_json(system: str, user: str, *, max_tokens: int | None = None, usag
                   timeout: float | None = None, task: str | None = None) -> dict:
     """发送一次请求并返回 JSON 对象。
 
-    优先使用用户自行配置的 API Key（BYOK）；未配置个人 Key 且已登录云服务、并传入官方 task 时，
+    优先使用用户自行配置的 API Key（BYOK）；未配置个人 Key 且已启用云服务、并传入官方 task 时，
     走 MovieDB 云端防盗刷识别网关。
     """
     if using_cloud() and task:
