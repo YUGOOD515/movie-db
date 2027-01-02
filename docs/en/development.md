@@ -139,13 +139,15 @@ To upgrade mpv, change the version and the three SHA-256 values, then let the CI
 
 ## CI and releases
 
-`.github/workflows/tests.yml` runs Python tests, frontend rules and association-script syntax checks on Linux, Windows and macOS for pull requests, without contacting live media or rating services. Packaging reuses this test matrix and waits for it before building installers. Model, query, migration and environment-configuration changes also trigger packaging.
+`.github/workflows/tests.yml` runs Python tests, frontend rules and association-script syntax checks on Linux, Windows and macOS for pull requests, without contacting live media or rating services. `.github/workflows/windows-package.yml` (测试与按需打包) reuses these checks for pushes to `main`, `release/**`, `feat/**` and `perf/**` that change program files, tests or build configuration. Routine pushes only run tests.
 
-`.github/workflows/windows-package.yml` (“安装包（Windows / macOS / Android）”) runs on pushes to `main`, `release/**`, `feat/**` and `perf/**` that touch program files. It builds and verifies the slim ffprobe, builds the Windows installer and portable zip and the macOS `.dmg` for both architectures, plays every test clip with the bundled mpv, and tests installation, the portable data location, migration of old data and the `.dmg` signature. Build artifacts of any branch can be downloaded at the bottom of the run page (GitHub sign-in required).
+A change to the project version in `pyproject.toml` on `main` triggers packaging. For a preview build, manually run 测试与按需打包 in Actions and select the branch. Tests, the Android build and slim ffprobe preparation start in parallel. Windows and both macOS architectures start building when ffprobe and the test clips are ready. The workflow still checks mpv playback, windows, installation, data migration and signatures. Download successful builds under Artifacts on the run page (GitHub sign-in required).
 
-Android builds use JDK 21 and Python 3.13, producing separate `arm64-v8a` and `x86_64` release APKs with debugging disabled, R8 shrinking and packaging compression enabled. They use the version from `pyproject.toml`, with version code major × 1000000 + minor × 1000 + patch. A separate signing job uses the main-only `android-signing` environment. Its secrets are `ANDROID_KEYSTORE_BASE64` (a PKCS12 keystore with alias moviedb) and `ANDROID_STORE_PASSWORD`. Missing credentials or a mismatched certificate fingerprint block publication. Both ABI APKs go into `MovieDB-Android` and new Releases. Other branches use temporary signatures and upload `Android-test`.
+Android builds use JDK 21 and Python 3.13 and cache dependencies by Gradle configuration and wrapper version. They produce separate `arm64-v8a` and `x86_64` release APKs with debugging disabled, R8 shrinking and packaging compression enabled. They use the version from `pyproject.toml`, with version code major × 1000000 + minor × 1000 + patch. Once Linux and Windows tests pass, a separate signing job uses the main-only `android-signing` environment. Its secrets are `ANDROID_KEYSTORE_BASE64` (a PKCS12 keystore with alias moviedb) and `ANDROID_STORE_PASSWORD`. Missing credentials or a mismatched certificate fingerprint block publication. Both ABI APKs go into `MovieDB-Android` and new Releases. Other branches use temporary signatures and upload `Android-test`.
 
-On `main`, if no release `v<version from pyproject.toml>` exists yet, one is created with the installers attached; its notes are the `## v<version>` section of [CHANGELOG.md](../../CHANGELOG.md).
+Only `main` can publish. Once the Windows installer and portable build pass verification and both Android APKs are signed, CI creates `v<version>` with the matching section of [CHANGELOG.md](../../CHANGELOG.md) as release notes. macOS tests and both Mac builds run independently. When all three succeed, CI adds both `.dmg` files to the same Release. Mac queues and failures do not block the other platforms.
+
+Choose **Re-run failed jobs** on the original run to reuse successful artifacts within their retention period. If the artifacts have expired, rerun all jobs on the same commit. Retries add only missing files and never replace existing assets. If the version tag points to another commit, the build remains available under Artifacts and the Release is left unchanged.
 
 The changelog is not updated commit by commit; it is written from the Git history at release time. To cut a release:
 
@@ -153,7 +155,7 @@ The changelog is not updated commit by commit; it is written from the Git histor
 2. Run `git log v<previous>..HEAD --no-merges --format="%h %s%n%b"` and add the user-visible changes to the “未发布” (Unreleased) section of CHANGELOG, grouped by topic (playback, drives and import, UI, security…). Each entry says what changed and how it affects users; pure refactors, tests and developer docs are left out.
 3. Check README and `docs/` against those changes: search for the affected features, settings and UI names, fix outdated text, and make sure the English and Chinese docs still match section by section.
 4. Rename “未发布” to `## v<new version>` with an empty “未发布” above it; bump the version in `pyproject.toml` and run `uv lock` to update `uv.lock`. New features bump the minor version; fixes only bump the patch version.
-5. Run the tests and merge into `main`; CI creates the Release.
+5. Run the tests and merge into `main`. Verify the release tag, notes and four Windows and Android files, then check that both macOS disk images have been added.
 
 In Claude Code, `/release` runs these steps.
 

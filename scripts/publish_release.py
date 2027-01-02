@@ -52,7 +52,11 @@ def publish(stage, version, sha):
     ))
     if release["isDraft"]:
         raise SystemExit(f"{tag} 仍为草稿，请检查发布状态")
-    uploaded = {asset["name"] for asset in release["assets"]}
+    uploaded = set()
+    for asset in release["assets"]:
+        if asset["name"] in names and asset["state"] != "uploaded":
+            raise SystemExit(f"已有同名文件未上传完成，请检查：{asset['name']}")
+        uploaded.add(asset["name"])
     missing = [path for path in files if path.name not in uploaded]
     if missing:
         subprocess.run(["gh", "release", "upload", tag, *missing], check=True)

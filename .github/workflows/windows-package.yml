@@ -70,7 +70,7 @@ jobs:
           import os, pathlib, subprocess, tomllib
           before = subprocess.check_output(["git", "show", os.environ["BEFORE"] + ":pyproject.toml"])
           old = tomllib.loads(before.decode())["project"]["version"]
-          new = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]
+          new = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
           print("build=" + str(new != old).lower())
           PY
 
