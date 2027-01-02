@@ -2,7 +2,7 @@
 
 **English** | [简体中文](../zh-CN/adding-media.md)
 
-There are two ways to add media: **smart discovery** scans your drive folders and proposes matches, and the **link editor** lets you check every file against TMDB episodes. Both live under **Manage → Source data** (管理 → 源数据) in the sidebar; artwork, ratings and missing files of titles already in the library are under **Manage → Personalize** (管理 → 个性化).
+Add sources and choose scan folders under **Settings → Sources & drives** (设置 → 片源与网盘). Open the **AI Import Assistant** (AI 导入助手) in the upper left to check progress, incorrect matches or missing episodes. To review individual files, choose **Manual linking** (手动关联) in Sources & drives. Manage artwork, ratings and missing files for imported titles under **Personalize** (个性化).
 
 > The UI is in Chinese; labels are given in English with the original in parentheses where it helps.
 
@@ -16,7 +16,7 @@ There are two ways to add media: **smart discovery** scans your drive folders an
 
 ## Drives and credentials
 
-Under **Manage → Source data** (管理 → 源数据), use **Add drive** (添加网盘) at the top of the left column to add a mount; the same menu imports from AList. Each connection is one row: the drive's logo and its account name (the mount name when there is no account, as for local folders or WebDAV; hover to see the mount name and type). Healthy connections need no extra status; failures are highlighted in red. Click its name (right-click is also supported) to open connection details on the right, with configuration, status, checks and editing; enabling/disabling, passthrough switching and removal are in the **⋯** menu next to the details title. Saved credentials show only whether they are configured. MovieDB only lists folders and reads playback files; it never uploads, renames or deletes drive content. Keep the mount name equal to the first segment of existing media paths.
+Under **Settings → Sources & drives → Drive connections** (网盘连接), choose **Add drive** (添加网盘) or **Import from AList** (从 AList 导入). Open a connection to view its status, run checks or edit it. Saved credentials show only whether they are configured. MovieDB lists folders and reads files for playback. It never uploads, renames or deletes files on your drive. Keep the mount name equal to the first segment of existing media paths.
 
 - **Local folder** — enter an absolute path. Hidden files are skipped, and symlinks cannot escape the mount root.
 - **QR login** (Quark, UC, Aliyun Drive, Baidu Netdisk, 115) — enter a mount name, click *Get QR code*, scan it with the drive's mobile app and confirm; the mount is saved once you are signed in, with no parameters to copy.
@@ -36,11 +36,11 @@ Aliyun, Baidu, 123, OneDrive and Google Drive renew through `api.oplist.org` by 
 
 ## Smart discovery
 
-Choose folders during setup or add them later in **Source data**. Automatic import is checked by default for new folders. Existing folders keep manual confirmation. Changing the switch in connection details starts a new scan. Clear matches are imported as the scan runs. Files shared by overlapping roots and ambiguous matches still need review.
+Choose folders during setup or add them later in **Settings → Sources & drives → Scan folders & import** (扫描目录与导入). Automatic import is checked by default for new folders. Existing folders keep their current settings. Changing the switch for a folder starts a new scan. Clear matches are imported as the scan runs. Files shared by overlapping roots and ambiguous matches still need review.
 
 ![Discovered files ready to link](../images/discovery.webp)
 
-Use **Add folder** (添加目录) in connection details to browse and add folders; folders are removed from the same **Scan folders** list. If none is picked, MovieDB uses the shared folder it finds automatically. Below each connection, the sidebar lists only root folders explicitly chosen and saved by the user, without icons and aligned with the account name; it does not expand their descendants. Selecting a folder filters the right workspace. Clicking a connection opens its details: the line below the title shows status, type, account, mount path and renewal information, and the form below can be edited directly. Once something changes, **Discard / Check and save** (放弃 / 检测并保存) appear; discarding restores the original values and saving still checks the connection first. **View links** (查看关联) next to the scan folders filters the whole drive. Scope changes only filter the display, and batch confirmation includes only files in that scope. The scan button to the right of **All sources** (全部来源) rescans every configured folder, cleans up disguised file names, searches TMDB and works out seasons and episodes. The filter box and the state switch sit at the top right of the page (styled like the type filter on Personalize); the switch shows counts and keeps the selected state:
+Choose **Scan now** (立即扫描) under **Scan folders & import** to rescan all configured folders. In **Manual linking**, select a source or folder on the left to filter the files on the right. Changing the scope does not rescan files. Bulk confirmation applies only to the current scope. Use the filters at the top to switch between four states:
 
 - **Ready** (可确认) — confidence ≥ 0.8, and for series every file maps to exactly one TMDB episode. Several sources of the same title within a scan folder are merged into one expandable row. Rows are selected by default; the bottom bar shows how many items and videos are selected, and **Link N items** imports them in one go. Confirm links here for folders with automatic import turned off.
 - **Review** (待核对) — an inline tag explains why (for example “6/12 episodes matched”, “duplicate of a ready item”, “same-name titles exist”, “low confidence”). **Review** opens the [link editor](#link-editor) prefilled with the match.
@@ -63,7 +63,7 @@ All of this is stored in `local.db` in the data folder (override with `MOVIEDB_L
 
 ## AI recognition
 
-After you configure `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` (or pick a provider under **Settings → AI**), AI can refine groups in multi-work directories. It also helps when the rule score is below 0.75 or subsequent checks find conflicting titles, years or episodes. Scores are heuristic matches, not accuracy probabilities. AI candidates are still verified through TMDB/IMDb, with a maximum score of 0.9.
+Sign in to use cloud AI, or set up your own provider under **Settings → AI** (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`). AI can refine groups in multi-work directories. It also helps when the rule score is below 0.75 or subsequent checks find conflicting titles, years or episodes. Scores are heuristic matches, not accuracy probabilities. AI candidates are still verified through TMDB/IMDb, with a maximum score of 0.9.
 
 Inputs include directory context, relative-path samples from different branches and TMDB candidates. Read-only investigation is restricted to the current snapshot, TMDB searches and candidate detail/episode checks. Each phase permits at most three model calls and eight tool calls, and starts no new steps after 90 seconds. Every video must belong to exactly one group; validation errors are returned to AI for correction. Uncertain results retain the rule groups or require review; a series group the AI was unsure about can still become ready once every file maps to an episode of that title. Drive files stay in place. The folder setting controls automatic import. Ignoring a directory also covers its descendants.
 

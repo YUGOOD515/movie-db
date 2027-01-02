@@ -2,7 +2,9 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A self-hosted movie & TV library for videos stored on cloud drives. MovieDB's built-in read-only drive layer lists files and streams playback directly, fills in posters, cast and ratings from TMDB, recognizes messy release names (with optional AI help), and plays everything in your local player with resume support. It runs on Windows and macOS as a desktop app with a web UI and independently on Android.
+MovieDB turns movies and TV shows on local and cloud drives into a searchable library with playback history and resume support. Choose your folders and MovieDB matches titles and episodes, fetches artwork, cast and summaries from TMDB, and brings together ratings from multiple sources. Windows and macOS include a desktop app and web UI. Android phones and tablets can build a library and play videos independently.
+
+**[What's new in v0.20.0](CHANGELOG.md#v0200)** · Explore TV charts and awards in Discover and review matches with the AI Import Assistant. Upgrading from an earlier version? Drive connections, scan folders and manual linking have moved from Source data to **Settings → Sources & drives** (设置 → 片源与网盘).
 
 > The user interface is in Simplified Chinese.
 
@@ -10,15 +12,16 @@ A self-hosted movie & TV library for videos stored on cloud drives. MovieDB's bu
 
 ## Features
 
-- **Library** — a home page with a “Latest additions” carousel, continue watching, unwatched and top-rated rows; browse by genre, year, rating and language; favorites and custom collections; light and dark themes.
+- **Library** — resume playback, browse recent additions and unwatched titles, filter by genre, decade, rating and language, and organize favorites and collections.
+- **Discover** — filter daily, weekly, popular, top-rated and currently airing TV charts by genre and region. Browse winners of five TV awards by year and preview shows and cast even before adding them to your library.
 - **Rich detail pages** — TMDB artwork, title logos, cast, overview; ratings from IMDb, Douban, Rotten Tomatoes, Metacritic, Letterboxd and Trakt; file details (4K, HDR10 / Dolby Vision, codecs, audio channels) read by ffprobe; season and episode browser; save posters and stills at full size.
 - **Built-in drive layer** — direct support for Quark, UC, Aliyun Drive, Baidu Netdisk and 115 (QR login), 123 Cloud and WebDAV (password), OneDrive and Google Drive (web authorization) and local folders, plus AList / OpenList passthrough; credentials renew automatically, and existing AList / OpenList storages can be imported in one step. Read-only listing and playback, never uploads or deletes.
-- **Smart discovery** — scans the drive folders you choose, cleans up release names, matches them on TMDB and works out seasons and episodes. Uncertain names can go to an AI model (any OpenAI-compatible API; DeepSeek recommended). Results are grouped into *Ready*, *Review* and *Unrecognized*, and you confirm in bulk.
+- **Automatic import and review** — new folders import clear matches by default. Open the AI Import Assistant in the upper left to see progress, check for missing episodes or correct a title. Turn off automatic import for any folder you prefer to review manually.
 - **Link editor** — check every file against TMDB episodes, fix numbering with a visual filename-rule editor, handle per-folder seasons, continuous numbering and multiple versions of the same episode.
 - **Local playback** — opens MovieDB `/stream` URLs in the bundled mpv by default, or in MPC-HC, IINA, VLC or the system default app, with redirect, single-connection and ranged multi-part proxying. AList / OpenList, Quark and UC default to bounded background read-ahead shared across player requests; external subtitles (.srt, .ass and the like) in the same folder or a subtitle subfolder are loaded automatically; mpv, MPC-HC and IINA record progress and resume where you left off.
 - **Desktop app** — Windows installer or portable zip, macOS `.dmg` for Apple silicon and Intel; bundles Python, all dependencies, ffprobe and the mpv player, and runs in its own native window (the system WebView2 / WKWebView — no bundled browser engine).
-- **Guided setup** — a first-run walkthrough and a settings page that checks each service as you configure it.
-- **Optional cloud service** — sign in with WeChat or phone number (with redeem codes) for out-of-the-box TMDB acceleration, rate-limited AI recognition, Plus automatic corrections, shared multi-platform ratings and artwork selection, and redacted diagnostic uploads. Local playback stays free. Personal API keys take priority.
+- **Guided setup** — select multiple folders and start browsing as soon as the first title is ready. A three-page tour introduces navigation and controls on your device.
+- **Optional cloud service** — sign in for accelerated TMDB access and rate-limited AI matching. Plus supports up to 10 devices, automatic corrections, shared ratings and artwork selection. Personal API keys take priority. Local playback stays free.
 - **Optional remote access** — reach the library through a Cloudflare Tunnel, with a read-only snapshot on Cloudflare Workers when your computer is offline.
 
 | | |
@@ -66,20 +69,18 @@ Install the new version over the old one. Your library and settings live in a se
 
 ## Getting started
 
-MovieDB serves `http://127.0.0.1:5000` locally (if another program already uses port 5000 — on macOS usually the AirPlay Receiver — it moves to the first free port in 5050–5059 and remembers it) and shows it in its window (prefer the browser? Set *Interface* (界面打开方式) under **Settings → Connection → This computer** to the system browser, or `MOVIEDB_UI=browser`). On first launch a full-screen walkthrough connects everything, while a poster wall lights up as you go:
+The MovieDB desktop app serves `http://127.0.0.1:5000` locally (if another program already uses port 5000 — on macOS usually the AirPlay Receiver — it moves to the first free port in 5050–5059 and remembers it) and shows it in its window (prefer the browser? Set *Interface* (界面打开方式) under **Settings → Connection → This computer** to the system browser, or `MOVIEDB_UI=browser`).
 
-![First-run walkthrough](docs/images/onboarding.webp)
+1. **Choose how to sign in.** Use WeChat, a phone number or an eight-character pairing code. Choose **Skip sign-in** (暂不登录) to use your local configuration.
+2. **Connect a source.** Add a local folder or cloud drive, or import existing mounts from AList / OpenList.
+3. **Check metadata.** MovieDB tests TMDB in the background and prompts you if the connection fails. On desktop, open **Metadata** (影视资料) from the folder picker to test an optional MDBList ratings key separately.
+4. **Choose folders.** On desktop, select folder names and use the arrows to browse deeper. Selecting a folder includes all its subfolders. Start importing now or add folders later in **Settings → Sources & drives** (设置 → 片源与网盘).
 
-1. **Welcome** — checks configured drives, whether ffprobe works and where the library will be created, and connects to TMDB with the built-in key (falling back to the official `api.tmdb.org` domain when `api.themoviedb.org` is unreachable).
-2. **Source · Add a drive** — choose a local folder or drive type, enter a mount name and credentials, then check and save. At least one drive is required to continue. If TMDB is already reachable, setup finishes here.
-3. **Posters & details · TMDB** (only when TMDB can't be reached) — set a proxy used for TMDB only, turn on the public image relay (wsrv.nl) if posters don't load, or enter your own TMDB key.
-4. **Done** — an empty library is created and **Add a folder to scan** opens right away. The page also points to optional extras in Settings: **AI recognition** (Zhipu GLM-4.7-Flash is free; DeepSeek, SiliconFlow, Gemini, OpenRouter, OpenAI and others work too) and **MDBList** ratings.
-
-Then open **Manage → Source data** (管理 → 源数据) in the sidebar, add your drive folders and confirm what MovieDB found. See [Adding media](docs/en/adding-media.md) for the details.
+Scanning and importing continue during the tour. To review uncertain matches, open the **AI Import Assistant** (AI 导入助手) in the upper left or go to **Settings → Sources & drives → Manual linking** (手动关联) to check individual episodes. See [Adding media](docs/en/adding-media.md).
 
 ## Configuration
 
-Everything can be changed later in **Manage → Settings** (管理 → 设置), grouped into **Cloud** (account, telemetry toggle and redacted diagnostics), **Connection** (player, ffprobe, cloud snapshot, port), **Data providers** (TMDB, MDBList, IMDb data), **AI** and **Wipe data**. Drive rates, scanning and a few other rarely changed options are set in `.env` only. Each group shows its status next to its title and has a **Check** button; less common options are under **Advanced**. Saved passwords and keys are never shown again — leave a field empty to keep it. Mounts and drive credentials are managed under **Manage → Source data**.
+**Settings** (设置) includes Cloud Service, Sources & drives, Connection, Data providers, AI and Wipe data. Test services in their respective tabs and expand **Advanced** for less common options. Saved passwords and keys stay hidden. Leave those fields blank to keep the current values.
 
 Settings are stored in a `.env` file in the data folder and take effect immediately, except the port (`MOVIEDB_PORT`), which needs a restart (use **Restart MovieDB** in the settings page or tray menu). The full list of variables is in [Configuration](docs/en/configuration.md).
 

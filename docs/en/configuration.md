@@ -13,11 +13,12 @@
 
 ![Settings page](../images/settings.webp)
 
-Once the library exists, **Manage → Settings** (管理 → 设置, `/settings`) has five tabs:
+Once the library exists, **Manage → Settings** (管理 → 设置, `/settings`) has six tabs:
 
 | Tab | Contents |
 |---|---|
 | Cloud Service (云服务) | Account & subscription (WeChat/phone sign-in, pairing code, redeem codes, devices and Plus benefits), privacy & diagnostics |
+| Sources & drives (片源与网盘) | Drive connections, scan folders, imports, manual linking and ignored folders |
 | Connection (连接) | Player, ffprobe, cloud read-only snapshot, local port |
 | Data providers (数据提供商) | TMDB, MDBList, IMDb data |
 | AI | Provider, model, endpoint, concurrency and more |
@@ -25,7 +26,7 @@ Once the library exists, **Manage → Settings** (管理 → 设置, `/settings`
 
 Each group shows its status on the line below its title: always “正常” (OK) when working, with extra detail after it (for example “正常 · 内置密钥”, built-in key); grey when not configured or turned off, followed by what the group is for, and the reason when something is wrong. Each group has its own **Check** (检测) button, and the result appears on the same line; less common options are under **Advanced** (高级). Save or discard changes in the bar at the bottom.
 
-Drive request rates, pending-file scanning, the TMDB proxy, the Douban ratings switch and the location of `local.db` are not shown on the settings page; set them directly in `.env` if needed (see [Environment variables](#environment-variables)). Mounts and drive credentials are managed under **Manage → Source data** (管理 → 源数据).
+Drive request rates, pending-file scanning, the TMDB proxy, the Douban ratings switch and the location of `local.db` are not shown on the settings page; set them directly in `.env` if needed (see [Environment variables](#environment-variables)). Mounts and drive credentials are managed under **Settings → Sources & drives** (设置 → 片源与网盘).
 
 - Saved passwords and keys are never shown again — leave a field empty to keep it. Optional keys can be cleared individually. Turning AI recognition off also clears its endpoint, model and API key.
 - Settings are written to `.env` in the data folder (existing comments and other variables are preserved) and take effect immediately, except the port (`MOVIEDB_PORT`) and the interface mode (`MOVIEDB_UI`). After changing either, the desktop app can restart itself from the settings page or the tray menu (**Restart MovieDB**); other ways of running need a manual restart.
@@ -78,7 +79,7 @@ The settings page covers almost everything. You can also edit `.env` in the data
 
 **Drives**
 
-Mounts and credentials are managed under **Manage → Source data** and stored in `local.db`; `ALIST_*` variables are no longer used. Legacy AList values are only read once to create the passthrough mount, without changing `.env`.
+Mounts and credentials are managed under **Settings → Sources & drives** and stored in `local.db`; `ALIST_*` variables are no longer used. Legacy AList values are only read once to create the passthrough mount, without changing `.env`.
 
 | Variable | Description |
 |---|---|
@@ -165,7 +166,7 @@ If no player is found, the page points you to the settings instead of failing.
 
 AList / OpenList, Quark and UC use MovieDB read-ahead by default: 4 MiB parts, up to three download connections and 128 MiB of cached video per file. Completed downloads immediately refill the window independently of the player's reading pace. Successive Range requests share cached parts; seeking moves the window and retains a small amount of nearby history. At most two files are cached (256 MiB of cached video in total, plus in-flight transfers and response overhead). Buffers expire 60 seconds after the last request ends and never touch disk. The first read waits for its first part to finish downloading. Network activity may still pause when the cache is full and resume as playback consumes it.
 
-To restore player-managed buffering, choose **Direct** under **Manage → Source data → AList / OpenList details → Advanced → Playback reading**, then reopen the video. Metadata probes skip read-ahead so bulk scans do not fill the cache, but still request the drive in parts (512 KiB each, up to 4 connections): Quark and similar drives throttle open-ended reads almost to a halt and limit speed per connection, so a few parallel connections read the index at the end of the file faster. Upstreams that ignore Range requests fall back to single-connection forwarding.
+To restore player-managed buffering, choose **Direct** under **Settings → Sources & drives → AList / OpenList details → Advanced → Playback reading**, then reopen the video. Metadata probes skip read-ahead so bulk scans do not fill the cache, but still request the drive in parts (512 KiB each, up to 4 connections): Quark and similar drives throttle open-ended reads almost to a halt and limit speed per connection, so a few parallel connections read the index at the end of the file faster. Upstreams that ignore Range requests fall back to single-connection forwarding.
 
 Run `uv run python scripts/benchmark_stream_buffer.py` for a reproducible local HTTP comparison. Defaults: 24 MiB payload, 4 MiB/s per upstream connection and an 8 MiB/s consumer, with full-file SHA-256 verification. The script uses no library or drive credentials. This simulation measures a per-connection bottleneck; real drive and player performance still needs playback verification.
 
