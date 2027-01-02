@@ -36,7 +36,7 @@ Aliyun, Baidu, 123, OneDrive and Google Drive renew through `api.oplist.org` by 
 
 ## Smart discovery
 
-Choose folders during setup or add them later with **Add folder** (添加目录) under the drive in **Settings → Sources & drives**. Automatic import is checked by default for new folders. Existing folders keep their current settings. Changing the switch for a folder starts a new scan. Clear matches are imported as the scan runs. Files shared by overlapping roots and ambiguous matches still need review.
+After setup, find the drive in **Settings → Sources & drives** and choose **Select media folders** (选择影视目录) or **Add folder** (添加目录) to select multiple folders at once. Selecting a parent folder includes all of its subfolders. Automatic import is checked by default for new folders. Existing folders keep their current settings. Changing the switch for a folder starts a new scan. Clear matches are imported as the scan runs. Files shared by overlapping roots and ambiguous matches still need review.
 
 ![Discovered files ready to link](../images/discovery.webp)
 

@@ -4,7 +4,7 @@
 
 MovieDB turns movies and TV shows on local and cloud drives into a searchable library with playback history and resume support. Choose your folders and MovieDB matches titles and episodes, fetches artwork, cast and summaries from TMDB, and brings together ratings from multiple sources. Windows and macOS include a desktop app and web UI. Android phones and tablets can build a library and play videos independently.
 
-**[What's new in v0.20.0](CHANGELOG.md#v0200)** · Explore TV charts and awards in Discover and review matches with the AI Import Assistant. Upgrading from an earlier version? Drive connections, scan folders and manual linking have moved from Source data to **Settings → Sources & drives** (设置 → 片源与网盘).
+**[What's new in v0.21.0](CHANGELOG.md#v0210)** · Swipe through personalized picks on your device, press and hold to speed up playback on Android, add several folders at once and fit the desktop app into narrower split-screen layouts.
 
 > The user interface is in Simplified Chinese.
 
@@ -13,7 +13,7 @@ MovieDB turns movies and TV shows on local and cloud drives into a searchable li
 ## Features
 
 - **Library** — resume playback, browse recent additions and unwatched titles, filter by genre, decade, rating and language, and organize favorites and collections.
-- **Discover** — filter daily, weekly, popular, top-rated and currently airing TV charts by genre and region. Browse winners of five TV awards by year and preview shows and cast even before adding them to your library.
+- **Discover** — filter daily, weekly, popular, top-rated and currently airing TV charts by genre and region. Browse winners of five TV awards by year and preview shows and cast even before adding them to your library. For You (为你推荐) is off by default. Once enabled, swipe right to like or left to dislike and undo a swipe if needed. Your choices stay on this device. Turn off recommendations to clear them.
 - **Rich detail pages** — TMDB artwork, title logos, cast, overview; ratings from IMDb, Douban, Rotten Tomatoes, Metacritic, Letterboxd and Trakt; file details (4K, HDR10 / Dolby Vision, codecs, audio channels) read by ffprobe; season and episode browser; save posters and stills at full size.
 - **Built-in drive layer** — direct support for Quark, UC, Aliyun Drive, Baidu Netdisk and 115 (QR login), 123 Cloud and WebDAV (password), OneDrive and Google Drive (web authorization) and local folders, plus AList / OpenList passthrough; credentials renew automatically, and existing AList / OpenList storages can be imported in one step. Read-only listing and playback, never uploads or deletes.
 - **Automatic import and review** — new folders import clear matches by default. Open the AI Import Assistant in the upper left to see progress, check for missing episodes or correct a title. Turn off automatic import for any folder you prefer to review manually.
@@ -44,6 +44,8 @@ MovieDB turns movies and TV shows on local and cloud drives into a searchable li
 Download the latest version from [Releases](https://github.com/YUGOOD515/movie-db/releases).
 
 ### Android
+
+During playback, press and hold to switch to 2×, or 3× if you’re already watching at 2×. Release to return to your previous speed.
 
 Requires Android 9 or newer. Download `MovieDB-<version>-Android-arm64-v8a.apk` (most phones and tablets) or `MovieDB-<version>-Android-x86_64.apk` (x86_64 devices and emulators) and open it on your device to install. Install updates over the existing app using the matching ABI. If an older test build has a conflicting signature, keep it installed to avoid losing its data. See [Android notes](android/README.md).
 
