@@ -156,9 +156,11 @@ class ImportJobsTest(unittest.TestCase):
     def test_core_commits_while_images_and_ratings_are_still_running(self):
         path = "/share/movie.mkv"
         self.seed([path])
+        enrichment_started = threading.Event()
         release = threading.Event()
 
         def blocked(*args):
+            enrichment_started.set()
             assert release.wait(5)
             return {"status": "no_key"}
 
@@ -168,6 +170,8 @@ class ImportJobsTest(unittest.TestCase):
                 eventually(lambda: import_jobs.status(self.database_path, [job["id"]])["jobs"][0]["progress"].get("core") == 1)
                 with closing(self.connect()) as db:
                     self.assertIsNotNone(db.execute("SELECT file_id FROM media_file WHERE alist_path = ?", (path,)).fetchone())
+                # 核心入库与补图评分之间会重新排队，等后台任务真正启动后再检查状态。
+                self.assertTrue(enrichment_started.wait(5))
                 self.assertEqual(import_jobs.status(self.database_path, [job["id"]])["jobs"][0]["state"], "running")
                 release.set()
                 self.assertEqual(self.finished([job["id"]])[0]["state"], "complete")
@@ -551,7 +555,7 @@ class ImportJobsTest(unittest.TestCase):
                 return entries
             if path == "/share-other":
                 return [{"name": "manual.mkv", "size": 150}]
-            assert release.wait(10)
+            assert release.wait(30)
             return []
         def written():
             with closing(self.connect()) as conn:
@@ -565,7 +569,8 @@ class ImportJobsTest(unittest.TestCase):
             scan = threading.Thread(target=media_discovery._run_scan, args=(str(db), db, False))
             scan.start()
             try:
-                eventually(written)
+                # 两个文件属于同一作品，可能串行入库。这里验证入库早于慢目录返回，不测吞吐量。
+                eventually(written, timeout=15)
                 self.assertTrue(scan.is_alive())
                 expected = 2 if android else 3
                 eventually(lambda: task_status.snapshot(db)["pipeline"]["recognized"] == expected)
