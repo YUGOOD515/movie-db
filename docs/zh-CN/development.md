@@ -139,13 +139,15 @@ uv run python packaging/build_macos.py [--arch arm64|x86_64] [--ffprobe-dir <目
 
 ## 持续集成与发布
 
-`.github/workflows/tests.yml` 在 PR 上运行 Linux、Windows、macOS 的 Python 测试、前端规则测试与关联脚本语法检查，不连接真实网盘或评分服务。安装包工作流复用同一测试矩阵，全部通过后才构建 Windows / macOS / Android 安装包；`models/`、查询、迁移和环境配置变更也会触发构建。
+`.github/workflows/tests.yml` 在 PR 上运行 Linux、Windows、macOS 的 Python 测试、前端规则测试与关联脚本语法检查，不连接真实网盘或评分服务。`.github/workflows/windows-package.yml`（“测试与按需打包”）在 `main`、`release/**`、`feat/**`、`perf/**` 收到涉及程序、测试或构建配置的推送时复用这些检查。普通推送只跑测试。
 
-`.github/workflows/windows-package.yml`（“安装包（Windows / macOS / Android）”）在推送到 `main`、`release/**`、`feat/**`、`perf/**` 且改动了程序文件时运行：编译并校验精简版 ffprobe，构建 Windows 安装包与免安装 zip、两种架构的 macOS .dmg，用内置 mpv 播放全部测试小样，并测试安装、免安装版数据位置、旧版数据迁移与 .dmg 签名。各分支的构建产物在运行记录底部的 Artifacts 下载（需登录 GitHub）。
+`main` 上的 `pyproject.toml` 项目版本号发生变化时自动打包。需要提前试包时，在 Actions 手动运行“测试与按需打包”，选择要构建的分支。测试与 Android 构建、精简版 ffprobe 准备并行启动。Windows 和两种架构的 macOS 等 ffprobe 与测试小样就绪后开始构建，保留 mpv 试播、窗口、安装、数据迁移和签名等检查。成功的安装包可在运行记录的 Artifacts 下载（需登录 GitHub）。
 
-Android 构建使用 JDK 21 和 Python 3.13，按架构分别构建 `arm64-v8a` 与 `x86_64` 两个正式 APK（关闭调试并开启 R8 裁剪与压缩），版本号取自 `pyproject.toml`，版本码为主版本 × 1000000 + 次版本 × 1000 + 修订号。主线在独立任务中通过仅允许 main 的 `android-signing` 环境签名。环境密钥 `ANDROID_KEYSTORE_BASE64` 保存别名为 moviedb 的 PKCS12 密钥库，`ANDROID_STORE_PASSWORD` 保存密码。证书指纹不符或缺少密钥时阻止发布。两个架构的 APK 进入 `MovieDB-Android` 和新版 Release。分支构建使用临时签名，产物为 `Android-test`。
+Android 构建使用 JDK 21 和 Python 3.13，按 Gradle 配置与 Wrapper 版本缓存依赖，按架构分别构建 `arm64-v8a` 与 `x86_64` 两个正式 APK（关闭调试并开启 R8 裁剪与压缩），版本号取自 `pyproject.toml`，版本码为主版本 × 1000000 + 次版本 × 1000 + 修订号。Linux 和 Windows 测试通过后，主干在独立任务中通过仅允许 main 的 `android-signing` 环境签名。环境密钥 `ANDROID_KEYSTORE_BASE64` 保存别名为 moviedb 的 PKCS12 密钥库，`ANDROID_STORE_PASSWORD` 保存密码。证书指纹不符或缺少密钥时阻止发布。两个架构的 APK 进入 `MovieDB-Android` 和新版 Release。分支构建使用临时签名，产物为 `Android-test`。
 
-推送到 `main` 时，如果还没有 `v<pyproject.toml 版本号>` 的 Release，就自动创建并上传安装包，发行说明取 [CHANGELOG.md](../../CHANGELOG.md) 中 `## v<版本号>` 的段落。
+只有 `main` 可以发布。Windows 安装包和免安装版验证通过、两个 Android APK 签名成功后，自动创建 `v<版本号>`，发行说明取 [CHANGELOG.md](../../CHANGELOG.md) 中对应的版本段落。macOS 测试和两种架构的构建独立进行，均通过后将两份 `.dmg` 补到同一个 Release。Mac 排队或失败不会阻塞其他平台。
+
+失败时在原运行记录选择“Re-run failed jobs”，复用仍在保留期内的成功产物。超过保留期可在相同提交上重跑全部任务。重试只补传缺失文件，不覆盖同名安装包。若版本标签指向另一个提交，本次构建只保留 Artifacts，不会改动该 Release。
 
 平时不需要逐次更新 CHANGELOG，发版时根据提交历史一次汇总。发布新版本：
 
@@ -153,7 +155,7 @@ Android 构建使用 JDK 21 和 Python 3.13，按架构分别构建 `arm64-v8a` 
 2. 运行 `git log v<上一版本>..HEAD --no-merges --format="%h %s%n%b"`，把用户能感知的改动按主题（播放、网盘与导入、界面、安全等）写进 CHANGELOG 的“未发布”。每条说清改了什么、对用户有什么影响；纯重构、测试和开发文档的改动不写。
 3. 对照这些改动检查 README 和 `docs/`：搜索涉及的功能、设置项和界面名称，更新过时的描述，并确认中英文档逐段对应。
 4. 把“未发布”改为 `## v<新版本>`，在上方留一个空的“未发布”；修改 `pyproject.toml` 的版本号，运行 `uv lock` 同步 `uv.lock`。新功能升次版本号，只有修复时升修订号。
-5. 运行测试后合并到 `main`，CI 会自动创建 Release。
+5. 运行测试后合并到 `main`，确认 Release 的版本标签、发行说明、Windows 和 Android 的四个文件，以及随后补齐的两个 macOS 安装包。
 
 在 Claude Code 中可以用 `/release` 按以上步骤执行。
 

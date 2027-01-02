@@ -1,4 +1,4 @@
-name: 安装包（Windows / macOS / Android）
+name: 测试与按需打包（Windows / macOS / Android）
 
 on:
   push:
@@ -6,6 +6,9 @@ on:
     paths:
       - android/**
       - packaging/**
+      - tests/**
+      - scripts/publish_release.py
+      - data/**
       - desktop.py
       - desktop_window.py
       - app.py
@@ -33,9 +36,47 @@ env:
 jobs:
   tests:
     uses: ./.github/workflows/tests.yml
+    with:
+      platforms: '["ubuntu-latest","windows-latest"]'
+
+  mac-tests:
+    uses: ./.github/workflows/tests.yml
+    with:
+      platforms: '["macos-15"]'
+
+  plan:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: 仅在主干版本号变化或手动运行时打包
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 一次推送可能包含多个提交，比较整次推送前后的版本。
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+          fi
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, pathlib, subprocess, tomllib
+          before = subprocess.check_output(["git", "show", os.environ["BEFORE"] + ":pyproject.toml"])
+          old = tomllib.loads(before.decode())["project"]["version"]
+          new = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          print("build=" + str(new != old).lower())
+          PY
 
   android:
-    needs: tests
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -46,6 +87,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            android/*.gradle
+            android/app/*.gradle
+            android/gradle.properties
+            android/gradle/wrapper/gradle-wrapper.properties
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -81,7 +128,7 @@ jobs:
           compression-level: 0
 
   sign-android:
-    needs: android
+    needs: [android, tests]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/main' && 'android-signing' || 'android-test' }}
     steps:
@@ -127,6 +174,8 @@ jobs:
           compression-level: 0
 
   ffprobe:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     # 精简版 ffprobe：在 Linux 上交叉编译（约 8 MB，替代 160 MB 的完整版），同时生成测试小样与完整版基准结果。
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -174,7 +223,7 @@ jobs:
           retention-days: 3
 
   build:
-    needs: [ffprobe, tests]
+    needs: ffprobe
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -404,7 +453,7 @@ jobs:
 
   macos:
     # MovieDB.app：Apple 芯片与 Intel 各一份 .dmg（都在 Apple 芯片的运行器上构建，Intel 版经 Rosetta 测试）。
-    needs: [ffprobe, tests]
+    needs: ffprobe
     runs-on: macos-15
     timeout-minutes: 40
     strategy:
@@ -582,8 +631,8 @@ jobs:
           compression-level: 0
 
   release:
-    # 主干上 pyproject.toml 的版本号还没有对应的 Release 时，自动打标签 v<版本> 并上传安装包。
-    needs: [build, macos, sign-android]
+    # 先发布已通过验证的 Windows 和 Android 包，不等待 Mac 运行器。
+    needs: [build, sign-android]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -592,29 +641,31 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: 检查版本
-        id: version
-        run: |
-          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" > /dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "::notice title=跳过发布::v$version 已发布；改 pyproject.toml 的版本号后再合并即可发布新版本"
-          fi
-
       - uses: actions/download-artifact@v4
-        if: steps.version.outputs.exists != 'true'
         with:
-          pattern: MovieDB-*
+          name: MovieDB-Windows
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: MovieDB-Android
+          path: dist
+      - name: 发布 Windows 与 Android
+        run: python3 scripts/publish_release.py primary
+
+  release-macos:
+    needs: [release, mac-tests, macos]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: MovieDB-macOS-*
           merge-multiple: true
           path: dist
-
-      - name: 发布
-        if: steps.version.outputs.exists != 'true'
-        run: |
-          tag=${{ steps.version.outputs.tag }}
-          # 发行说明取 CHANGELOG.md 中对应版本的段落
-          awk -v tag="$tag" '/^## /{found = ($2 == tag)} found' CHANGELOG.md | tail -n +2 > notes.md
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "MovieDB $tag" --notes-file notes.md
-          echo "::notice title=已发布::$tag"
+      - name: 补齐同一版本的两份 macOS 安装包
+        run: python3 scripts/publish_release.py macos
